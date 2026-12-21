@@ -47,7 +47,10 @@ class WebDavClientTest {
 
     @Test
     fun testConnection_uploadWithMkcol_listWithXmlPullParser_andDownload() = runTest {
-        val client = WebDavClient(allowHttpForTesting = true)
+        val client = WebDavClient(
+            httpClient = WebDavClient.defaultHttpClient(),
+            allowHttpForTesting = true,
+        )
         val config = WebDavConfig(
             serverUrl = server.url("/dav").toString(),
             remoteDir = "FinSpark/Snapshots",
@@ -125,13 +128,31 @@ class WebDavClientTest {
         assertEquals("finspark_backup_20261222_121530.json", snapshots[0].fileName)
         assertEquals(2048L, snapshots[0].sizeBytes)
         assertEquals("finspark_backup_20261220_090000.json", snapshots[1].fileName)
+        assertEquals("PROPFIND", server.takeRequest().method)
 
-        // 4. downloadSnapshot -> GET
+        // 4. downloadSnapshot -> GET & path traversal rejection
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"schemaVersion":1,"ok":true}"""))
         val dlRes = client.downloadSnapshot(config, "finspark_backup_20261222_121530.json")
         assertEquals(WebDavResult.Success("""{"schemaVersion":1,"ok":true}"""), dlRes)
+        assertEquals("GET", server.takeRequest().method)
+        assertTrue(client.downloadSnapshot(config, "../secret.json") is WebDavResult.Failure)
 
-        // 5. Auth failure -> 401
+        // 5. MKCOL 301 must not be rewritten to GET by redirects; 404 list returns empty; malformed XML fails
+        server.enqueue(MockResponse().setResponseCode(301).addHeader("Location", "/dav/FinSpark/"))
+        server.enqueue(MockResponse().setResponseCode(201))
+        assertTrue(client.ensureDirectory(config) is WebDavResult.Success)
+        assertEquals("MKCOL", server.takeRequest().method)
+        assertEquals("MKCOL", server.takeRequest().method)
+
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(WebDavResult.Success(emptyList<WebDavSnapshot>()), client.listSnapshots(config))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(207).setBody("<broken-xml"))
+        assertTrue(client.listSnapshots(config) is WebDavResult.Failure)
+        server.takeRequest()
+
+        // 6. Auth failure -> 401
         server.enqueue(MockResponse().setResponseCode(401))
         val authFail = client.testConnection(config)
         assertTrue(authFail is WebDavResult.Failure && authFail.httpCode == 401)

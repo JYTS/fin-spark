@@ -33,16 +33,18 @@ sealed interface WebDavResult<out T> {
  * HTTPS-only WebDAV snapshot client (Nutstore/Nextcloud/standard RFC 4918 WebDAV).
  * Never logs Authorization headers or passwords.
  */
-class WebDavClient(
-    private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val allowHttpForTesting: Boolean = false,
+class WebDavClient internal constructor(
+    private val httpClient: OkHttpClient,
+    private val allowHttpForTesting: Boolean,
 ) {
+    constructor(httpClient: OkHttpClient = defaultHttpClient()) : this(
+        httpClient = httpClient,
+        allowHttpForTesting = false,
+    )
+
     suspend fun testConnection(config: WebDavConfig): WebDavResult<Unit> = withContext(Dispatchers.IO) {
-        val baseUrl = parseAndValidateBaseUrl(config)
-            ?: return@withContext WebDavResult.Failure("WebDAV 地址必须为有效的 HTTPS 链接")
-        if (config.username.isBlank() || config.password.isBlank()) {
-            return@withContext WebDavResult.Failure("请先填写 WebDAV 用户名与应用密码")
-        }
+        val baseUrl = validateConfigAndBaseUrl(config)
+            ?: return@withContext configError(config)
 
         val request = baseRequestBuilder(baseUrl, config)
             .header("Depth", "0")
@@ -60,8 +62,8 @@ class WebDavClient(
     }
 
     suspend fun ensureDirectory(config: WebDavConfig): WebDavResult<Unit> = withContext(Dispatchers.IO) {
-        val baseUrl = parseAndValidateBaseUrl(config)
-            ?: return@withContext WebDavResult.Failure("WebDAV 地址必须为有效的 HTTPS 链接")
+        val baseUrl = validateConfigAndBaseUrl(config)
+            ?: return@withContext configError(config)
         val segments = remoteDirSegments(config.remoteDir)
         if (segments.isEmpty()) return@withContext WebDavResult.Success(Unit)
 
@@ -113,6 +115,9 @@ class WebDavClient(
     }
 
     suspend fun listSnapshots(config: WebDavConfig): WebDavResult<List<WebDavSnapshot>> = withContext(Dispatchers.IO) {
+        if (config.username.isBlank() || config.password.isBlank()) {
+            return@withContext WebDavResult.Failure("请先填写 WebDAV 用户名与应用密码")
+        }
         val dirUrl = buildDirectoryUrl(config)
             ?: return@withContext WebDavResult.Failure("WebDAV 地址必须为有效的 HTTPS 链接")
 
@@ -135,6 +140,9 @@ class WebDavClient(
         config: WebDavConfig,
         fileName: String,
     ): WebDavResult<String> = withContext(Dispatchers.IO) {
+        if (config.username.isBlank() || config.password.isBlank()) {
+            return@withContext WebDavResult.Failure("请先填写 WebDAV 用户名与应用密码")
+        }
         if (!isSafeSnapshotFileName(fileName)) {
             return@withContext WebDavResult.Failure("非法快照文件名")
         }
@@ -175,6 +183,18 @@ class WebDavClient(
             .url(url)
             .header("Authorization", auth)
     }
+
+    private fun validateConfigAndBaseUrl(config: WebDavConfig): HttpUrl? {
+        if (config.username.isBlank() || config.password.isBlank()) return null
+        return parseAndValidateBaseUrl(config)
+    }
+
+    private fun configError(config: WebDavConfig): WebDavResult.Failure =
+        if (parseAndValidateBaseUrl(config) == null) {
+            WebDavResult.Failure("WebDAV 地址必须为有效的 HTTPS 链接")
+        } else {
+            WebDavResult.Failure("请先填写 WebDAV 用户名与应用密码")
+        }
 
     private fun parseAndValidateBaseUrl(config: WebDavConfig): HttpUrl? {
         val raw = config.serverUrl.trim()
@@ -226,6 +246,8 @@ class WebDavClient(
 </D:propfind>"""
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)

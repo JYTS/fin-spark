@@ -13,6 +13,7 @@ import com.finspark.app.domain.model.TransactionType
 import java.time.Clock
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -201,6 +202,8 @@ class JsonBackupManager(
                 tagCount = entities.tags.size,
                 transactionCount = entities.transactions.size,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             RestoreBackupResult.StorageFailed("恢复写入数据库失败，已自动回滚保留原数据")
         }
@@ -239,7 +242,9 @@ class JsonBackupManager(
                 id = dto.id,
                 name = trimmedName,
                 type = type.dbValue,
-                iconKey = dto.iconKey.ifBlank { "other_expense" },
+                iconKey = dto.iconKey.ifBlank {
+                    if (type == TransactionType.EXPENSE) "other_expense" else "other_income"
+                },
                 colorArgb = dto.colorArgb,
                 sortOrder = dto.sortOrder,
                 isArchived = dto.isArchived,

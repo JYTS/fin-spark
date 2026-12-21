@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import java.io.File
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,19 +71,40 @@ class EncryptedSettingsStoreTest {
 
         // Simulate Keystore reset: new Tink key cannot decrypt old ciphertext
         val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
-        val recovered = rotatedStore.getWebDavConfig()
-        assertNull(recovered.config)
-        assertTrue(recovered.wasClearedDueToDecryptionFailure)
 
-        // Corrupted key has been cleared so next read is clean
-        val afterClear = rotatedStore.getWebDavConfig()
+        // Continuous reactive observation must keep wasClearedDueToDecryptionFailure=true even after cleanup
+        val emissions = mutableListOf<WebDavConfigState>()
+        val job = backgroundScope.launch {
+            rotatedStore.observeWebDavConfig().collect { emissions.add(it) }
+        }
+        val firstObserved = rotatedStore.observeWebDavConfig().first()
+        assertTrue(firstObserved.isCorrupted)
+        assertTrue(firstObserved.wasClearedDueToDecryptionFailure)
+        assertNull(firstObserved.config)
+
+        assertTrue(rotatedStore.clearCorruptedWebDavConfigIfNeeded())
+        val afterClear = rotatedStore.observeWebDavConfig().first()
         assertNull(afterClear.config)
-        assertFalse(afterClear.wasClearedDueToDecryptionFailure)
+        assertFalse(afterClear.isCorrupted)
+        assertTrue(afterClear.wasClearedDueToDecryptionFailure)
 
-        // Also handle garbage non-Base64 data cleanly
+        // Only after explicit acknowledgement does the reset notice clear
+        rotatedStore.acknowledgeDecryptionResetNotice()
+        val afterAck = rotatedStore.observeWebDavConfig().first()
+        assertFalse(afterAck.wasClearedDueToDecryptionFailure)
+
+        // Atomic lastBackupAt update works cleanly
+        rotatedStore.saveWebDavConfig(
+            WebDavConfig("https://dav.example.com/dav", "FinSpark", "bob", "pw2"),
+        )
+        rotatedStore.updateWebDavLastBackupTime(9_999_999L)
+        assertEquals(9_999_999L, rotatedStore.getWebDavConfig().config?.lastBackupAtEpochMillis)
+
+        // Also handle garbage non-Base64 data cleanly via getWebDavConfig()
         dataStore.edit { it[EncryptedSettingsStore.KEY_WEBDAV_CONFIG_ENC] = "!!!not-valid-base64!!!" }
         val garbageRecover = rotatedStore.getWebDavConfig()
         assertNull(garbageRecover.config)
         assertTrue(garbageRecover.wasClearedDueToDecryptionFailure)
+        job.cancel()
     }
 }

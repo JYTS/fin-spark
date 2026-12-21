@@ -6,7 +6,10 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -34,6 +37,7 @@ data class WebDavConfig(
 
 data class WebDavConfigState(
     val config: WebDavConfig? = null,
+    val isCorrupted: Boolean = false,
     val wasClearedDueToDecryptionFailure: Boolean = false,
 )
 
@@ -58,24 +62,73 @@ class EncryptedSettingsStore(
         encodeDefaults = true
     }
 
+    private val clearedNoticeFlow = MutableStateFlow(false)
+
+    /**
+     * Pure reactive observation with zero write side effects inside [map].
+     * Call [clearCorruptedWebDavConfigIfNeeded] when [WebDavConfigState.isCorrupted] is true.
+     */
     fun observeWebDavConfig(): Flow<WebDavConfigState> =
-        dataStore.data.map { prefs ->
-            val encrypted = prefs[KEY_WEBDAV_CONFIG_ENC]
-            if (encrypted.isNullOrBlank()) {
-                WebDavConfigState(config = null, wasClearedDueToDecryptionFailure = false)
-            } else {
-                try {
-                    val decrypted = cryptoProvider.decrypt(encrypted, AAD_WEBDAV_CONFIG)
-                    val decoded = json.decodeFromString<WebDavConfig>(decrypted)
-                    WebDavConfigState(config = decoded, wasClearedDueToDecryptionFailure = false)
-                } catch (_: Exception) {
-                    clearCorruptedKey(KEY_WEBDAV_CONFIG_ENC)
-                    WebDavConfigState(config = null, wasClearedDueToDecryptionFailure = true)
-                }
+        combine(
+            dataStore.data.map { prefs -> decodeWebDavFromPrefs(prefs) },
+            clearedNoticeFlow,
+        ) { decoded, clearedNotice ->
+            when (decoded) {
+                DecodedConfig.Missing -> WebDavConfigState(
+                    config = null,
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = clearedNotice,
+                )
+                is DecodedConfig.Valid -> WebDavConfigState(
+                    config = decoded.config,
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = false,
+                )
+                DecodedConfig.Corrupted -> WebDavConfigState(
+                    config = null,
+                    isCorrupted = true,
+                    wasClearedDueToDecryptionFailure = true,
+                )
             }
         }
 
-    suspend fun getWebDavConfig(): WebDavConfigState = observeWebDavConfig().first()
+    /**
+     * Reads current WebDAV config and gently clears corrupted ciphertext if decryption fails.
+     */
+    suspend fun getWebDavConfig(): WebDavConfigState {
+        val current = observeWebDavConfig().first()
+        if (current.isCorrupted) {
+            clearCorruptedWebDavConfigIfNeeded()
+            return WebDavConfigState(
+                config = null,
+                isCorrupted = false,
+                wasClearedDueToDecryptionFailure = true,
+            )
+        }
+        return current
+    }
+
+    /**
+     * Removes corrupted encrypted WebDAV ciphertext atomically and keeps the notice flag raised
+     * until [acknowledgeDecryptionResetNotice] or [saveWebDavConfig] is called.
+     */
+    suspend fun clearCorruptedWebDavConfigIfNeeded(): Boolean {
+        var cleared = false
+        dataStore.edit { prefs ->
+            if (decodeWebDavFromPrefs(prefs) == DecodedConfig.Corrupted) {
+                prefs.remove(KEY_WEBDAV_CONFIG_ENC)
+                cleared = true
+            }
+        }
+        if (cleared) {
+            clearedNoticeFlow.value = true
+        }
+        return cleared
+    }
+
+    fun acknowledgeDecryptionResetNotice() {
+        clearedNoticeFlow.value = false
+    }
 
     suspend fun saveWebDavConfig(config: WebDavConfig) {
         val sanitized = config.copy(
@@ -88,25 +141,49 @@ class EncryptedSettingsStore(
         dataStore.edit { prefs ->
             prefs[KEY_WEBDAV_CONFIG_ENC] = encrypted
         }
+        clearedNoticeFlow.value = false
     }
 
+    /**
+     * Atomically updates lastBackupAt inside a single DataStore edit transaction so concurrent
+     * edits or clears are never overwritten by a stale snapshot.
+     */
     suspend fun updateWebDavLastBackupTime(epochMillis: Long) {
-        val current = getWebDavConfig().config ?: return
-        saveWebDavConfig(current.copy(lastBackupAtEpochMillis = epochMillis))
+        dataStore.edit { prefs ->
+            val decoded = decodeWebDavFromPrefs(prefs)
+            if (decoded is DecodedConfig.Valid) {
+                val updated = decoded.config.copy(lastBackupAtEpochMillis = epochMillis)
+                val encodedJson = json.encodeToString(updated)
+                prefs[KEY_WEBDAV_CONFIG_ENC] = cryptoProvider.encrypt(encodedJson, AAD_WEBDAV_CONFIG)
+            }
+        }
     }
 
     suspend fun clearWebDavConfig() {
         dataStore.edit { prefs ->
             prefs.remove(KEY_WEBDAV_CONFIG_ENC)
         }
+        clearedNoticeFlow.value = false
     }
 
-    private suspend fun clearCorruptedKey(key: Preferences.Key<String>) {
-        runCatching {
-            dataStore.edit { prefs ->
-                prefs.remove(key)
-            }
+    private fun decodeWebDavFromPrefs(prefs: Preferences): DecodedConfig {
+        val encrypted = prefs[KEY_WEBDAV_CONFIG_ENC]
+        if (encrypted.isNullOrBlank()) return DecodedConfig.Missing
+        return try {
+            val decrypted = cryptoProvider.decrypt(encrypted, AAD_WEBDAV_CONFIG)
+            val decoded = json.decodeFromString<WebDavConfig>(decrypted)
+            DecodedConfig.Valid(decoded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DecodedConfig.Corrupted
         }
+    }
+
+    private sealed interface DecodedConfig {
+        data object Missing : DecodedConfig
+        data class Valid(val config: WebDavConfig) : DecodedConfig
+        data object Corrupted : DecodedConfig
     }
 
     companion object {

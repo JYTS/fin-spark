@@ -128,6 +128,18 @@ class JsonBackupAndCsvTest {
         val typeMismatch = """{"schemaVersion":1,"currency":"CNY","exportedAt":1,"categories":[{"id":1,"name":"餐饮","type":"EXPENSE","iconKey":"food","colorArgb":1,"sortOrder":1,"isArchived":false},{"id":2,"name":"工资","type":"INCOME","iconKey":"salary","colorArgb":1,"sortOrder":1,"isArchived":false}],"tags":[],"transactions":[{"id":1,"amountCents":100,"type":"INCOME","categoryId":1,"note":"","occurredAt":1,"createdAt":1,"updatedAt":1,"source":"MANUAL"}],"transactionTags":[]}"""
         assertTrue(backupManager.restoreFromJson(typeMismatch) is RestoreBackupResult.ValidationFailed)
 
+        val allArchivedIncome = """{"schemaVersion":1,"currency":"CNY","exportedAt":1,"categories":[{"id":1,"name":"餐饮","type":"EXPENSE","iconKey":"food","colorArgb":1,"sortOrder":1,"isArchived":false},{"id":2,"name":"工资","type":"INCOME","iconKey":"salary","colorArgb":1,"sortOrder":1,"isArchived":true}],"tags":[],"transactions":[],"transactionTags":[]}"""
+        assertTrue(backupManager.restoreFromJson(allArchivedIncome) is RestoreBackupResult.ValidationFailed)
+
+        val duplicateExternalId = """{"schemaVersion":1,"currency":"CNY","exportedAt":1,"categories":[{"id":1,"name":"餐饮","type":"EXPENSE","iconKey":"food","colorArgb":1,"sortOrder":1,"isArchived":false},{"id":2,"name":"工资","type":"INCOME","iconKey":"salary","colorArgb":1,"sortOrder":1,"isArchived":false}],"tags":[],"transactions":[{"id":1,"amountCents":100,"type":"EXPENSE","categoryId":1,"note":"","occurredAt":1,"createdAt":1,"updatedAt":1,"source":"MANUAL","externalId":"dup"},{"id":2,"amountCents":200,"type":"EXPENSE","categoryId":1,"note":"","occurredAt":2,"createdAt":2,"updatedAt":2,"source":"MANUAL","externalId":" dup "}],"transactionTags":[]}"""
+        assertTrue(backupManager.restoreFromJson(duplicateExternalId) is RestoreBackupResult.ValidationFailed)
+
+        val zeroAmount = """{"schemaVersion":1,"currency":"CNY","exportedAt":1,"categories":[{"id":1,"name":"餐饮","type":"EXPENSE","iconKey":"food","colorArgb":1,"sortOrder":1,"isArchived":false},{"id":2,"name":"工资","type":"INCOME","iconKey":"salary","colorArgb":1,"sortOrder":1,"isArchived":false}],"tags":[],"transactions":[{"id":1,"amountCents":0,"type":"EXPENSE","categoryId":1,"note":"","occurredAt":1,"createdAt":1,"updatedAt":1,"source":"MANUAL"}],"transactionTags":[]}"""
+        assertTrue(backupManager.restoreFromJson(zeroAmount) is RestoreBackupResult.ValidationFailed)
+
+        val badTagRef = """{"schemaVersion":1,"currency":"CNY","exportedAt":1,"categories":[{"id":1,"name":"餐饮","type":"EXPENSE","iconKey":"food","colorArgb":1,"sortOrder":1,"isArchived":false},{"id":2,"name":"工资","type":"INCOME","iconKey":"salary","colorArgb":1,"sortOrder":1,"isArchived":false}],"tags":[{"id":1,"name":"午餐"}],"transactions":[{"id":1,"amountCents":100,"type":"EXPENSE","categoryId":1,"note":"","occurredAt":1,"createdAt":1,"updatedAt":1,"source":"MANUAL"}],"transactionTags":[{"transactionId":1,"tagId":999}]}"""
+        assertTrue(backupManager.restoreFromJson(badTagRef) is RestoreBackupResult.ValidationFailed)
+
         // Original DB data must remain intact after all rejected restores
         assertEquals(1, backupManager.countTransactions())
     }
