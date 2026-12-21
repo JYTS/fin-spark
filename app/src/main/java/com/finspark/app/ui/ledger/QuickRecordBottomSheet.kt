@@ -1,0 +1,1088 @@
+package com.finspark.app.ui.ledger
+
+import android.content.res.Configuration
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.finspark.app.domain.calculator.AmountEvalResult
+import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.LedgerCurrency
+import com.finspark.app.domain.model.Tag
+import com.finspark.app.domain.model.TransactionType
+import com.finspark.app.ui.theme.CategoryIconMapper
+import com.finspark.app.ui.theme.FinSparkDesign
+import com.finspark.app.ui.theme.FinSparkTheme
+import com.finspark.app.ui.theme.tabularNums
+import java.time.LocalDate
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickRecordBottomSheet(
+    uiState: QuickRecordUiState,
+    onDismiss: () -> Unit,
+    onSelectType: (TransactionType) -> Unit,
+    onSelectCategory: (Long) -> Unit,
+    onDigit: (Char) -> Unit,
+    onDot: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onBackspace: () -> Unit,
+    onSelectToday: () -> Unit,
+    onSelectYesterday: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onUpdateNote: (String) -> Unit,
+    onToggleTag: (Long) -> Unit,
+    onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
+    onSave: (keepOpen: Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = { WindowInsets(0) },
+    ) {
+        QuickRecordSheetContent(
+            uiState = uiState,
+            onSelectType = onSelectType,
+            onSelectCategory = onSelectCategory,
+            onDigit = onDigit,
+            onDot = onDot,
+            onOperator = onOperator,
+            onBackspace = onBackspace,
+            onSelectToday = onSelectToday,
+            onSelectYesterday = onSelectYesterday,
+            onSelectDate = onSelectDate,
+            onUpdateNote = onUpdateNote,
+            onToggleTag = onToggleTag,
+            onCreateTag = onCreateTag,
+            onSave = onSave,
+            onDelete = onDelete,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun QuickRecordSheetContent(
+    uiState: QuickRecordUiState,
+    onSelectType: (TransactionType) -> Unit,
+    onSelectCategory: (Long) -> Unit,
+    onDigit: (Char) -> Unit,
+    onDot: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onBackspace: () -> Unit,
+    onSelectToday: () -> Unit,
+    onSelectYesterday: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onUpdateNote: (String) -> Unit,
+    onToggleTag: (Long) -> Unit,
+    onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
+    onSave: (keepOpen: Boolean) -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    var isNoteFocused by remember { mutableStateOf(false) }
+    var showDateDialog by remember { mutableStateOf(false) }
+    var showCalendarPicker by remember { mutableStateOf(false) }
+    var showTagDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val imeVisible = WindowInsets.isImeVisible
+    val collapseCustomKeypad = isNoteFocused || imeVisible
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Top segmented switch + mode chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TypeSegmentedToggle(
+                    selected = uiState.type,
+                    onSelect = onSelectType,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = if (uiState.isEditMode) "编辑流水" else "手动键盘",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            // Amount display bar (tapping restores custom keypad)
+            AmountDisplayBar(
+                uiState = uiState,
+                onTapToRestoreKeypad = { focusManager.clearFocus() },
+            )
+
+            // Category grid
+            CategorySelectorGrid(
+                categories = uiState.categories,
+                selectedCategoryId = uiState.selectedCategoryId,
+                onSelectCategory = {
+                    focusManager.clearFocus()
+                    onSelectCategory(it)
+                },
+            )
+
+            // Date + Tag + Note bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            focusManager.clearFocus()
+                            showDateDialog = true
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = "选择日期",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = formatDateChipLabel(uiState.selectedDate, uiState.today),
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (uiState.selectedTagIds.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            focusManager.clearFocus()
+                            showTagDialog = true
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalOffer,
+                            contentDescription = "选择标签",
+                            tint = if (uiState.selectedTagIds.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (uiState.selectedTagIds.isEmpty()) {
+                                "标签"
+                            } else {
+                                "标签(${uiState.selectedTagIds.size})"
+                            },
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            color = if (uiState.selectedTagIds.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+
+                // Compact note field
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+                        .background(MaterialTheme.colorScheme.background)
+                        .border(
+                            width = FinSparkDesign.BorderWidth,
+                            color = if (isNoteFocused) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        )
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (uiState.note.isEmpty()) {
+                        Text(
+                            text = "添加备注…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = uiState.note,
+                        onValueChange = onUpdateNote,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isNoteFocused = it.isFocused },
+                    )
+                }
+            }
+
+            if (uiState.errorMessage != null) {
+                Text(
+                    text = uiState.errorMessage,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (uiState.inlineNotice != null) {
+                Text(
+                    text = uiState.inlineNotice,
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    color = FinSparkDesign.colors.income,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider(
+            thickness = FinSparkDesign.BorderWidth,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+
+        if (collapseCustomKeypad) {
+            // Compact IME action bar prevents double-keyboard squishing on narrow screens
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { focusManager.clearFocus() },
+                    shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dialpad,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("切回数字键盘")
+                }
+                Button(
+                    onClick = {
+                        focusManager.clearFocus()
+                        onSave(false)
+                    },
+                    enabled = !uiState.isSaving,
+                    shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (uiState.isEditMode) "更新" else "保存")
+                }
+            }
+        } else {
+            CustomCalculatorKeypad(
+                isEditMode = uiState.isEditMode,
+                isSaving = uiState.isSaving,
+                onDigit = onDigit,
+                onDot = onDot,
+                onOperator = onOperator,
+                onBackspace = onBackspace,
+                onSecondaryAction = {
+                    if (uiState.isEditMode) {
+                        showDeleteConfirm = true
+                    } else {
+                        onSave(true)
+                    }
+                },
+                onPrimaryAction = { onSave(false) },
+            )
+        }
+    }
+
+    if (showDateDialog) {
+        QuickDateSelectorDialog(
+            selectedDate = uiState.selectedDate,
+            today = uiState.today,
+            onDismiss = { showDateDialog = false },
+            onSelectToday = {
+                onSelectToday()
+                showDateDialog = false
+            },
+            onSelectYesterday = {
+                onSelectYesterday()
+                showDateDialog = false
+            },
+            onOpenCalendar = {
+                showDateDialog = false
+                showCalendarPicker = true
+            },
+        )
+    }
+
+    if (showCalendarPicker) {
+        val pickerState = rememberDatePickerState(
+            initialSelectedDateMillis = LedgerDateTimeHelper.localDateToUtcPickerMillis(uiState.selectedDate),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCalendarPicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickerState.selectedDateMillis?.let { utcMillis ->
+                            onSelectDate(LedgerDateTimeHelper.utcPickerMillisToLocalDate(utcMillis))
+                        }
+                        showCalendarPicker = false
+                    },
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCalendarPicker = false }) {
+                    Text("取消")
+                }
+            },
+        ) {
+            DatePicker(state = pickerState)
+        }
+    }
+
+    if (showTagDialog) {
+        TagPickerDialog(
+            allTags = uiState.allTags,
+            selectedTagIds = uiState.selectedTagIds,
+            onToggleTag = onToggleTag,
+            onCreateTag = onCreateTag,
+            onDismiss = { showTagDialog = false },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("删除该笔流水？") },
+            text = { Text("删除后无法撤销，将同步更新本月统计汇总。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TypeSegmentedToggle(
+    selected: TransactionType,
+    onSelect: (TransactionType) -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(modifier = Modifier.padding(3.dp)) {
+            TypeSegmentPill(
+                label = "支出",
+                selected = selected == TransactionType.EXPENSE,
+                activeColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { onSelect(TransactionType.EXPENSE) },
+            )
+            TypeSegmentPill(
+                label = "收入",
+                selected = selected == TransactionType.INCOME,
+                activeColor = FinSparkDesign.colors.income,
+                onClick = { onSelect(TransactionType.INCOME) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TypeSegmentPill(
+    label: String,
+    selected: Boolean,
+    activeColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun AmountDisplayBar(
+    uiState: QuickRecordUiState,
+    onTapToRestoreKeypad: () -> Unit,
+) {
+    val isIncome = uiState.type == TransactionType.INCOME
+    val previewText = when {
+        uiState.hasOperator && uiState.evalResult is AmountEvalResult.Valid ->
+            "= ${LedgerCurrency.formatCentsGrouped(uiState.evalResult.amountCents)}"
+        uiState.hasOperator && uiState.evalResult == AmountEvalResult.NonPositive ->
+            "结果需大于 ¥0.00"
+        uiState.evalResult == AmountEvalResult.Overflow ->
+            "金额超出上限"
+        else ->
+            "支持 + / − 算式"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+            .clickable(onClick = onTapToRestoreKeypad),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = previewText,
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                color = if (uiState.evalResult == AmountEvalResult.Overflow ||
+                    (uiState.hasOperator && uiState.evalResult == AmountEvalResult.NonPositive)
+                ) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (uiState.expression.isEmpty()) "¥0.00" else "¥${uiState.expression.replace('-', '−')}",
+                style = MaterialTheme.typography.headlineSmall.tabularNums(),
+                fontWeight = FontWeight.Bold,
+                color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategorySelectorGrid(
+    categories: List<Category>,
+    selectedCategoryId: Long?,
+    onSelectCategory: (Long) -> Unit,
+) {
+    if (categories.isEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+            color = MaterialTheme.colorScheme.background,
+            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "当前无可用分类，请前往设置恢复或新建分类",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+        return
+    }
+
+    val rows = categories.chunked(5)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 168.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                rowItems.forEach { category ->
+                    val isSelected = category.id == selectedCategoryId
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+                            .clickable { onSelectCategory(category.id) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                )
+                                .then(
+                                    if (isSelected) {
+                                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CategoryIconMapper.iconFor(category.iconKey),
+                                contentDescription = category.name,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Text(
+                            text = if (category.isArchived) "${category.name}(归档)" else category.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                repeat(5 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomCalculatorKeypad(
+    isEditMode: Boolean,
+    isSaving: Boolean,
+    onDigit: (Char) -> Unit,
+    onDot: () -> Unit,
+    onOperator: (Char) -> Unit,
+    onBackspace: () -> Unit,
+    onSecondaryAction: () -> Unit,
+    onPrimaryAction: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DigitKey("7", Modifier.weight(1f)) { onDigit('7') }
+            DigitKey("8", Modifier.weight(1f)) { onDigit('8') }
+            DigitKey("9", Modifier.weight(1f)) { onDigit('9') }
+            OperatorIconKey(
+                icon = Icons.AutoMirrored.Rounded.Backspace,
+                contentDescription = "退格",
+                modifier = Modifier.weight(1f),
+                onClick = onBackspace,
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DigitKey("4", Modifier.weight(1f)) { onDigit('4') }
+            DigitKey("5", Modifier.weight(1f)) { onDigit('5') }
+            DigitKey("6", Modifier.weight(1f)) { onDigit('6') }
+            OperatorTextKey("+", Modifier.weight(1f)) { onOperator('+') }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DigitKey("1", Modifier.weight(1f)) { onDigit('1') }
+            DigitKey("2", Modifier.weight(1f)) { onDigit('2') }
+            DigitKey("3", Modifier.weight(1f)) { onDigit('3') }
+            OperatorTextKey("−", Modifier.weight(1f)) { onOperator('-') }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DigitKey(".", Modifier.weight(1f)) { onDot() }
+            DigitKey("0", Modifier.weight(1f)) { onDigit('0') }
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                color = if (isEditMode) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+                    .clickable(enabled = !isSaving, onClick = onSecondaryAction),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (isEditMode) "删除" else "再记一笔",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isEditMode) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+                    .clickable(enabled = !isSaving, onClick = onPrimaryAction),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (isEditMode) "更新" else "保存",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DigitKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium.tabularNums(),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OperatorTextKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OperatorIconKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+            .clickable(onClick = onClick),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickDateSelectorDialog(
+    selectedDate: LocalDate,
+    today: LocalDate,
+    onDismiss: () -> Unit,
+    onSelectToday: () -> Unit,
+    onSelectYesterday: () -> Unit,
+    onOpenCalendar: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择记账日期") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "当前：${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
+                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onSelectToday,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (selectedDate == today) "今天 ✓" else "今天")
+                    }
+                    OutlinedButton(
+                        onClick = onSelectYesterday,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (selectedDate == today.minusDays(1)) "昨天 ✓" else "昨天")
+                    }
+                }
+                Button(
+                    onClick = onOpenCalendar,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("从日历选择其他日期")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagPickerDialog(
+    allTags: List<Tag>,
+    selectedTagIds: Set<Long>,
+    onToggleTag: (Long) -> Unit,
+    onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newTagName by remember { mutableStateOf("") }
+    var inlineError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择或新建标签") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = newTagName,
+                        onValueChange = {
+                            newTagName = it.take(24)
+                            inlineError = null
+                        },
+                        singleLine = true,
+                        placeholder = { Text("输入新标签名") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            onCreateTag(
+                                newTagName,
+                                { err -> inlineError = err },
+                                {
+                                    newTagName = ""
+                                    inlineError = null
+                                },
+                            )
+                        },
+                    ) {
+                        Text("添加")
+                    }
+                }
+                if (inlineError != null) {
+                    Text(
+                        text = inlineError!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (allTags.isEmpty()) {
+                    Text(
+                        text = "暂无已有标签，可直接在上方新建并自动选中。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        allTags.forEach { tag ->
+                            FilterChip(
+                                selected = tag.id in selectedTagIds,
+                                onClick = { onToggleTag(tag.id) },
+                                label = { Text("#${tag.name}") },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成")
+            }
+        },
+    )
+}
+
+private fun formatDateChipLabel(selectedDate: LocalDate, today: LocalDate): String =
+    when (selectedDate) {
+        today -> "今天"
+        today.minusDays(1) -> "昨天"
+        else -> "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
+    }
+
+private fun previewQuickRecordState(): QuickRecordUiState = QuickRecordUiState(
+    type = TransactionType.EXPENSE,
+    expression = "18.5+6",
+    evalResult = AmountEvalResult.Valid(2450L),
+    hasOperator = true,
+    categories = listOf(
+        Category(1L, "餐饮", TransactionType.EXPENSE, "food", 0xFF0F766E, 1, false),
+        Category(2L, "交通", TransactionType.EXPENSE, "transport", 0xFF0D9488, 2, false),
+        Category(3L, "购物", TransactionType.EXPENSE, "shopping", 0xFF0284C7, 3, false),
+        Category(4L, "日用", TransactionType.EXPENSE, "daily", 0xFF14B8A6, 4, false),
+        Category(5L, "娱乐", TransactionType.EXPENSE, "entertainment", 0xFF6366F1, 5, false),
+        Category(6L, "居住", TransactionType.EXPENSE, "housing", 0xFF475569, 6, false),
+        Category(7L, "医疗", TransactionType.EXPENSE, "medical", 0xFFE11D48, 7, false),
+        Category(8L, "社交", TransactionType.EXPENSE, "social", 0xFFD97706, 8, false),
+        Category(9L, "其他", TransactionType.EXPENSE, "other_expense", 0xFF64748B, 9, false),
+    ),
+    selectedCategoryId = 1L,
+    selectedDate = LocalDate.of(2026, 12, 22),
+    today = LocalDate.of(2026, 12, 22),
+    note = "午饭+咖啡",
+)
+
+@Preview(name = "Quick Record Light", showBackground = true, widthDp = 360)
+@Composable
+private fun QuickRecordPreviewLight() {
+    FinSparkTheme(darkTheme = false) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            QuickRecordSheetContent(
+                uiState = previewQuickRecordState(),
+                onSelectType = {},
+                onSelectCategory = {},
+                onDigit = {},
+                onDot = {},
+                onOperator = {},
+                onBackspace = {},
+                onSelectToday = {},
+                onSelectYesterday = {},
+                onSelectDate = {},
+                onUpdateNote = {},
+                onToggleTag = {},
+                onCreateTag = { _, _, _ -> },
+                onSave = {},
+                onDelete = {},
+            )
+        }
+    }
+}
+
+@Preview(
+    name = "Quick Record Dark",
+    showBackground = true,
+    widthDp = 360,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun QuickRecordPreviewDark() {
+    FinSparkTheme(darkTheme = true) {
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            QuickRecordSheetContent(
+                uiState = previewQuickRecordState(),
+                onSelectType = {},
+                onSelectCategory = {},
+                onDigit = {},
+                onDot = {},
+                onOperator = {},
+                onBackspace = {},
+                onSelectToday = {},
+                onSelectYesterday = {},
+                onSelectDate = {},
+                onUpdateNote = {},
+                onToggleTag = {},
+                onCreateTag = { _, _, _ -> },
+                onSave = {},
+                onDelete = {},
+            )
+        }
+    }
+}

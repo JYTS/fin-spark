@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">灵账</string>
-    <string name="app_subtitle">FinSpark · 本地优先 AI 记账</string>
-    <string name="m0_status_badge">M0 工程基线已就绪</string>
+    <string name="app_name">FinSpark</string>
+    <string name="brand_cn_name">溯流</string>
+    <string name="app_subtitle">溯流 · FinSpark 本地优先 AI 记账</string>
+    <string name="tab_ledger">流水</string>
+    <string name="tab_stats">统计</string>
+    <string name="tab_ai">AI</string>
+    <string name="tab_settings">设置</string>
 </resources>

@@ -1,0 +1,32 @@
+package com.finspark.app.ui
+
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.finspark.app.FinSparkApp
+import com.finspark.app.ui.ledger.LedgerHomeViewModel
+import com.finspark.app.ui.ledger.QuickRecordViewModel
+
+object FinSparkViewModelFactory {
+    val Factory: ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            LedgerHomeViewModel(
+                transactionRepository = container.transactionRepository,
+                clock = container.clock,
+                zoneId = container.zoneId,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            QuickRecordViewModel(
+                categoryRepository = container.categoryRepository,
+                tagRepository = container.tagRepository,
+                transactionRepository = container.transactionRepository,
+                clock = container.clock,
+                zoneId = container.zoneId,
+            )
+        }
+    }
+}
