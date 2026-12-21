@@ -56,6 +56,8 @@ import com.finspark.app.ui.ledger.QuickRecordViewModel
 import com.finspark.app.ui.settings.CategoryTagManagementScreen
 import com.finspark.app.ui.settings.CategoryTagViewModel
 import com.finspark.app.ui.settings.SettingsScreen
+import com.finspark.app.ui.stats.StatsScreen
+import com.finspark.app.ui.stats.StatsViewModel
 import com.finspark.app.ui.theme.FinSparkDesign
 
 object FinSparkRoutes {
@@ -174,10 +176,21 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             }
 
             composable(FinSparkRoutes.STATS) {
-                MilestonePlaceholderScreen(
-                    title = "统计分析",
-                    subtitle = "将在 M2 提供 Vico 趋势折线图、分类水平占比条与点击下钻明细。",
-                    icon = Icons.Rounded.BarChart,
+                val statsViewModel: StatsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+                val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
+                StatsScreen(
+                    uiState = statsState,
+                    zoneId = app.container.zoneId,
+                    onSelectMode = statsViewModel::selectMode,
+                    onSelectType = statsViewModel::selectType,
+                    onPreviousPeriod = statsViewModel::previousPeriod,
+                    onNextPeriod = statsViewModel::nextPeriod,
+                    onCategoryClick = statsViewModel::openCategoryDrillDown,
+                    onDismissDrillDown = statsViewModel::closeCategoryDrillDown,
+                    onTransactionClick = { tx ->
+                        quickRecordViewModel.openForEdit(tx)
+                        showQuickRecordSheet = true
+                    },
                 )
             }
 
