@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Explicitly exclude Tink keyset and encrypted DataStore even though allowBackup=false -->
+    <exclude domain="sharedpref" path="finspark_tink_keyset.xml" />
+    <exclude domain="file" path="datastore/" />
+</full-backup-content>

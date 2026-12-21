@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">灵账</string>
+    <string name="app_subtitle">FinSpark · 本地优先 AI 记账</string>
+    <string name="m0_status_badge">M0 工程基线已就绪</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Explicitly exclude Tink keyset and encrypted DataStore -->
+        <exclude domain="sharedpref" path="finspark_tink_keyset.xml" />
+        <exclude domain="file" path="datastore/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Keystore-backed keysets are hardware/device-bound and must never be transferred -->
+        <exclude domain="sharedpref" path="finspark_tink_keyset.xml" />
+        <exclude domain="file" path="datastore/" />
+    </device-transfer>
+</data-extraction-rules>
