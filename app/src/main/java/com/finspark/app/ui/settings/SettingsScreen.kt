@@ -44,6 +44,7 @@ import com.finspark.app.ui.theme.FinSparkTheme
 @Composable
 fun SettingsScreen(
     onOpenCategoryTags: () -> Unit,
+    onOpenBackupSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -62,57 +63,7 @@ fun SettingsScreen(
             modifier = Modifier.padding(vertical = 4.dp),
         )
 
-        // Active M1 Settings Card
-        Surface(
-            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(FinSparkDesign.CardCorner))
-                .clickable(onClick = onOpenCategoryTags),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Category,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "分类与标签管理",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "管理支出/收入一级分类、归档恢复与自由标签",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        // Upcoming Phase 1 Modules (M2-M4)
+        // Active Settings Card (M1 + M2)
         Surface(
             shape = RoundedCornerShape(FinSparkDesign.CardCorner),
             color = MaterialTheme.colorScheme.surface,
@@ -120,17 +71,34 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                UpcomingSettingRow(
-                    icon = Icons.Rounded.CloudUpload,
-                    title = "本地导出与 WebDAV 快照备份",
-                    subtitle = "JSON 全量恢复、CSV 导出与加密 WebDAV",
-                    badge = "M2",
+                ActiveSettingRow(
+                    icon = Icons.Rounded.Category,
+                    title = "分类与标签管理",
+                    subtitle = "管理支出/收入一级分类、归档恢复与自由标签",
+                    onClick = onOpenCategoryTags,
                 )
                 HorizontalDivider(
                     thickness = FinSparkDesign.BorderWidth,
                     color = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.padding(start = 68.dp),
                 )
+                ActiveSettingRow(
+                    icon = Icons.Rounded.CloudUpload,
+                    title = "本地导出与 WebDAV 快照备份",
+                    subtitle = "JSON 全量恢复、CSV 导出与加密 WebDAV",
+                    onClick = onOpenBackupSettings,
+                )
+            }
+        }
+
+        // Upcoming Phase 1 Modules (M3-M4)
+        Surface(
+            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 UpcomingSettingRow(
                     icon = Icons.Rounded.AutoAwesome,
                     title = "AI 模型配置",
@@ -175,6 +143,55 @@ fun SettingsScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ActiveSettingRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -236,7 +253,7 @@ private fun UpcomingSettingRow(
 @Composable
 private fun SettingsPreviewLight() {
     FinSparkTheme(darkTheme = false) {
-        SettingsScreen(onOpenCategoryTags = {})
+        SettingsScreen(onOpenCategoryTags = {}, onOpenBackupSettings = {})
     }
 }
 
@@ -250,6 +267,6 @@ private fun SettingsPreviewLight() {
 @Composable
 private fun SettingsPreviewDark() {
     FinSparkTheme(darkTheme = true) {
-        SettingsScreen(onOpenCategoryTags = {})
+        SettingsScreen(onOpenCategoryTags = {}, onOpenBackupSettings = {})
     }
 }
