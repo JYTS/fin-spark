@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -171,12 +172,13 @@ fun StatsScreen(
             }
 
             item(key = "trend_chart") {
-                TrendChartCard(report = report)
+                TrendChartCard(report = report, isLoaded = uiState.isLoaded)
             }
 
             item(key = "category_breakdown") {
                 CategoryBreakdownCard(
                     report = report,
+                    isLoaded = uiState.isLoaded,
                     onCategoryClick = onCategoryClick,
                 )
             }
@@ -347,7 +349,10 @@ private fun StatsOverviewCard(report: StatsReport) {
 }
 
 @Composable
-private fun TrendChartCard(report: StatsReport) {
+private fun TrendChartCard(
+    report: StatsReport,
+    isLoaded: Boolean,
+) {
     val isIncome = report.type == TransactionType.INCOME
     val lineColor = if (isIncome) FinSparkDesign.colors.income else MaterialTheme.colorScheme.primary
     val hasData = report.activeTotalCents > 0L && report.trendPoints.isNotEmpty()
@@ -387,7 +392,13 @@ private fun TrendChartCard(report: StatsReport) {
                 }
             }
 
-            if (!hasData) {
+            if (!isLoaded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp),
+                )
+            } else if (!hasData) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -477,6 +488,7 @@ private fun VicoTrendLineChart(
 @Composable
 private fun CategoryBreakdownCard(
     report: StatsReport,
+    isLoaded: Boolean,
     onCategoryClick: (Long) -> Unit,
 ) {
     val baseBarColor = if (report.type == TransactionType.INCOME) {
@@ -519,7 +531,13 @@ private fun CategoryBreakdownCard(
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
 
-            if (report.categoryBreakdown.isEmpty()) {
+            if (!isLoaded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp),
+                )
+            } else if (report.categoryBreakdown.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -597,7 +615,7 @@ private fun CategoryProportionRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -611,17 +629,20 @@ private fun CategoryProportionRow(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Text(
                         text = "${StatsPeriodCalculator.formatSharePermille(item.sharePermille)} · ${item.transactionCount}笔",
                         style = MaterialTheme.typography.labelSmall.tabularNums(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
                 Text(
                     text = LedgerCurrency.formatCentsGrouped(item.amountCents),
                     style = MaterialTheme.typography.titleSmall.tabularNums(),
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                 )
             }
 
@@ -720,7 +741,7 @@ private fun CategoryDrillDownSheetContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(320.dp),
+                .heightIn(max = 360.dp),
         ) {
             items(
                 items = breakdown.transactions,
@@ -782,6 +803,14 @@ private fun formatCompactYuanAxis(value: Double): String {
     return when {
         absVal >= 10_000.0 -> "¥${(value / 10_000.0 * 10).roundToInt() / 10.0}w"
         absVal >= 1_000.0 -> "¥${(value / 1_000.0 * 10).roundToInt() / 10.0}k"
+        absVal in 0.001..9.99 -> {
+            val roundedTenth = (value * 10).roundToInt() / 10.0
+            if (roundedTenth == roundedTenth.roundToInt().toDouble()) {
+                "¥${roundedTenth.roundToInt()}"
+            } else {
+                "¥$roundedTenth"
+            }
+        }
         else -> "¥${value.roundToInt()}"
     }
 }

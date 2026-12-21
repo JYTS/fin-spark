@@ -117,6 +117,34 @@ class StatsCalculatorAndViewModelTest {
         assertEquals(19_999L, yearReport.totalExpenseCents)
         assertEquals(10_000L, yearReport.trendPoints[1].amountCents) // Feb
         assertEquals(9_999L, yearReport.trendPoints[2].amountCents) // Mar
+
+        // Empty period edge case
+        val emptyReport = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.MONTH,
+            selectedMonth = YearMonth.of(2024, 6),
+            selectedYear = 2024,
+            type = TransactionType.EXPENSE,
+            transactions = txs,
+            zoneId = zone,
+        )
+        assertEquals(0L, emptyReport.activeTotalCents)
+        assertNull(emptyReport.peakBucket)
+        assertEquals(0, emptyReport.categoryBreakdown.size)
+
+        // Category breakdown tie-breaking: equal amountCents orders by sortOrder ASC, then id ASC
+        val tieReport = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.MONTH,
+            selectedMonth = YearMonth.of(2024, 2),
+            selectedYear = 2024,
+            type = TransactionType.EXPENSE,
+            transactions = listOf(
+                sampleTx(10L, 5_000L, TransactionType.EXPENSE, shop, feb29), // sortOrder = 2
+                sampleTx(11L, 5_000L, TransactionType.EXPENSE, food, feb29), // sortOrder = 1
+            ),
+            zoneId = zone,
+        )
+        assertEquals(listOf(food.id, shop.id), tieReport.categoryBreakdown.map { it.category.id })
+        assertEquals(listOf(500, 500), tieReport.categoryBreakdown.map { it.sharePermille })
     }
 
     @Test
@@ -126,7 +154,10 @@ class StatsCalculatorAndViewModelTest {
         val dec10 = LocalDate.of(2026, 12, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val nov10 = LocalDate.of(2026, 11, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
-        txRepo.createTransaction(4_500L, TransactionType.EXPENSE, food.id, "火锅", dec10)
+        val decTxId = (
+            txRepo.createTransaction(4_500L, TransactionType.EXPENSE, food.id, "火锅", dec10) as
+                com.finspark.app.data.repository.SaveTransactionResult.Success
+            ).transactionId
         txRepo.createTransaction(100_000L, TransactionType.INCOME, salary.id, "工资", dec10)
         txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "上月面条", nov10)
 
@@ -142,11 +173,45 @@ class StatsCalculatorAndViewModelTest {
         assertNotNull(vm.uiState.value.drillDownCategory)
         assertEquals(listOf("火锅"), vm.uiState.value.drillDownCategory!!.transactions.map { it.note })
 
-        // Switching to YEAR aggregates both Nov and Dec and clears drilldown
-        vm.selectMode(StatsPeriodMode.YEAR)
+        vm.closeCategoryDrillDown()
         advanceUntilIdle()
         assertNull(vm.uiState.value.drillDownCategory)
-        assertEquals(6_500L, vm.uiState.value.report.totalExpenseCents)
+
+        // Month stepping forward (Dec 2026 -> Jan 2027) and backward (Jan 2027 -> Dec 2026 -> Nov 2026)
+        vm.nextPeriod()
+        advanceUntilIdle()
+        assertEquals(YearMonth.of(2027, 1), vm.uiState.value.report.selectedMonth)
+        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
+
+        vm.previousPeriod()
+        vm.previousPeriod()
+        advanceUntilIdle()
+        assertEquals(YearMonth.of(2026, 11), vm.uiState.value.report.selectedMonth)
+        assertEquals(2_000L, vm.uiState.value.report.totalExpenseCents)
+        vm.nextPeriod()
+        advanceUntilIdle()
+
+        // Live Room deletion while drilldown is open resolves drillDownCategory to null
+        vm.openCategoryDrillDown(food.id)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.drillDownCategory)
+        txRepo.deleteTransaction(decTxId)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.drillDownCategory)
+        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
+
+        // Switching to YEAR aggregates remaining Nov expense and supports year stepping
+        vm.selectMode(StatsPeriodMode.YEAR)
+        advanceUntilIdle()
+        assertEquals(2026, vm.uiState.value.report.selectedYear)
+        assertEquals(2_000L, vm.uiState.value.report.totalExpenseCents)
+
+        vm.previousPeriod()
+        advanceUntilIdle()
+        assertEquals(2025, vm.uiState.value.report.selectedYear)
+        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
+        vm.nextPeriod()
+        advanceUntilIdle()
 
         // Switching to INCOME shows salary
         vm.selectType(TransactionType.INCOME)
