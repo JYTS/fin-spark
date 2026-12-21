@@ -203,7 +203,11 @@ class CategoryTagViewModel(
         controlState.update { it.copy(pendingArchivedConflict = null) }
     }
 
-    fun deleteCategory(id: Long, onSuccess: () -> Unit) {
+    fun deleteCategory(
+        id: Long,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit = { setFeedback(it) },
+    ) {
         viewModelScope.launch {
             try {
                 when (categoryRepository.deleteCategory(id)) {
@@ -211,14 +215,14 @@ class CategoryTagViewModel(
                         onSuccess()
                         setFeedback("已彻底删除分类")
                     }
-                    DeleteCategoryResult.InUseByTransactions -> setFeedback("该分类关联历史流水，仅可归档不可删除")
-                    DeleteCategoryResult.LastActiveCategory -> setFeedback("每种收支类型至少保留 1 个活跃分类")
-                    DeleteCategoryResult.NotFound -> setFeedback("该分类不存在")
+                    DeleteCategoryResult.InUseByTransactions -> onError("该分类关联历史流水，仅可归档不可删除")
+                    DeleteCategoryResult.LastActiveCategory -> onError("每种收支类型至少保留 1 个活跃分类")
+                    DeleteCategoryResult.NotFound -> onError("该分类不存在")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                setFeedback("删除失败，请重试")
+                onError("删除失败，请重试")
             }
         }
     }
@@ -272,7 +276,11 @@ class CategoryTagViewModel(
         }
     }
 
-    fun deleteTag(id: Long, onSuccess: () -> Unit = {}) {
+    fun deleteTag(
+        id: Long,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = { setFeedback(it) },
+    ) {
         viewModelScope.launch {
             try {
                 val removed = tagRepository.deleteTag(id)
@@ -280,12 +288,12 @@ class CategoryTagViewModel(
                     onSuccess()
                     setFeedback("已删除标签（不影响历史流水）")
                 } else {
-                    setFeedback("该标签不存在")
+                    onError("该标签不存在")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                setFeedback("删除标签失败，请重试")
+                onError("删除标签失败，请重试")
             }
         }
     }

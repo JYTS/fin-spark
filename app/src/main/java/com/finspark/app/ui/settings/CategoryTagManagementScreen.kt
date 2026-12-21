@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -76,12 +75,12 @@ fun CategoryTagManagementScreen(
     onRenameCategory: (id: Long, name: String, iconKey: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onArchiveCategory: (Long) -> Unit,
     onRestoreCategory: (Long) -> Unit,
-    onDeleteCategory: (Long, onSuccess: () -> Unit) -> Unit,
+    onDeleteCategory: (Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onConfirmRestoreConflict: () -> Unit,
     onDismissConflict: () -> Unit,
     onCreateTag: (name: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onRenameTag: (id: Long, name: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
-    onDeleteTag: (id: Long, onSuccess: () -> Unit) -> Unit,
+    onDeleteTag: (id: Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onConsumeFeedback: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -98,9 +97,7 @@ fun CategoryTagManagementScreen(
     }
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .navigationBarsPadding(),
+        modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
@@ -366,20 +363,20 @@ fun CategoryTagManagementScreen(
     }
 
     editingCategory?.let { target ->
+        val canDelete = target.transactionCount == 0 &&
+            (target.category.isArchived || uiState.activeCategories.size > 1)
         CategoryEditorDialog(
             title = "编辑分类",
             initialName = target.category.name,
             initialIconKey = target.category.iconKey,
-            canDelete = target.transactionCount == 0,
+            canDelete = canDelete,
             onDismiss = { editingCategory = null },
             onSave = { name, iconKey, onError ->
                 onRenameCategory(target.category.id, name, iconKey, { editingCategory = null }, onError)
             },
-            onDelete = if (target.transactionCount == 0) {
-                {
-                    onDeleteCategory(target.category.id) {
-                        editingCategory = null
-                    }
+            onDelete = if (canDelete) {
+                { onError ->
+                    onDeleteCategory(target.category.id, { editingCategory = null }, onError)
                 }
             } else {
                 null
@@ -431,10 +428,8 @@ fun CategoryTagManagementScreen(
             onSave = { name, onError ->
                 onRenameTag(tag.id, name, { editingTag = null }, onError)
             },
-            onDelete = {
-                onDeleteTag(tag.id) {
-                    editingTag = null
-                }
+            onDelete = { onError ->
+                onDeleteTag(tag.id, { editingTag = null }, onError)
             },
         )
     }
@@ -623,7 +618,7 @@ private fun CategoryEditorDialog(
     canDelete: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, iconKey: String, onError: (String) -> Unit) -> Unit,
-    onDelete: (() -> Unit)?,
+    onDelete: ((onError: (String) -> Unit) -> Unit)?,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey) }
@@ -671,37 +666,41 @@ private fun CategoryEditorDialog(
                             row.forEach { option ->
                                 val selected = option.key == selectedIconKey
                                 Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            },
-                                        )
-                                        .then(
-                                            if (selected) {
-                                                Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .clickable { selectedIconKey = option.key },
+                                    modifier = Modifier.weight(1f),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = option.icon,
-                                        contentDescription = option.label,
-                                        tint = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant
+                                                },
+                                            )
+                                            .then(
+                                                if (selected) {
+                                                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .clickable { selectedIconKey = option.key },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = option.icon,
+                                            contentDescription = option.label,
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                             repeat(5 - row.size) {
@@ -712,7 +711,7 @@ private fun CategoryEditorDialog(
                 }
                 if (canDelete && onDelete != null) {
                     TextButton(
-                        onClick = onDelete,
+                        onClick = { onDelete { err -> errorMessage = err } },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
@@ -745,7 +744,7 @@ private fun TagEditorDialog(
     initialName: String,
     onDismiss: () -> Unit,
     onSave: (name: String, onError: (String) -> Unit) -> Unit,
-    onDelete: (() -> Unit)?,
+    onDelete: ((onError: (String) -> Unit) -> Unit)?,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -774,7 +773,7 @@ private fun TagEditorDialog(
                 }
                 if (onDelete != null) {
                     TextButton(
-                        onClick = onDelete,
+                        onClick = { onDelete { err -> errorMessage = err } },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
@@ -832,12 +831,12 @@ private fun CategoryTagPreviewLight() {
             onRenameCategory = { _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
-            onDeleteCategory = { _, _ -> },
+            onDeleteCategory = { _, _, _ -> },
             onConfirmRestoreConflict = {},
             onDismissConflict = {},
             onCreateTag = { _, _, _ -> },
             onRenameTag = { _, _, _, _ -> },
-            onDeleteTag = { _, _ -> },
+            onDeleteTag = { _, _, _ -> },
             onConsumeFeedback = {},
         )
     }
@@ -861,12 +860,12 @@ private fun CategoryTagPreviewDark() {
             onRenameCategory = { _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
-            onDeleteCategory = { _, _ -> },
+            onDeleteCategory = { _, _, _ -> },
             onConfirmRestoreConflict = {},
             onDismissConflict = {},
             onCreateTag = { _, _, _ -> },
             onRenameTag = { _, _, _, _ -> },
-            onDeleteTag = { _, _ -> },
+            onDeleteTag = { _, _, _ -> },
             onConsumeFeedback = {},
         )
     }
