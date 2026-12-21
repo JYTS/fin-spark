@@ -21,12 +21,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,7 +66,6 @@ private data class QuickRecordFormState(
     val inlineNotice: String? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class QuickRecordViewModel(
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
@@ -78,31 +77,34 @@ class QuickRecordViewModel(
     private fun currentLocalDate(): LocalDate =
         LedgerDateTimeHelper.epochMillisToLocalDate(clock.millis(), zoneId)
 
-    private val selectedTypeFlow = MutableStateFlow(TransactionType.EXPENSE)
-
     private val formState = MutableStateFlow(
         QuickRecordFormState(selectedDate = currentLocalDate()),
     )
 
-    private val activeCategoriesFlow = selectedTypeFlow.flatMapLatest { type ->
-        categoryRepository.observeActiveByType(type)
-    }
+    private val expenseCategoriesFlow: StateFlow<List<Category>> =
+        categoryRepository.observeActiveByType(TransactionType.EXPENSE)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val incomeCategoriesFlow: StateFlow<List<Category>> =
+        categoryRepository.observeActiveByType(TransactionType.INCOME)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val allTagsFlow: StateFlow<List<Tag>> =
+        tagRepository.observeAll()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val uiState: StateFlow<QuickRecordUiState> = combine(
         formState,
-        activeCategoriesFlow,
-        tagRepository.observeAll(),
-    ) { form, activeCategories, allTags ->
-        val archivedForCurrentType = form.archivedEditingCategory
-            ?.takeIf { it.type == form.type && activeCategories.none { active -> active.id == it.id } }
-        val displayCategories = if (archivedForCurrentType != null) {
-            activeCategories + archivedForCurrentType
-        } else {
-            activeCategories
+        expenseCategoriesFlow,
+        incomeCategoriesFlow,
+        allTagsFlow,
+    ) { form, expenseCategories, incomeCategories, allTags ->
+        val activeCategories = when (form.type) {
+            TransactionType.EXPENSE -> expenseCategories
+            TransactionType.INCOME -> incomeCategories
         }
-        val effectiveCategoryId = form.selectedCategoryId
-            ?.takeIf { id -> displayCategories.any { it.id == id } }
-            ?: displayCategories.firstOrNull()?.id
+        val displayCategories = buildDisplayCategories(form, activeCategories)
+        val effectiveCategoryId = resolveCategoryId(form, displayCategories)
 
         QuickRecordUiState(
             editingTransactionId = form.editingTransactionId,
@@ -116,14 +118,14 @@ class QuickRecordViewModel(
             today = currentLocalDate(),
             note = form.note,
             allTags = allTags,
-            selectedTagIds = form.selectedTagIds.filter { id -> allTags.any { it.id == id } }.toSet(),
+            selectedTagIds = form.selectedTagIds,
             isSaving = form.isSaving,
             errorMessage = form.errorMessage,
             inlineNotice = form.inlineNotice,
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = QuickRecordUiState(
             selectedDate = currentLocalDate(),
             today = currentLocalDate(),
@@ -131,7 +133,6 @@ class QuickRecordViewModel(
     )
 
     fun openForCreate(defaultDate: LocalDate = currentLocalDate()) {
-        selectedTypeFlow.value = TransactionType.EXPENSE
         formState.value = QuickRecordFormState(
             editingTransactionId = null,
             type = TransactionType.EXPENSE,
@@ -149,7 +150,6 @@ class QuickRecordViewModel(
     }
 
     fun openForEdit(transaction: LedgerTransaction) {
-        selectedTypeFlow.value = transaction.type
         formState.value = QuickRecordFormState(
             editingTransactionId = transaction.id,
             type = transaction.type,
@@ -168,7 +168,6 @@ class QuickRecordViewModel(
 
     fun selectType(type: TransactionType) {
         if (formState.value.type == type) return
-        selectedTypeFlow.value = type
         formState.update {
             it.copy(
                 type = type,
@@ -276,11 +275,8 @@ class QuickRecordViewModel(
         currentHomeMonth: YearMonth,
         onSaved: (savedMonth: YearMonth, keepOpen: Boolean) -> Unit,
     ) {
-        val form = formState.value
-        if (form.isSaving) return
-        val snapshot = uiState.value
-
-        val amountCents = when (val eval = AmountExpressionEvaluator.evaluate(form.expression)) {
+        val currentForm = formState.value
+        val amountCents = when (val eval = AmountExpressionEvaluator.evaluate(currentForm.expression)) {
             is AmountEvalResult.Valid -> eval.amountCents
             AmountEvalResult.Empty -> {
                 formState.update { it.copy(errorMessage = "请输入金额") }
@@ -300,93 +296,149 @@ class QuickRecordViewModel(
             }
         }
 
-        val categoryId = form.selectedCategoryId
-            ?.takeIf { id -> snapshot.categories.any { it.id == id } }
-            ?: snapshot.selectedCategoryId
-        if (categoryId == null) {
-            formState.update { it.copy(errorMessage = "当前无可用分类，请先在设置中恢复或新建分类") }
-            return
+        // Atomically acquire saving lock synchronously before launching coroutine
+        var acquiredForm: QuickRecordFormState? = null
+        formState.update { state ->
+            if (state.isSaving) {
+                state
+            } else {
+                acquiredForm = state
+                state.copy(isSaving = true, errorMessage = null, inlineNotice = null)
+            }
         }
-
-        val referenceInstant = form.originalOccurredAt?.let { Instant.ofEpochMilli(it) } ?: clock.instant()
-        val occurredAt = LedgerDateTimeHelper.combineDateWithReferenceTime(
-            date = form.selectedDate,
-            referenceInstant = referenceInstant,
-            zoneId = zoneId,
-        )
-        val savedMonth = LedgerDateTimeHelper.epochMillisToYearMonth(occurredAt, zoneId)
-        val selectedCategoryName = snapshot.categories.firstOrNull { it.id == categoryId }?.name.orEmpty()
-        val validTagIds = form.selectedTagIds
-            .filter { id -> snapshot.allTags.any { it.id == id } }
-            .toSet()
+        val form = acquiredForm ?: return
 
         viewModelScope.launch {
-            formState.update { it.copy(isSaving = true, errorMessage = null, inlineNotice = null) }
-            val result = if (form.editingTransactionId == null) {
-                transactionRepository.createTransaction(
-                    amountCents = amountCents,
-                    type = form.type,
-                    categoryId = categoryId,
-                    note = form.note,
-                    occurredAt = occurredAt,
-                    tagIds = validTagIds,
-                )
-            } else {
-                transactionRepository.updateTransaction(
-                    id = form.editingTransactionId,
-                    amountCents = amountCents,
-                    type = form.type,
-                    categoryId = categoryId,
-                    note = form.note,
-                    occurredAt = occurredAt,
-                    tagIds = validTagIds,
-                )
-            }
-
-            when (result) {
-                is SaveTransactionResult.Success -> {
-                    if (keepOpen && form.editingTransactionId == null) {
-                        val monthHint = if (savedMonth != currentHomeMonth) {
-                            "（已记入 ${savedMonth.year}年${savedMonth.monthValue}月）"
-                        } else {
-                            ""
-                        }
-                        formState.update {
-                            it.copy(
-                                expression = "",
-                                note = "",
-                                selectedTagIds = emptySet(),
-                                isSaving = false,
-                                errorMessage = null,
-                                inlineNotice = "已入账 $selectedCategoryName ${LedgerCurrency.formatCents(amountCents)}$monthHint",
-                            )
-                        }
-                        onSaved(savedMonth, true)
-                    } else {
-                        formState.update { it.copy(isSaving = false, errorMessage = null) }
-                        onSaved(savedMonth, false)
-                    }
+            try {
+                val cachedActive = when (form.type) {
+                    TransactionType.EXPENSE -> expenseCategoriesFlow.value
+                    TransactionType.INCOME -> incomeCategoriesFlow.value
                 }
-                SaveTransactionResult.InvalidAmount -> setSaveError("金额无效")
-                SaveTransactionResult.CategoryNotFound -> setSaveError("所选分类不存在")
-                SaveTransactionResult.CategoryTypeMismatch -> setSaveError("分类与收支类型不匹配")
-                SaveTransactionResult.CategoryArchived -> setSaveError("已归档分类不可用于新建或改选")
-                SaveTransactionResult.TransactionNotFound -> setSaveError("该流水已被删除")
-                SaveTransactionResult.DuplicateExternalId -> setSaveError("重复流水标识")
+                val activeForType = cachedActive.ifEmpty {
+                    categoryRepository.observeActiveByType(form.type).first()
+                }
+                val displayCategories = buildDisplayCategories(form, activeForType)
+                val categoryId = resolveCategoryId(form, displayCategories)
+                if (categoryId == null) {
+                    setSaveError("当前无可用分类，请先在设置中恢复或新建分类")
+                    return@launch
+                }
+
+                val referenceInstant = form.originalOccurredAt?.let { Instant.ofEpochMilli(it) } ?: clock.instant()
+                val occurredAt = LedgerDateTimeHelper.combineDateWithReferenceTime(
+                    date = form.selectedDate,
+                    referenceInstant = referenceInstant,
+                    zoneId = zoneId,
+                )
+                val savedMonth = LedgerDateTimeHelper.epochMillisToYearMonth(occurredAt, zoneId)
+                val selectedCategoryName = displayCategories.firstOrNull { it.id == categoryId }?.name.orEmpty()
+
+                val result = if (form.editingTransactionId == null) {
+                    transactionRepository.createTransaction(
+                        amountCents = amountCents,
+                        type = form.type,
+                        categoryId = categoryId,
+                        note = form.note,
+                        occurredAt = occurredAt,
+                        tagIds = form.selectedTagIds,
+                    )
+                } else {
+                    transactionRepository.updateTransaction(
+                        id = form.editingTransactionId,
+                        amountCents = amountCents,
+                        type = form.type,
+                        categoryId = categoryId,
+                        note = form.note,
+                        occurredAt = occurredAt,
+                        tagIds = form.selectedTagIds,
+                    )
+                }
+
+                when (result) {
+                    is SaveTransactionResult.Success -> {
+                        if (keepOpen && form.editingTransactionId == null) {
+                            val monthHint = if (savedMonth != currentHomeMonth) {
+                                "（已记入 ${savedMonth.year}年${savedMonth.monthValue}月）"
+                            } else {
+                                ""
+                            }
+                            formState.update {
+                                it.copy(
+                                    expression = "",
+                                    note = "",
+                                    selectedTagIds = emptySet(),
+                                    isSaving = false,
+                                    errorMessage = null,
+                                    inlineNotice = "已入账 $selectedCategoryName ${LedgerCurrency.formatCents(amountCents)}$monthHint",
+                                )
+                            }
+                            onSaved(savedMonth, true)
+                        } else {
+                            formState.update { it.copy(isSaving = false, errorMessage = null) }
+                            onSaved(savedMonth, false)
+                        }
+                    }
+                    SaveTransactionResult.InvalidAmount -> setSaveError("金额无效")
+                    SaveTransactionResult.CategoryNotFound -> setSaveError("所选分类不存在")
+                    SaveTransactionResult.CategoryTypeMismatch -> setSaveError("分类与收支类型不匹配")
+                    SaveTransactionResult.CategoryArchived -> setSaveError("已归档分类不可用于新建或改选")
+                    SaveTransactionResult.TransactionNotFound -> setSaveError("该流水已被删除")
+                    SaveTransactionResult.DuplicateExternalId -> setSaveError("重复流水标识")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                setSaveError("保存失败，请重试")
             }
         }
     }
 
     fun deleteEditingTransaction(onDeleted: () -> Unit) {
-        val editingId = formState.value.editingTransactionId ?: return
-        if (formState.value.isSaving) return
+        var acquiredEditingId: Long? = null
+        formState.update { state ->
+            val id = state.editingTransactionId
+            if (id == null || state.isSaving) {
+                state
+            } else {
+                acquiredEditingId = id
+                state.copy(isSaving = true, errorMessage = null)
+            }
+        }
+        val editingId = acquiredEditingId ?: return
+
         viewModelScope.launch {
-            formState.update { it.copy(isSaving = true, errorMessage = null) }
-            transactionRepository.deleteTransaction(editingId)
-            formState.update { it.copy(isSaving = false) }
-            onDeleted()
+            try {
+                transactionRepository.deleteTransaction(editingId)
+                formState.update { it.copy(isSaving = false) }
+                onDeleted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                setSaveError("删除失败，请重试")
+            }
         }
     }
+
+    private fun buildDisplayCategories(
+        form: QuickRecordFormState,
+        activeCategories: List<Category>,
+    ): List<Category> {
+        val archivedForCurrentType = form.archivedEditingCategory
+            ?.takeIf { it.type == form.type && activeCategories.none { active -> active.id == it.id } }
+        return if (archivedForCurrentType != null) {
+            activeCategories + archivedForCurrentType
+        } else {
+            activeCategories
+        }
+    }
+
+    private fun resolveCategoryId(
+        form: QuickRecordFormState,
+        displayCategories: List<Category>,
+    ): Long? =
+        form.selectedCategoryId
+            ?.takeIf { id -> displayCategories.any { it.id == id } }
+            ?: displayCategories.firstOrNull()?.id
 
     private fun setSaveError(message: String) {
         formState.update { it.copy(isSaving = false, errorMessage = message) }

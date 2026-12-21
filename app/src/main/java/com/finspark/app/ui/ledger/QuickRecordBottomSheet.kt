@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -288,48 +289,52 @@ fun QuickRecordSheetContent(
                     }
                 }
 
-                // Compact note field
-                Box(
+                // Compact note field with full-box tap target via decorationBox
+                BasicTextField(
+                    value = uiState.note,
+                    onValueChange = onUpdateNote,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .weight(1f)
                         .height(36.dp)
-                        .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
-                        .background(MaterialTheme.colorScheme.background)
-                        .border(
-                            width = FinSparkDesign.BorderWidth,
-                            color = if (isNoteFocused) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
-                        )
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (uiState.note.isEmpty()) {
-                        Text(
-                            text = "添加备注…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    BasicTextField(
-                        value = uiState.note,
-                        onValueChange = onUpdateNote,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { isNoteFocused = it.isFocused },
-                    )
-                }
+                        .onFocusChanged { isNoteFocused = it.isFocused },
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+                                .background(MaterialTheme.colorScheme.background)
+                                .border(
+                                    width = FinSparkDesign.BorderWidth,
+                                    color = if (isNoteFocused) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                                )
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (uiState.note.isEmpty()) {
+                                Text(
+                                    text = "添加备注…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
             }
 
             if (uiState.errorMessage != null) {
@@ -572,7 +577,7 @@ private fun AmountDisplayBar(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = previewText,
@@ -586,15 +591,22 @@ private fun AmountDisplayBar(
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(0.95f),
             )
-            Text(
-                text = if (uiState.expression.isEmpty()) "¥0.00" else "¥${uiState.expression.replace('-', '−')}",
-                style = MaterialTheme.typography.headlineSmall.tabularNums(),
-                fontWeight = FontWeight.Bold,
-                color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
-                maxLines = 1,
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1.25f)
+                    .horizontalScroll(rememberScrollState(), reverseScrolling = true),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    text = if (uiState.expression.isEmpty()) "¥0.00" else "¥${uiState.expression.replace('-', '−')}",
+                    style = MaterialTheme.typography.headlineSmall.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

@@ -37,10 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.finspark.app.R
 import com.finspark.app.domain.calculator.DayLedgerGroup
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
@@ -166,7 +168,7 @@ private fun MonthHeaderBar(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "溯流 · FinSpark",
+                text = "${stringResource(R.string.brand_cn_name)} · ${stringResource(R.string.app_name)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

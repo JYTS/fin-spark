@@ -166,4 +166,91 @@ class LedgerViewModelsTest {
         homeCollector.cancel()
         quickCollector.cancel()
     }
+
+    @Test
+    fun quickRecordViewModel_immediateTypeSwitchAndSaveUsesIncomeCategoryWithoutRace() = runTest(testDispatcher) {
+        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
+        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone)
+        val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
+
+        // Do NOT call advanceUntilIdle() between selectType(INCOME) and save()
+        quickVm.openForCreate()
+        quickVm.selectType(TransactionType.INCOME)
+        "5000".forEach { quickVm.onDigit(it) }
+        var savedMonth: YearMonth? = null
+        quickVm.save(
+            keepOpen = false,
+            currentHomeMonth = YearMonth.of(2026, 12),
+            onSaved = { month, _ -> savedMonth = month },
+        )
+        advanceUntilIdle()
+
+        assertEquals(YearMonth.of(2026, 12), savedMonth)
+        assertEquals(500_000L, homeVm.uiState.value.totalIncomeCents)
+        assertEquals(0L, homeVm.uiState.value.totalExpenseCents)
+        homeCollector.cancel()
+    }
+
+    @Test
+    fun viewModels_handleValidationErrorsDateShortcutsMonthSteppingAndTagToggle() = runTest(testDispatcher) {
+        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone)
+        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
+        val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Month stepping
+        assertEquals(YearMonth.of(2026, 12), homeVm.uiState.value.selectedMonth)
+        homeVm.previousMonth()
+        advanceUntilIdle()
+        assertEquals(YearMonth.of(2026, 11), homeVm.uiState.value.selectedMonth)
+        homeVm.nextMonth()
+        advanceUntilIdle()
+        assertEquals(YearMonth.of(2026, 12), homeVm.uiState.value.selectedMonth)
+
+        // Validation errors: Empty, NonPositive ("5-5"), Overflow ("99999999.99+1")
+        quickVm.openForCreate()
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> }
+        advanceUntilIdle()
+        assertEquals("请输入金额", quickVm.uiState.value.errorMessage)
+
+        quickVm.onDigit('5')
+        quickVm.onOperator('-')
+        quickVm.onDigit('5')
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> }
+        advanceUntilIdle()
+        assertEquals("金额必须大于 ¥0.00", quickVm.uiState.value.errorMessage)
+
+        quickVm.openForCreate()
+        "99999999.99".forEach { if (it == '.') quickVm.onDot() else quickVm.onDigit(it) }
+        quickVm.onOperator('+')
+        quickVm.onDigit('1')
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> }
+        advanceUntilIdle()
+        assertEquals("金额超出上限", quickVm.uiState.value.errorMessage)
+
+        // Date shortcuts & tag error / toggle
+        quickVm.selectYesterday()
+        advanceUntilIdle()
+        assertEquals(LocalDate.of(2026, 12, 21), quickVm.uiState.value.selectedDate)
+        quickVm.selectToday()
+        advanceUntilIdle()
+        assertEquals(LocalDate.of(2026, 12, 22), quickVm.uiState.value.selectedDate)
+
+        var blankErr: String? = null
+        quickVm.createAndSelectTag("   ", onError = { blankErr = it }, onCreated = {})
+        advanceUntilIdle()
+        assertEquals("标签名称不能为空", blankErr)
+
+        quickVm.createAndSelectTag("报销", onError = {}, onCreated = {})
+        advanceUntilIdle()
+        val tagId = quickVm.uiState.value.selectedTagIds.single()
+        quickVm.toggleTag(tagId)
+        advanceUntilIdle()
+        assertTrue(quickVm.uiState.value.selectedTagIds.isEmpty())
+        quickVm.toggleTag(tagId)
+        advanceUntilIdle()
+        assertEquals(setOf(tagId), quickVm.uiState.value.selectedTagIds)
+
+        homeCollector.cancel()
+    }
 }
