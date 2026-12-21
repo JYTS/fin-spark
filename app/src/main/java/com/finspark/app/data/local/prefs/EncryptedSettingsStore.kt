@@ -131,15 +131,17 @@ class EncryptedSettingsStore(
     }
 
     suspend fun saveWebDavConfig(config: WebDavConfig) {
-        val sanitized = config.copy(
-            serverUrl = config.serverUrl.trim(),
-            remoteDir = config.remoteDir.trim().trim('/'),
-            username = config.username.trim(),
-        )
-        val encodedJson = json.encodeToString(sanitized)
-        val encrypted = cryptoProvider.encrypt(encodedJson, AAD_WEBDAV_CONFIG)
         dataStore.edit { prefs ->
-            prefs[KEY_WEBDAV_CONFIG_ENC] = encrypted
+            val existing = (decodeWebDavFromPrefs(prefs) as? DecodedConfig.Valid)?.config
+            val preservedLastBackup = config.lastBackupAtEpochMillis ?: existing?.lastBackupAtEpochMillis
+            val sanitized = config.copy(
+                serverUrl = config.serverUrl.trim(),
+                remoteDir = config.remoteDir.trim().trim('/'),
+                username = config.username.trim(),
+                lastBackupAtEpochMillis = preservedLastBackup,
+            )
+            val encodedJson = json.encodeToString(sanitized)
+            prefs[KEY_WEBDAV_CONFIG_ENC] = cryptoProvider.encrypt(encodedJson, AAD_WEBDAV_CONFIG)
         }
         clearedNoticeFlow.value = false
     }

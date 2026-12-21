@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CloudDone
@@ -53,7 +55,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,10 +72,6 @@ import com.finspark.app.data.local.backup.WebDavSnapshot
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.tabularNums
-import java.nio.charset.StandardCharsets
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun BackupSettingsRoute(
@@ -82,47 +80,20 @@ fun BackupSettingsRoute(
     viewModel: BackupSettingsViewModel,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var pendingWriteContent by remember { mutableStateOf<String?>(null) }
-    var pendingWriteLabel by remember { mutableStateOf("文件") }
 
     val createJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
-        val payload = pendingWriteContent
-        pendingWriteContent = null
-        if (uri != null && payload != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(payload.toByteArray(StandardCharsets.UTF_8))
-                            out.flush()
-                        } ?: error("无法打开写入流")
-                    }.isSuccess
-                }
-                viewModel.reportExportResult(ok, if (ok) "已导出 $pendingWriteLabel" else "写入文件失败")
-            }
+        if (uri != null) {
+            viewModel.exportJsonToUri(uri, context.contentResolver)
         }
     }
 
     val createCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv"),
     ) { uri ->
-        val payload = pendingWriteContent
-        pendingWriteContent = null
-        if (uri != null && payload != null) {
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(payload.toByteArray(StandardCharsets.UTF_8))
-                            out.flush()
-                        } ?: error("无法打开写入流")
-                    }.isSuccess
-                }
-                viewModel.reportExportResult(ok, if (ok) "已导出 $pendingWriteLabel" else "写入文件失败")
-            }
+        if (uri != null) {
+            viewModel.exportCsvToUri(uri, context.contentResolver)
         }
     }
 
@@ -130,20 +101,7 @@ fun BackupSettingsRoute(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            scope.launch {
-                val raw = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            input.bufferedReader(StandardCharsets.UTF_8).readText()
-                        }
-                    }.getOrNull()
-                }
-                if (raw == null) {
-                    viewModel.reportExportResult(false, "读取备份文件失败")
-                } else {
-                    viewModel.requestLocalJsonRestore(raw)
-                }
-            }
+            viewModel.readLocalJsonFromUri(uri, context.contentResolver)
         }
     }
 
@@ -151,21 +109,13 @@ fun BackupSettingsRoute(
         uiState = uiState,
         onBack = onBack,
         onExportJsonClick = {
-            viewModel.prepareLocalJsonExport { fileName, content ->
-                pendingWriteContent = content
-                pendingWriteLabel = fileName
-                createJsonLauncher.launch(fileName)
-            }
+            createJsonLauncher.launch(viewModel.suggestJsonBackupFileName())
         },
         onRestoreJsonClick = {
             openJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         },
         onExportCsvClick = {
-            viewModel.prepareLocalCsvExport { fileName, contentWithBom ->
-                pendingWriteContent = contentWithBom
-                pendingWriteLabel = fileName
-                createCsvLauncher.launch(fileName)
-            }
+            createCsvLauncher.launch(viewModel.suggestCsvExportFileName())
         },
         onUpdateServerUrl = viewModel::updateServerUrl,
         onUpdateRemoteDir = viewModel::updateRemoteDir,
@@ -260,6 +210,14 @@ fun BackupSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    uiState.busyLabel?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
         },
@@ -267,7 +225,8 @@ fun BackupSettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -393,6 +352,10 @@ fun BackupSettingsScreen(
                             singleLine = true,
                             label = { Text("服务地址（仅支持 https://）") },
                             placeholder = { Text("https://dav.jianguoyun.com/dav/") },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                            ),
                             shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -418,6 +381,10 @@ fun BackupSettingsScreen(
                             onValueChange = onUpdatePassword,
                             singleLine = true,
                             label = { Text("应用专用密码（Tink 加密存储）") },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                            ),
                             visualTransformation = if (passwordVisible) {
                                 VisualTransformation.None
                             } else {

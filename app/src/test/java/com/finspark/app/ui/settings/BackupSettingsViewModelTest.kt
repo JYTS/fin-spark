@@ -30,6 +30,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +53,7 @@ class BackupSettingsViewModelTest {
     private val fixedClock = Clock.fixed(Instant.parse("2026-12-22T04:15:30Z"), zone)
 
     private lateinit var database: FinSparkDatabase
+    private lateinit var server: MockWebServer
 
     @Before
     fun setUp() {
@@ -62,16 +65,19 @@ class BackupSettingsViewModelTest {
             .setTransactionExecutor { it.run() }
             .allowMainThreadQueries()
             .build()
+        server = MockWebServer()
+        server.start()
     }
 
     @After
     fun tearDown() {
+        server.shutdown()
         database.close()
         Dispatchers.resetMain()
     }
 
     @Test
-    fun backupViewModel_enforcesHttpsInterceptsEmptyUploadAndRestoresLocalJson() = runTest(testDispatcher) {
+    fun backupViewModel_enforcesHttpsMasksToStringAndRestoresLocalJson() = runTest(testDispatcher) {
         val dataStore = InMemoryPreferencesDataStore()
         val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
         val jsonManager = JsonBackupManager(database, fixedClock, zone)
@@ -81,10 +87,12 @@ class BackupSettingsViewModelTest {
         val vm = BackupSettingsViewModel(store, jsonManager, csvExporter, webDavClient, fixedClock, zone)
         advanceUntilIdle()
 
-        // HTTP URL rejected
+        // HTTP URL rejected in production mode
         vm.updateServerUrl("http://dav.example.com/dav")
         vm.updateUsername("alice")
-        vm.updatePassword("secret")
+        vm.updatePassword("secret-pass")
+        assertFalse(vm.uiState.value.toString().contains("secret-pass"))
+
         vm.saveWebDavConfig()
         advanceUntilIdle()
         assertEquals("出于安全策略，WebDAV 仅支持 HTTPS 地址", vm.uiState.value.feedbackMessage)
@@ -95,35 +103,98 @@ class BackupSettingsViewModelTest {
         advanceUntilIdle()
         assertEquals("WebDAV 配置已使用 Tink 加密保存", vm.uiState.value.feedbackMessage)
 
-        // Empty ledger upload triggers confirmation dialog instead of uploading directly
+        // Empty ledger upload triggers confirmation dialog
         vm.requestWebDavUpload()
         advanceUntilIdle()
         assertTrue(vm.uiState.value.pendingEmptyUploadConfirm)
         vm.dismissEmptyUploadConfirm()
         assertFalse(vm.uiState.value.pendingEmptyUploadConfirm)
 
-        // Local JSON export + restore round-trip
+        // Local JSON restore round-trip
         val categoryRepo = CategoryRepository(database)
         val txRepo = TransactionRepository(database, fixedClock)
         val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first()
         txRepo.createTransaction(3_600L, TransactionType.EXPENSE, food.id, "本地备份测试", fixedClock.millis())
+        val exportedJson = jsonManager.exportJson().json
+        assertEquals("finspark_backup_20261222_121530.json", vm.suggestJsonBackupFileName())
+        assertEquals("finspark_ledger_20261222_121530.csv", vm.suggestCsvExportFileName())
 
-        var exportedJson: String? = null
-        vm.prepareLocalJsonExport { _, content -> exportedJson = content }
-        advanceUntilIdle()
-        assertNotNull(exportedJson)
-
-        var exportedCsv: String? = null
-        vm.prepareLocalCsvExport { _, content -> exportedCsv = content }
-        advanceUntilIdle()
-        assertTrue(exportedCsv!!.startsWith(CsvExporter.UTF8_BOM))
-
-        // Request & confirm local JSON restore
-        vm.requestLocalJsonRestore(exportedJson!!)
+        vm.requestLocalJsonRestore(exportedJson)
         assertNotNull(vm.uiState.value.pendingLocalRestoreJson)
         vm.confirmLocalJsonRestore()
         advanceUntilIdle()
         assertTrue(vm.uiState.value.feedbackMessage!!.contains("恢复成功"))
+    }
+
+    @Test
+    fun backupViewModel_webDavConnectUploadListRestoreAndPreserveLastBackupAt() = runTest(testDispatcher) {
+        val dataStore = InMemoryPreferencesDataStore()
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val jsonManager = JsonBackupManager(database, fixedClock, zone)
+        val csvExporter = CsvExporter(database, fixedClock, zone)
+        val webDavClient = WebDavClient(WebDavClient.defaultHttpClient(), allowHttpForTesting = true)
+
+        val vm = BackupSettingsViewModel(
+            encryptedSettingsStore = store,
+            jsonBackupManager = jsonManager,
+            csvExporter = csvExporter,
+            webDavClient = webDavClient,
+            clock = fixedClock,
+            zoneId = zone,
+            allowHttpForTesting = true,
+        )
+        advanceUntilIdle()
+
+        vm.updateServerUrl(server.url("/dav").toString())
+        vm.updateRemoteDir("FinSpark")
+        vm.updateUsername("alice")
+        vm.updatePassword("app-secret")
+
+        // 1. Test connection
+        server.enqueue(MockResponse().setResponseCode(207))
+        vm.testWebDavConnection()
+        val tested = vm.uiState.first { !it.isBusy && it.feedbackMessage?.contains("连接成功") == true }
+        assertNotNull(tested.feedbackMessage)
+
+        // 2. Empty upload confirm -> MKCOL + PUT + PROPFIND
+        val propfindXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response>
+                <d:href>/dav/FinSpark/finspark_backup_20261222_121530.json</d:href>
+                <d:propstat><d:prop><d:getcontentlength>1024</d:getcontentlength></d:prop></d:propstat>
+              </d:response>
+            </d:multistatus>
+        """.trimIndent()
+        vm.requestWebDavUpload()
+        vm.uiState.first { it.pendingEmptyUploadConfirm }
+
+        server.enqueue(MockResponse().setResponseCode(201)) // MKCOL
+        server.enqueue(MockResponse().setResponseCode(201)) // PUT
+        server.enqueue(MockResponse().setResponseCode(207).setBody(propfindXml)) // PROPFIND
+        vm.confirmEmptyWebDavUpload()
+        val afterUpload = vm.uiState.first { !it.isBusy && it.lastBackupAtText != null }
+        assertEquals("2026-12-22 12:15", afterUpload.lastBackupAtText)
+        assertEquals(1, afterUpload.remoteSnapshots.size)
+
+        // 3. Re-saving config must preserve lastBackupAtText!
+        vm.saveWebDavConfig()
+        val afterResave = vm.uiState.first { !it.isBusy && it.feedbackMessage == "WebDAV 配置已使用 Tink 加密保存" }
+        assertEquals("2026-12-22 12:15", afterResave.lastBackupAtText)
+
+        // 4. Refresh snapshots and restore remote snapshot
+        val snapshotPayload = jsonManager.exportJson().json
+        server.enqueue(MockResponse().setResponseCode(207).setBody(propfindXml))
+        vm.refreshRemoteSnapshots()
+        val listed = vm.uiState.first { !it.isBusy && it.feedbackMessage?.contains("已加载 1 个远端快照") == true }
+        val target = listed.remoteSnapshots.single()
+
+        vm.requestWebDavRestore(target)
+        assertEquals(target, vm.uiState.value.pendingRestoreSnapshot)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(snapshotPayload))
+        vm.confirmWebDavRestore()
+        val restored = vm.uiState.first { !it.isBusy && it.feedbackMessage?.contains("已从云端恢复") == true }
+        assertTrue(restored.feedbackMessage!!.contains("0 笔流水"))
     }
 
     @Test

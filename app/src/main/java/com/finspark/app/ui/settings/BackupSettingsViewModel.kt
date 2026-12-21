@@ -1,5 +1,7 @@
 package com.finspark.app.ui.settings
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finspark.app.data.local.backup.CsvExporter
@@ -10,22 +12,27 @@ import com.finspark.app.data.local.backup.WebDavResult
 import com.finspark.app.data.local.backup.WebDavSnapshot
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.local.prefs.WebDavConfig
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class BackupSettingsUiState(
     val serverUrl: String = "",
     val remoteDir: String = "FinSpark",
     val username: String = "",
     val password: String = "",
+    val hasHydratedForm: Boolean = false,
     val lastBackupAtText: String? = null,
     val decryptionResetBanner: Boolean = false,
     val isBusy: Boolean = false,
@@ -38,6 +45,10 @@ data class BackupSettingsUiState(
 ) {
     val isWebDavFormValid: Boolean
         get() = serverUrl.trim().isNotEmpty() && username.trim().isNotEmpty() && password.isNotEmpty()
+
+    // Mask password to prevent accidental leakage in logs/crash reports
+    override fun toString(): String =
+        "BackupSettingsUiState(serverUrl=$serverUrl, remoteDir=$remoteDir, username=$username, password=***, isBusy=$isBusy, snapshots=${remoteSnapshots.size})"
 }
 
 class BackupSettingsViewModel(
@@ -47,12 +58,11 @@ class BackupSettingsViewModel(
     private val webDavClient: WebDavClient,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    internal val allowHttpForTesting: Boolean = false,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BackupSettingsUiState())
     val uiState: StateFlow<BackupSettingsUiState> = _uiState.asStateFlow()
-
-    private var formInitialized = false
 
     init {
         viewModelScope.launch {
@@ -62,13 +72,13 @@ class BackupSettingsViewModel(
                 }
                 val cfg = configState.config
                 _uiState.update { state ->
-                    val shouldHydrateForm = !formInitialized && cfg != null
-                    if (shouldHydrateForm) formInitialized = true
+                    val shouldHydrate = !state.hasHydratedForm && cfg != null
                     state.copy(
-                        serverUrl = if (shouldHydrateForm) cfg!!.serverUrl else state.serverUrl,
-                        remoteDir = if (shouldHydrateForm) cfg!!.remoteDir.ifBlank { "FinSpark" } else state.remoteDir,
-                        username = if (shouldHydrateForm) cfg!!.username else state.username,
-                        password = if (shouldHydrateForm) cfg!!.password else state.password,
+                        serverUrl = if (shouldHydrate) cfg!!.serverUrl else state.serverUrl,
+                        remoteDir = if (shouldHydrate) cfg!!.remoteDir.ifBlank { "FinSpark" } else state.remoteDir,
+                        username = if (shouldHydrate) cfg!!.username else state.username,
+                        password = if (shouldHydrate) cfg!!.password else state.password,
+                        hasHydratedForm = state.hasHydratedForm || shouldHydrate,
                         lastBackupAtText = cfg?.lastBackupAtEpochMillis?.let { formatTimestamp(it) },
                         decryptionResetBanner = configState.wasClearedDueToDecryptionFailure,
                     )
@@ -77,24 +87,30 @@ class BackupSettingsViewModel(
         }
     }
 
+    fun suggestJsonBackupFileName(): String {
+        val ts = clock.instant().atZone(zoneId).format(FILE_TIMESTAMP_FORMAT)
+        return "finspark_backup_$ts.json"
+    }
+
+    fun suggestCsvExportFileName(): String {
+        val ts = clock.instant().atZone(zoneId).format(FILE_TIMESTAMP_FORMAT)
+        return "finspark_ledger_$ts.csv"
+    }
+
     fun updateServerUrl(value: String) {
-        formInitialized = true
-        _uiState.update { it.copy(serverUrl = value.take(256)) }
+        _uiState.update { it.copy(serverUrl = value.take(256), hasHydratedForm = true) }
     }
 
     fun updateRemoteDir(value: String) {
-        formInitialized = true
-        _uiState.update { it.copy(remoteDir = value.take(128)) }
+        _uiState.update { it.copy(remoteDir = value.take(128), hasHydratedForm = true) }
     }
 
     fun updateUsername(value: String) {
-        formInitialized = true
-        _uiState.update { it.copy(username = value.take(128)) }
+        _uiState.update { it.copy(username = value.take(128), hasHydratedForm = true) }
     }
 
     fun updatePassword(value: String) {
-        formInitialized = true
-        _uiState.update { it.copy(password = value.take(256)) }
+        _uiState.update { it.copy(password = value.take(256), hasHydratedForm = true) }
     }
 
     fun dismissDecryptionResetBanner() {
@@ -118,13 +134,13 @@ class BackupSettingsViewModel(
     fun clearWebDavConfig() {
         runExclusive("正在清除 WebDAV 配置…") {
             encryptedSettingsStore.clearWebDavConfig()
-            formInitialized = true
             _uiState.update {
                 it.copy(
                     serverUrl = "",
                     remoteDir = "FinSpark",
                     username = "",
                     password = "",
+                    hasHydratedForm = true,
                     lastBackupAtText = null,
                     remoteSnapshots = emptyList(),
                     feedbackMessage = "已清除本地 WebDAV 配置",
@@ -151,27 +167,53 @@ class BackupSettingsViewModel(
         }
     }
 
-    fun prepareLocalJsonExport(onReady: (fileName: String, content: String) -> Unit) {
-        runExclusive("正在生成 JSON 备份…") {
+    fun exportJsonToUri(uri: Uri, contentResolver: ContentResolver) {
+        runExclusive("正在导出 JSON 全量备份…") {
             val exported = jsonBackupManager.exportJson()
-            onReady(exported.fileName, exported.json)
+            val ok = writeUtf8ToUri(contentResolver, uri, exported.json)
+            setFeedback(
+                if (ok) {
+                    "已导出 JSON 备份（${exported.transactionCount} 笔流水）"
+                } else {
+                    "导出失败：写入所选文件失败"
+                },
+            )
         }
     }
 
-    fun prepareLocalCsvExport(onReady: (fileName: String, contentWithBom: String) -> Unit) {
-        runExclusive("正在生成 CSV 账单…") {
+    fun exportCsvToUri(uri: Uri, contentResolver: ContentResolver) {
+        runExclusive("正在导出 CSV 账单…") {
             val exported = csvExporter.exportCsv()
-            onReady(exported.fileName, exported.contentWithBom)
+            val ok = writeUtf8ToUri(contentResolver, uri, exported.contentWithBom)
+            setFeedback(
+                if (ok) {
+                    "已导出 CSV 账单（${exported.rowCount} 笔流水，UTF-8 BOM）"
+                } else {
+                    "导出失败：写入所选文件失败"
+                },
+            )
         }
     }
 
-    fun reportExportResult(success: Boolean, message: String) {
-        setFeedback(if (success) message else "导出失败：$message")
+    fun readLocalJsonFromUri(uri: Uri, contentResolver: ContentResolver) {
+        runExclusive("正在读取备份文件…") {
+            when (val read = readBoundedUtf8FromUri(contentResolver, uri, MAX_BACKUP_FILE_BYTES)) {
+                is BoundedReadResult.Success -> {
+                    if (read.content.isBlank()) {
+                        setFeedback("恢复失败：所选备份文件为空")
+                    } else {
+                        _uiState.update { it.copy(pendingLocalRestoreJson = read.content) }
+                    }
+                }
+                BoundedReadResult.TooLarge -> setFeedback("恢复失败：所选文件超过 10 MB 限制")
+                BoundedReadResult.Failed -> setFeedback("恢复失败：读取备份文件失败")
+            }
+        }
     }
 
     fun requestLocalJsonRestore(rawJson: String) {
         if (rawJson.isBlank()) {
-            setFeedback("所选文件为空")
+            setFeedback("恢复失败：所选备份文件为空")
             return
         }
         _uiState.update { it.copy(pendingLocalRestoreJson = rawJson) }
@@ -217,6 +259,11 @@ class BackupSettingsViewModel(
 
     fun confirmEmptyWebDavUpload() {
         val config = currentFormConfig()
+        val validationError = validateWebDavForm(config)
+        if (validationError != null) {
+            _uiState.update { it.copy(pendingEmptyUploadConfirm = false, feedbackMessage = validationError) }
+            return
+        }
         _uiState.update { it.copy(pendingEmptyUploadConfirm = false) }
         runExclusive("正在上传空库快照…") {
             performWebDavUploadInternal(config)
@@ -296,6 +343,54 @@ class BackupSettingsViewModel(
         }
     }
 
+    private suspend fun writeUtf8ToUri(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        content: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(content.toByteArray(StandardCharsets.UTF_8))
+                out.flush()
+            } ?: error("Cannot open output stream")
+        }.isSuccess
+    }
+
+    private suspend fun readBoundedUtf8FromUri(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        maxBytes: Int,
+    ): BoundedReadResult = withContext(Dispatchers.IO) {
+        try {
+            val input = contentResolver.openInputStream(uri) ?: return@withContext BoundedReadResult.Failed
+            input.use { stream ->
+                val buffer = ByteArray(8192)
+                val out = ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count <= 0) break
+                    total += count
+                    if (total > maxBytes) {
+                        return@withContext BoundedReadResult.TooLarge
+                    }
+                    out.write(buffer, 0, count)
+                }
+                BoundedReadResult.Success(String(out.toByteArray(), StandardCharsets.UTF_8))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            BoundedReadResult.Failed
+        }
+    }
+
+    private sealed interface BoundedReadResult {
+        data class Success(val content: String) : BoundedReadResult
+        data object TooLarge : BoundedReadResult
+        data object Failed : BoundedReadResult
+    }
+
     private fun runExclusive(label: String, block: suspend () -> Unit) {
         var acquired = false
         _uiState.update { state ->
@@ -334,7 +429,11 @@ class BackupSettingsViewModel(
 
     private fun validateWebDavForm(config: WebDavConfig): String? = when {
         config.serverUrl.isBlank() -> "请填写 WebDAV 服务地址"
-        !config.serverUrl.startsWith("https://", ignoreCase = true) -> "出于安全策略，WebDAV 仅支持 HTTPS 地址"
+        !allowHttpForTesting && !config.serverUrl.startsWith("https://", ignoreCase = true) ->
+            "出于安全策略，WebDAV 仅支持 HTTPS 地址"
+        allowHttpForTesting && !config.serverUrl.startsWith("https://", ignoreCase = true) &&
+            !config.serverUrl.startsWith("http://", ignoreCase = true) ->
+            "请填写有效的 WebDAV 服务地址"
         config.username.isBlank() -> "请填写 WebDAV 用户名"
         config.password.isBlank() -> "请填写 WebDAV 应用密码"
         else -> null
@@ -348,7 +447,10 @@ class BackupSettingsViewModel(
     }
 
     companion object {
+        private const val MAX_BACKUP_FILE_BYTES: Int = 10 * 1024 * 1024 // 10 MB
         private val DISPLAY_TIME_FORMAT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        private val FILE_TIMESTAMP_FORMAT: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
     }
 }
