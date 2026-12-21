@@ -91,8 +91,6 @@ fun QuickRecordBottomSheet(
     onDot: () -> Unit,
     onOperator: (Char) -> Unit,
     onBackspace: () -> Unit,
-    onSelectToday: () -> Unit,
-    onSelectYesterday: () -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onUpdateNote: (String) -> Unit,
     onToggleTag: (Long) -> Unit,
@@ -116,8 +114,6 @@ fun QuickRecordBottomSheet(
             onDot = onDot,
             onOperator = onOperator,
             onBackspace = onBackspace,
-            onSelectToday = onSelectToday,
-            onSelectYesterday = onSelectYesterday,
             onSelectDate = onSelectDate,
             onUpdateNote = onUpdateNote,
             onToggleTag = onToggleTag,
@@ -138,8 +134,6 @@ fun QuickRecordSheetContent(
     onDot: () -> Unit,
     onOperator: (Char) -> Unit,
     onBackspace: () -> Unit,
-    onSelectToday: () -> Unit,
-    onSelectYesterday: () -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onUpdateNote: (String) -> Unit,
     onToggleTag: (Long) -> Unit,
@@ -150,7 +144,6 @@ fun QuickRecordSheetContent(
 ) {
     val focusManager = LocalFocusManager.current
     var isNoteFocused by remember { mutableStateOf(false) }
-    var showDateDialog by remember { mutableStateOf(false) }
     var showCalendarPicker by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -222,7 +215,7 @@ fun QuickRecordSheetContent(
                         .clip(CircleShape)
                         .clickable {
                             focusManager.clearFocus()
-                            showDateDialog = true
+                            showCalendarPicker = true
                         },
                 ) {
                     Row(
@@ -410,26 +403,6 @@ fun QuickRecordSheetContent(
                 onPrimaryAction = { onSave(false) },
             )
         }
-    }
-
-    if (showDateDialog) {
-        QuickDateSelectorDialog(
-            selectedDate = uiState.selectedDate,
-            today = uiState.today,
-            onDismiss = { showDateDialog = false },
-            onSelectToday = {
-                onSelectToday()
-                showDateDialog = false
-            },
-            onSelectYesterday = {
-                onSelectYesterday()
-                showDateDialog = false
-            },
-            onOpenCalendar = {
-                showDateDialog = false
-                showCalendarPicker = true
-            },
-        )
     }
 
     if (showCalendarPicker) {
@@ -877,58 +850,6 @@ private fun OperatorIconKey(
     }
 }
 
-@Composable
-private fun QuickDateSelectorDialog(
-    selectedDate: LocalDate,
-    today: LocalDate,
-    onDismiss: () -> Unit,
-    onSelectToday: () -> Unit,
-    onSelectYesterday: () -> Unit,
-    onOpenCalendar: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择记账日期") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "当前：${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
-                    style = MaterialTheme.typography.bodySmall.tabularNums(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onSelectToday,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(if (selectedDate == today) "今天 ✓" else "今天")
-                    }
-                    OutlinedButton(
-                        onClick = onSelectYesterday,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(if (selectedDate == today.minusDays(1)) "昨天 ✓" else "昨天")
-                    }
-                }
-                Button(
-                    onClick = onOpenCalendar,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("从日历选择其他日期")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("关闭")
-            }
-        },
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagPickerDialog(
@@ -1055,8 +976,6 @@ private fun QuickRecordPreviewLight() {
                 onDot = {},
                 onOperator = {},
                 onBackspace = {},
-                onSelectToday = {},
-                onSelectYesterday = {},
                 onSelectDate = {},
                 onUpdateNote = {},
                 onToggleTag = {},
@@ -1086,8 +1005,6 @@ private fun QuickRecordPreviewDark() {
                 onDot = {},
                 onOperator = {},
                 onBackspace = {},
-                onSelectToday = {},
-                onSelectYesterday = {},
                 onSelectDate = {},
                 onUpdateNote = {},
                 onToggleTag = {},
