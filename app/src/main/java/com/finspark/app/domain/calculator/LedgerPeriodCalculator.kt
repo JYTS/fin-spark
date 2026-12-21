@@ -31,11 +31,14 @@ object LedgerPeriodCalculator {
         var totalExpense = 0L
         var totalIncome = 0L
 
+        val (startInclusive, endExclusive) = LedgerDateTimeHelper.monthRangeMillis(yearMonth, zoneId)
         val grouped = LinkedHashMap<LocalDate, MutableList<LedgerTransaction>>()
-        val sorted = transactions.sortedWith(
-            compareByDescending<LedgerTransaction> { it.occurredAt }
-                .thenByDescending { it.id },
-        )
+        val sorted = transactions
+            .filter { it.occurredAt in startInclusive until endExclusive }
+            .sortedWith(
+                compareByDescending<LedgerTransaction> { it.occurredAt }
+                    .thenByDescending { it.id },
+            )
 
         for (tx in sorted) {
             when (tx.type) {

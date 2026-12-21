@@ -22,13 +22,13 @@ object AmountExpressionEvaluator {
             .trim()
         if (normalized.isEmpty()) return AmountEvalResult.Empty
 
-        var end = normalized.length
-        while (end > 0 && (normalized[end - 1] == '+' || normalized[end - 1] == '-')) {
-            end--
+        val expr = if (normalized.last() == '+' || normalized.last() == '-') {
+            normalized.dropLast(1)
+        } else {
+            normalized
         }
-        if (end == 0) return AmountEvalResult.Empty
-
-        val expr = normalized.substring(0, end)
+        if (expr.isEmpty()) return AmountEvalResult.Empty
+        if (expr.last() == '+' || expr.last() == '-') return AmountEvalResult.InvalidSyntax
         var index = 0
         var totalCents = 0L
 

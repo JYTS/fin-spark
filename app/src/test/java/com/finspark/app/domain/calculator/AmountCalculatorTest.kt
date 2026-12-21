@@ -77,6 +77,8 @@ class AmountCalculatorTest {
         assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("12.345"))
         assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("12..3"))
         assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("10++2"))
+        assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("10++"))
+        assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("10+-"))
         assertEquals(AmountEvalResult.InvalidSyntax, AmountExpressionEvaluator.evaluate("abc"))
         assertEquals(AmountEvalResult.Overflow, AmountExpressionEvaluator.evaluate("100000000"))
         assertEquals(AmountEvalResult.Overflow, AmountExpressionEvaluator.evaluate("99999999.99+0.01"))

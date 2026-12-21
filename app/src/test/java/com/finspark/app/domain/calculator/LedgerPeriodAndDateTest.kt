@@ -70,11 +70,15 @@ class LedgerPeriodAndDateTest {
         val day22Late = LocalDate.of(2026, 12, 22).atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
         val day20 = LocalDate.of(2026, 12, 20).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
 
+        val (monthStart, monthEndExclusive) = LedgerDateTimeHelper.monthRangeMillis(YearMonth.of(2026, 12), zone)
         val txs = listOf(
             sampleTx(id = 1L, amountCents = 2500L, type = TransactionType.EXPENSE, category = food, occurredAt = day22Early),
             sampleTx(id = 2L, amountCents = 3000L, type = TransactionType.EXPENSE, category = food, occurredAt = day22Late),
             sampleTx(id = 3L, amountCents = 1000L, type = TransactionType.EXPENSE, category = food, occurredAt = day22Late),
             sampleTx(id = 4L, amountCents = 50000L, type = TransactionType.INCOME, category = salary, occurredAt = day20),
+            // Out-of-month boundary items must be excluded defensively
+            sampleTx(id = 5L, amountCents = 9999L, type = TransactionType.EXPENSE, category = food, occurredAt = monthStart - 1L),
+            sampleTx(id = 6L, amountCents = 8888L, type = TransactionType.INCOME, category = salary, occurredAt = monthEndExclusive),
         )
 
         val summary = LedgerPeriodCalculator.buildMonthSummary(YearMonth.of(2026, 12), txs, zone)
