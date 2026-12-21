@@ -2,7 +2,13 @@ package com.finspark.app
 
 import android.app.Application
 import android.content.Context
+import com.finspark.app.data.local.backup.CsvExporter
+import com.finspark.app.data.local.backup.JsonBackupManager
+import com.finspark.app.data.local.backup.WebDavClient
 import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.prefs.CryptoProvider
+import com.finspark.app.data.local.prefs.EncryptedSettingsStore
+import com.finspark.app.data.local.prefs.TinkCryptoManager
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
@@ -20,6 +26,10 @@ interface AppContainer {
     val categoryRepository: CategoryRepository
     val tagRepository: TagRepository
     val transactionRepository: TransactionRepository
+    val encryptedSettingsStore: EncryptedSettingsStore
+    val jsonBackupManager: JsonBackupManager
+    val csvExporter: CsvExporter
+    val webDavClient: WebDavClient
 }
 
 class DefaultAppContainer(
@@ -35,6 +45,10 @@ class DefaultAppContainer(
         FinSparkDatabase.create(appContext)
     }
 
+    private val cryptoProvider: CryptoProvider by lazy {
+        TinkCryptoManager(appContext)
+    }
+
     override val categoryRepository: CategoryRepository by lazy {
         CategoryRepository(database)
     }
@@ -45,6 +59,22 @@ class DefaultAppContainer(
 
     override val transactionRepository: TransactionRepository by lazy {
         TransactionRepository(database = database, clock = clock)
+    }
+
+    override val encryptedSettingsStore: EncryptedSettingsStore by lazy {
+        EncryptedSettingsStore(appContext, cryptoProvider)
+    }
+
+    override val jsonBackupManager: JsonBackupManager by lazy {
+        JsonBackupManager(database = database, clock = clock, zoneId = zoneId)
+    }
+
+    override val csvExporter: CsvExporter by lazy {
+        CsvExporter(database = database, clock = clock, zoneId = zoneId)
+    }
+
+    override val webDavClient: WebDavClient by lazy {
+        WebDavClient()
     }
 }
 
