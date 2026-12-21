@@ -23,6 +23,16 @@ class BaselineUnitTest {
     }
 
     @Test
+    fun formatCentsGrouped_addsThousandsSeparatorsWithoutFloats() {
+        assertEquals("¥0.00", LedgerCurrency.formatCentsGrouped(0L))
+        assertEquals("¥999.99", LedgerCurrency.formatCentsGrouped(99_999L))
+        assertEquals("¥1,000.00", LedgerCurrency.formatCentsGrouped(100_000L))
+        assertEquals("¥12,800.50", LedgerCurrency.formatCentsGrouped(1_280_050L))
+        assertEquals("-¥1,234,567.08", LedgerCurrency.formatCentsGrouped(-123_456_708L))
+        assertEquals("1,280.00", LedgerCurrency.formatCentsGrouped(128_000L, includeSymbol = false))
+    }
+
+    @Test
     fun currencySpec_roundTripsWithKotlinxSerialization() {
         val json = Json { encodeDefaults = true }
         val encoded = json.encodeToString(CurrencySpec())
@@ -31,11 +41,11 @@ class BaselineUnitTest {
     }
 
     @Test
-    fun appContainer_acceptsInjectedClockAndZoneId() {
+    fun timeConfig_acceptsInjectedClockAndZoneId() {
         val fixedZone = ZoneId.of("Asia/Shanghai")
         val fixedClock = Clock.fixed(Instant.parse("2026-12-22T00:00:00Z"), fixedZone)
-        val container = AppContainer(clock = fixedClock, zoneId = fixedZone)
-        assertEquals(fixedClock, container.clock)
-        assertEquals(fixedZone, container.zoneId)
+        val timeConfig = TimeConfig(clock = fixedClock, zoneId = fixedZone)
+        assertEquals(fixedClock, timeConfig.clock)
+        assertEquals(fixedZone, timeConfig.zoneId)
     }
 }
