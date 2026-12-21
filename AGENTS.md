@@ -11,10 +11,21 @@
 - **进展文档维护**：`docs/PROGRESS.md` 为项目实时进度单一事实源。每次新开任务或续做前必须先阅读 `docs/PROGRESS.md` 对齐当前里程碑与未决项；每个里程碑或子阶段完成验证并收口时，必须同步更新 `docs/PROGRESS.md`（记录状态、验收证据、已知反例/阻塞与下一步起点，不写冗长流水账）。
 - **金额与账本安全**：金额统一按 `Long` 分处理，严禁浮点计算；AI 与自动记账结果必须经用户确认，严禁静默入库。
 - **凭据与网络**：严禁在日志中输出 API Key、密码或鉴权 Header；网络请求默认仅走 HTTPS。
+- **视觉基调**：UI 配色、字体与组件风格遵循 [docs/DESIGN.md](docs/DESIGN.md)。
 
-## 本地构建基线
+## 本地构建与调试基线
 - 本机默认 `java` 非构建版本，命令行执行 Gradle 前需指定 Android Studio 内置 JDK：
   ```powershell
   $env:JAVA_HOME = 'D:\as\jbr'
   .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
   ```
+- **模拟器（日常 UI/常规流程）**：已配置 AVD `medium_phone`（API 36，`D:\assdk`），常规启动用：
+  ```powershell
+  android --sdk=D:\assdk emulator start medium_phone
+  ```
+  如本机双显卡（AMD 780M + RTX 4060）遇到黑屏、花屏或渲染闪退，改用原生命令加 `-gpu` 启动：
+  ```powershell
+  D:\assdk\emulator\emulator.exe -avd medium_phone -gpu angle_indirect
+  ```
+  （若需直通可试 `-gpu host`，纯排错/无头测试用 `-gpu swiftshader_indirect`）。
+- **真机**：记账键盘手感、相册真实截图及通知监听/自动记账等系统级场景以真机验证为准。
