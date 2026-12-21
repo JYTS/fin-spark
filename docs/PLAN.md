@@ -1,4 +1,4 @@
-# 灵账 · FinSpark — 轻量原生安卓 AI 记账 App 实施计划（定稿）
+# 溯流 · FinSpark — 轻量原生安卓 AI 记账 App 实施计划（定稿）
 
 > **仓库**：本地 `D:\gemini-work\fin-spark` ｜ 远端 `https://github.com/JYTS/fin-spark`（初始 `private`，Phase 1 完成后转 `public`）
 > **包名**：`com.finspark.app` ｜ **状态**：已通过两轮独立架构审查（`No findings`），准备启动 M0
@@ -7,7 +7,7 @@
 
 ## 1. 产品目标与锁定范围
 
-打造一款**轻量、本地优先、完全自用可控**的原生 Android 记账应用（**灵账 · FinSpark**）。
+打造一款**轻量、本地优先、完全自用可控**的原生 Android 记账应用（**溯流 · FinSpark**）。
 
 ### 已锁定的产品边界
 - **技术路线**：从零搭建干净的 **Kotlin + Jetpack Compose** 单模块轻分层骨架（借鉴开源项目精华，不背多账户/信用卡历史包袱）。

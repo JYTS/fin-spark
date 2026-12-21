@@ -1,0 +1,160 @@
+package com.finspark.app.ui.settings
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.db.PrepopulateCallback
+import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.TagRepository
+import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.model.TransactionType
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class CategoryTagViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val zone = ZoneId.of("Asia/Shanghai")
+    private val fixedClock = Clock.fixed(Instant.parse("2026-12-22T04:30:00Z"), zone)
+
+    private lateinit var database: FinSparkDatabase
+    private lateinit var categoryRepo: CategoryRepository
+    private lateinit var tagRepo: TagRepository
+    private lateinit var txRepo: TransactionRepository
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        database = Room.inMemoryDatabaseBuilder(context, FinSparkDatabase::class.java)
+            .addCallback(PrepopulateCallback())
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .allowMainThreadQueries()
+            .build()
+        categoryRepo = CategoryRepository(database)
+        tagRepo = TagRepository(database)
+        txRepo = TransactionRepository(database, fixedClock)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun categoryManagement_createArchiveRestoreConflictDeleteAndLastActiveGuard() = runTest(testDispatcher) {
+        val vm = CategoryTagViewModel(categoryRepo, tagRepo)
+        advanceUntilIdle()
+
+        assertEquals(9, vm.uiState.value.expenseActiveCount)
+        assertEquals(4, vm.uiState.value.incomeActiveCount)
+
+        // Blank name error
+        var err: String? = null
+        vm.createCategory("  ", "pets", onSuccess = {}, onError = { err = it })
+        advanceUntilIdle()
+        assertEquals("分类名称不能为空", err)
+
+        // Create new category "宠物"
+        var created = false
+        vm.createCategory("宠物", "pets", onSuccess = { created = true }, onError = {})
+        advanceUntilIdle()
+        assertTrue(created)
+        assertEquals(10, vm.uiState.value.expenseActiveCount)
+        val pet = vm.uiState.value.activeCategories.first { it.category.name == "宠物" }
+
+        // Archive "宠物" then re-create triggers pendingArchivedConflict
+        vm.archiveCategory(pet.category.id)
+        advanceUntilIdle()
+        assertEquals(9, vm.uiState.value.expenseActiveCount)
+        assertEquals(1, vm.uiState.value.archivedCategories.size)
+
+        vm.createCategory("宠物", "pets", onSuccess = {}, onError = {})
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.pendingArchivedConflict)
+        assertEquals(pet.category.id, vm.uiState.value.pendingArchivedConflict?.id)
+
+        // Confirm restore clears conflict and returns it to active
+        vm.confirmRestoreArchivedConflict()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingArchivedConflict)
+        assertEquals(10, vm.uiState.value.expenseActiveCount)
+
+        // Delete unused category succeeds; deleting category with transactions is blocked
+        var deletedUnused = false
+        vm.deleteCategory(pet.category.id) { deletedUnused = true }
+        advanceUntilIdle()
+        assertTrue(deletedUnused)
+        assertEquals(9, vm.uiState.value.expenseActiveCount)
+
+        val food = vm.uiState.value.activeCategories.first()
+        txRepo.createTransaction(1000L, TransactionType.EXPENSE, food.category.id, "餐", fixedClock.millis())
+        advanceUntilIdle()
+        vm.deleteCategory(food.category.id) {}
+        advanceUntilIdle()
+        assertEquals("该分类关联历史流水，仅可归档不可删除", vm.uiState.value.feedbackMessage)
+
+        // Switch to INCOME and try archiving all -> last one blocked
+        vm.selectType(TransactionType.INCOME)
+        advanceUntilIdle()
+        val incomes = vm.uiState.value.activeCategories
+        for (inc in incomes.dropLast(1)) {
+            vm.archiveCategory(inc.category.id)
+            advanceUntilIdle()
+        }
+        vm.archiveCategory(incomes.last().category.id)
+        advanceUntilIdle()
+        assertEquals("每种收支类型至少保留 1 个活跃分类", vm.uiState.value.feedbackMessage)
+        assertEquals(1, vm.uiState.value.incomeActiveCount)
+    }
+
+    @Test
+    fun tagManagement_createDuplicateRenameAndDeleteFlow() = runTest(testDispatcher) {
+        val vm = CategoryTagViewModel(categoryRepo, tagRepo)
+        advanceUntilIdle()
+
+        var ok = false
+        vm.createTag("咖啡", onSuccess = { ok = true }, onError = {})
+        advanceUntilIdle()
+        assertTrue(ok)
+        assertEquals(listOf("咖啡"), vm.uiState.value.tags.map { it.name })
+
+        var dupErr: String? = null
+        vm.createTag(" 咖啡 ", onSuccess = {}, onError = { dupErr = it })
+        advanceUntilIdle()
+        assertEquals("已存在同名标签「#咖啡」", dupErr)
+
+        val tagId = vm.uiState.value.tags.single().id
+        vm.renameTag(tagId, "手冲咖啡", onSuccess = {}, onError = {})
+        advanceUntilIdle()
+        assertEquals(listOf("手冲咖啡"), vm.uiState.value.tags.map { it.name })
+
+        vm.deleteTag(tagId)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.tags.isEmpty())
+    }
+}

@@ -2,11 +2,9 @@ package com.finspark.app.ui.navigation
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,11 +13,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +53,9 @@ import com.finspark.app.ui.ledger.LedgerHomeScreen
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordBottomSheet
 import com.finspark.app.ui.ledger.QuickRecordViewModel
+import com.finspark.app.ui.settings.CategoryTagManagementScreen
+import com.finspark.app.ui.settings.CategoryTagViewModel
+import com.finspark.app.ui.settings.SettingsScreen
 import com.finspark.app.ui.theme.FinSparkDesign
 
 object FinSparkRoutes {
@@ -191,7 +190,7 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             }
 
             composable(FinSparkRoutes.SETTINGS) {
-                SettingsOverviewPlaceholder(
+                SettingsScreen(
                     onOpenCategoryTags = {
                         navController.navigate(FinSparkRoutes.SETTINGS_CATEGORIES)
                     },
@@ -199,10 +198,25 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             }
 
             composable(FinSparkRoutes.SETTINGS_CATEGORIES) {
-                MilestonePlaceholderScreen(
-                    title = "分类与标签管理",
-                    subtitle = "M1-C 即将接入完整分类归档/恢复与标签管理界面。",
-                    icon = Icons.Rounded.Category,
+                val categoryTagViewModel: CategoryTagViewModel = viewModel(
+                    factory = FinSparkViewModelFactory.Factory,
+                )
+                val catTagState by categoryTagViewModel.uiState.collectAsStateWithLifecycle()
+                CategoryTagManagementScreen(
+                    uiState = catTagState,
+                    onBack = { navController.popBackStack() },
+                    onSelectType = categoryTagViewModel::selectType,
+                    onCreateCategory = categoryTagViewModel::createCategory,
+                    onRenameCategory = categoryTagViewModel::renameCategory,
+                    onArchiveCategory = categoryTagViewModel::archiveCategory,
+                    onRestoreCategory = categoryTagViewModel::restoreCategory,
+                    onDeleteCategory = categoryTagViewModel::deleteCategory,
+                    onConfirmRestoreConflict = categoryTagViewModel::confirmRestoreArchivedConflict,
+                    onDismissConflict = categoryTagViewModel::dismissArchivedConflict,
+                    onCreateTag = categoryTagViewModel::createTag,
+                    onRenameTag = categoryTagViewModel::renameTag,
+                    onDeleteTag = categoryTagViewModel::deleteTag,
+                    onConsumeFeedback = categoryTagViewModel::consumeFeedback,
                 )
             }
         }
@@ -246,75 +260,6 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun SettingsOverviewPlaceholder(
-    onOpenCategoryTags: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "设置",
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(vertical = 4.dp),
-        )
-        Surface(
-            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(FinSparkDesign.CardCorner))
-                .clickable(onClick = onOpenCategoryTags),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Category,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "分类与标签管理",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "管理支出/收入一级分类、归档恢复与自由标签",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
 

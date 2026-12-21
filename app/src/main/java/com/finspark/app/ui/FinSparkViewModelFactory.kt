@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.finspark.app.FinSparkApp
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordViewModel
+import com.finspark.app.ui.settings.CategoryTagViewModel
 
 object FinSparkViewModelFactory {
     val Factory: ViewModelProvider.Factory = viewModelFactory {
@@ -26,6 +27,13 @@ object FinSparkViewModelFactory {
                 transactionRepository = container.transactionRepository,
                 clock = container.clock,
                 zoneId = container.zoneId,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            CategoryTagViewModel(
+                categoryRepository = container.categoryRepository,
+                tagRepository = container.tagRepository,
             )
         }
     }
