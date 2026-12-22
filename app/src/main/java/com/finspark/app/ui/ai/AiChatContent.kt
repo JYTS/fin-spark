@@ -92,8 +92,13 @@ fun AiChatContent(
     val listState = rememberLazyListState()
 
     LaunchedEffect(uiState.messages.size, uiState.isSending) {
-        if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.lastIndex)
+        val lastIndex = when {
+            uiState.isSending && uiState.messages.isNotEmpty() -> uiState.messages.size
+            uiState.messages.isNotEmpty() -> uiState.messages.lastIndex
+            else -> -1
+        }
+        if (lastIndex >= 0) {
+            listState.animateScrollToItem(lastIndex)
         }
     }
 
@@ -350,7 +355,9 @@ fun AiChatContent(
                 },
             )
         } else {
-            onDismissHighRiskConfirm()
+            LaunchedEffect(targetProposalId) {
+                onDismissHighRiskConfirm()
+            }
         }
     }
 }
