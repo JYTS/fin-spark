@@ -1,0 +1,228 @@
+package com.finspark.app.ai
+
+import com.finspark.app.ai.client.AiChatMessage
+import com.finspark.app.ai.client.AiClientResult
+import com.finspark.app.ai.client.AiContentPart
+import com.finspark.app.ai.client.AiFailureKind
+import com.finspark.app.ai.client.AiToolDefinition
+import com.finspark.app.ai.client.OpenAiCompatibleClient
+import com.finspark.app.data.local.prefs.AiModelProfile
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.TimeUnit
+
+class OpenAiCompatibleClientTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var client: OpenAiCompatibleClient
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val testOkHttp = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        client = OpenAiCompatibleClient(testOkHttp, allowInsecureHttpForTesting = true)
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    @Test
+    fun urlNormalization_handlesAllPresetsQueryParamsAndRejectsHttpInProduction() {
+        assertEquals(
+            "https://api.openai.com/v1/chat/completions",
+            OpenAiCompatibleClient.resolveChatCompletionsUrl("https://api.openai.com/v1")?.toString(),
+        )
+        assertEquals(
+            "https://api.deepseek.com/v1/chat/completions",
+            OpenAiCompatibleClient.resolveChatCompletionsUrl("https://api.deepseek.com")?.toString(),
+        )
+        assertEquals(
+            "https://api.deepseek.com/v1/chat/completions",
+            OpenAiCompatibleClient.resolveChatCompletionsUrl("https://api.deepseek.com/")?.toString(),
+        )
+        // Gemini OpenAI-compatible path MUST NOT duplicate /v1
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            OpenAiCompatibleClient.resolveChatCompletionsUrl(
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+            )?.toString(),
+        )
+        // Full endpoint preserved along with query params
+        assertEquals(
+            "https://proxy.example.com/api/v3/chat/completions?api-version=2025-01",
+            OpenAiCompatibleClient.resolveChatCompletionsUrl(
+                "https://proxy.example.com/api/v3/chat/completions?api-version=2025-01",
+            )?.toString(),
+        )
+        // Production strictly rejects cleartext HTTP
+        assertNull(OpenAiCompatibleClient.resolveChatCompletionsUrl("http://api.openai.com/v1", allowInsecureHttp = false))
+    }
+
+    @Test
+    fun chatCompletion_omitsNullOptionalFieldsPreservesReasoningAndToolCallsAndHandlesVision() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "model": "deepseek-reasoner",
+                      "choices": [
+                        {
+                          "finish_reason": "tool_calls",
+                          "message": {
+                            "role": "assistant",
+                            "content": null,
+                            "reasoning_content": "Let me look up period summary first.",
+                            "tool_calls": [
+                              {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {
+                                  "name": "get_period_summary",
+                                  "arguments": "{\"month\":\"2026-12\"}"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val profile = AiModelProfile(
+            id = "p1",
+            name = "DeepSeek Reasoner",
+            baseUrl = server.url("/").toString(),
+            apiKey = "sk-test-valid-1234",
+            modelName = "deepseek-reasoner",
+            supportsVision = true,
+        )
+        val result = client.chatCompletion(
+            profile = profile,
+            messages = listOf(
+                AiChatMessage(
+                    role = "user",
+                    parts = listOf(
+                        AiContentPart.Text("识别这张图"),
+                        AiContentPart.ImageUrl("data:image/jpeg;base64,AAAA"),
+                    ),
+                ),
+            ),
+            tools = listOf(
+                AiToolDefinition(
+                    name = "get_period_summary",
+                    description = "Read monthly summary",
+                    parametersSchema = buildJsonObject { put("type", "object") },
+                ),
+            ),
+        )
+
+        val recorded = server.takeRequest()
+        assertEquals("/v1/chat/completions", recorded.path)
+        assertEquals("Bearer sk-test-valid-1234", recorded.getHeader("Authorization"))
+
+        val reqObj = Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+        assertEquals("false", reqObj["stream"]?.jsonPrimitive?.content)
+        assertFalse(reqObj.containsKey("temperature"))
+        assertFalse(reqObj.containsKey("max_tokens"))
+        assertFalse(reqObj.containsKey("response_format"))
+        val userMsg = reqObj["messages"]!!.jsonArray[0].jsonObject
+        assertFalse(userMsg.containsKey("reasoning_content"))
+        assertFalse(userMsg.containsKey("tool_calls"))
+        assertEquals("image_url", userMsg["content"]!!.jsonArray[1].jsonObject["type"]!!.jsonPrimitive.content)
+
+        assertTrue(result is AiClientResult.Success)
+        val ok = result as AiClientResult.Success
+        assertEquals("", ok.content)
+        assertEquals("Let me look up period summary first.", ok.reasoningContent)
+        assertEquals("tool_calls", ok.finishReason)
+        assertEquals(1, ok.toolCalls.size)
+        assertEquals("get_period_summary", ok.toolCalls[0].name)
+    }
+
+    @Test
+    fun client_blocksRedirectsValidatesApiKeyMapsErrorsAndCancelsInFlightCalls() = runTest {
+        val baseProfile = AiModelProfile(
+            id = "p1",
+            name = "Test",
+            baseUrl = server.url("/v1").toString(),
+            apiKey = "sk-valid-key-9999",
+            modelName = "gpt-4o-mini",
+        )
+
+        // Invalid API key with newline must fail cleanly before network
+        val badKeyResult = client.testConnection(baseProfile.copy(apiKey = "sk-bad\nkey"))
+        assertTrue(badKeyResult is AiClientResult.Failure)
+        assertEquals(AiFailureKind.INVALID_CONFIG, (badKeyResult as AiClientResult.Failure).kind)
+        assertEquals(0, server.requestCount)
+
+        // 302 redirect is blocked so Authorization header never leaks
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://evil.example.com/v1/chat/completions"))
+        val redirectResult = client.testConnection(baseProfile)
+        assertTrue(redirectResult is AiClientResult.Failure)
+        assertEquals(AiFailureKind.REDIRECT_BLOCKED, (redirectResult as AiClientResult.Failure).kind)
+        server.takeRequest()
+
+        // 401 error scrubs any echoed sk-... token
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(401)
+                .setBody("""{"error":{"message":"Incorrect API key provided: sk-valid-key-9999"}}"""),
+        )
+        val unauthResult = client.testConnection(baseProfile)
+        assertTrue(unauthResult is AiClientResult.Failure)
+        val unauth = unauthResult as AiClientResult.Failure
+        assertEquals(AiFailureKind.UNAUTHORIZED, unauth.kind)
+        assertFalse(unauth.userMessage.contains("sk-valid-key-9999"))
+        server.takeRequest()
+
+        // 400 BAD_REQUEST distinguished for M4 non-tool fallback
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"tools not supported"}}"""))
+        val badReq = client.testConnection(baseProfile)
+        assertEquals(AiFailureKind.BAD_REQUEST, (badReq as AiClientResult.Failure).kind)
+        server.takeRequest()
+
+        // Coroutine cancellation cleanly cancels slow call without hanging
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(3, TimeUnit.SECONDS)
+                .setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"content":"OK"}}]}"""),
+        )
+        val job = launch {
+            client.testConnection(baseProfile)
+        }
+        delay(100)
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+    }
+}

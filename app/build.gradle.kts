@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.tink.android)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)

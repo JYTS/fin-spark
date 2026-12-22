@@ -14,6 +14,18 @@ import java.time.Clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+data class NewTransactionDraft(
+    val amountCents: Long,
+    val type: TransactionType,
+    val categoryId: Long,
+    val note: String,
+    val occurredAt: Long,
+    val tagIds: Set<Long> = emptySet(),
+    val source: TransactionSource = TransactionSource.MANUAL,
+    val rawContent: String? = null,
+    val externalId: String? = null,
+)
+
 sealed interface SaveTransactionResult {
     data class Success(val transactionId: Long) : SaveTransactionResult
     data object InvalidAmount : SaveTransactionResult
@@ -23,6 +35,17 @@ sealed interface SaveTransactionResult {
     data object TransactionNotFound : SaveTransactionResult
     data object DuplicateExternalId : SaveTransactionResult
 }
+
+sealed interface SaveBatchResult {
+    data class Success(val transactionIds: List<Long>) : SaveBatchResult
+    data object EmptyBatch : SaveBatchResult
+    data class Failure(val failedIndex: Int, val reason: SaveTransactionResult) : SaveBatchResult
+}
+
+private class BatchRollbackException(
+    val failedIndex: Int,
+    val reason: SaveTransactionResult,
+) : RuntimeException()
 
 class TransactionRepository(
     private val database: FinSparkDatabase,
@@ -54,44 +77,97 @@ class TransactionRepository(
         rawContent: String? = null,
         externalId: String? = null,
     ): SaveTransactionResult {
-        if (amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
-            return SaveTransactionResult.InvalidAmount
+        val draft = NewTransactionDraft(
+            amountCents = amountCents,
+            type = type,
+            categoryId = categoryId,
+            note = note,
+            occurredAt = occurredAt,
+            tagIds = tagIds,
+            source = source,
+            rawContent = rawContent,
+            externalId = externalId,
+        )
+        return when (val batch = createTransactionsBatch(listOf(draft))) {
+            is SaveBatchResult.Success -> SaveTransactionResult.Success(batch.transactionIds.first())
+            SaveBatchResult.EmptyBatch -> SaveTransactionResult.InvalidAmount
+            is SaveBatchResult.Failure -> batch.reason
         }
-        val normalizedExternalId = externalId?.trim()?.ifBlank { null }
-        val normalizedRawContent = if (source == TransactionSource.AI_IMAGE) null else rawContent
+    }
+
+    /**
+     * Atomically validates and inserts all [drafts] inside a single SQLite transaction.
+     * Any validation error or constraint failure throws [BatchRollbackException] so Room rolls back
+     * all prior inserts in the batch (zero partial commits).
+     */
+    suspend fun createTransactionsBatch(
+        drafts: List<NewTransactionDraft>,
+    ): SaveBatchResult {
+        if (drafts.isEmpty()) return SaveBatchResult.EmptyBatch
+
+        drafts.forEachIndexed { index, draft ->
+            if (draft.amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+                return SaveBatchResult.Failure(index, SaveTransactionResult.InvalidAmount)
+            }
+        }
 
         return try {
-            database.withTransaction {
-                val category = categoryDao.getById(categoryId)
-                    ?: return@withTransaction SaveTransactionResult.CategoryNotFound
-                if (category.type != type.dbValue) {
-                    return@withTransaction SaveTransactionResult.CategoryTypeMismatch
-                }
-                if (category.isArchived) {
-                    return@withTransaction SaveTransactionResult.CategoryArchived
-                }
-
+            val insertedIds = database.withTransaction {
                 val now = clock.millis()
-                val txId = transactionDao.insert(
-                    TransactionEntity(
-                        amountCents = amountCents,
-                        type = type.dbValue,
-                        categoryId = categoryId,
-                        note = note.trim(),
-                        occurredAt = occurredAt,
-                        createdAt = now,
-                        updatedAt = now,
-                        source = source.dbValue,
-                        rawContent = normalizedRawContent,
-                        externalId = normalizedExternalId,
-                    ),
-                )
-                replaceTagsInTransaction(txId, tagIds)
-                SaveTransactionResult.Success(txId)
+                drafts.mapIndexed { index, draft ->
+                    insertValidatedInTransaction(
+                        index = index,
+                        draft = draft,
+                        nowMillis = now,
+                    )
+                }
             }
-        } catch (_: SQLiteConstraintException) {
-            SaveTransactionResult.DuplicateExternalId
+            SaveBatchResult.Success(insertedIds)
+        } catch (rollback: BatchRollbackException) {
+            SaveBatchResult.Failure(rollback.failedIndex, rollback.reason)
         }
+    }
+
+    private suspend fun insertValidatedInTransaction(
+        index: Int,
+        draft: NewTransactionDraft,
+        nowMillis: Long,
+    ): Long {
+        if (draft.amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+            throw BatchRollbackException(index, SaveTransactionResult.InvalidAmount)
+        }
+        val category = categoryDao.getById(draft.categoryId)
+            ?: throw BatchRollbackException(index, SaveTransactionResult.CategoryNotFound)
+        if (category.type != draft.type.dbValue) {
+            throw BatchRollbackException(index, SaveTransactionResult.CategoryTypeMismatch)
+        }
+        if (category.isArchived) {
+            throw BatchRollbackException(index, SaveTransactionResult.CategoryArchived)
+        }
+
+        val normalizedExternalId = draft.externalId?.trim()?.ifBlank { null }
+        val normalizedRawContent = if (draft.source == TransactionSource.AI_IMAGE) null else draft.rawContent
+
+        val txId = try {
+            transactionDao.insert(
+                TransactionEntity(
+                    amountCents = draft.amountCents,
+                    type = draft.type.dbValue,
+                    categoryId = draft.categoryId,
+                    note = draft.note.trim(),
+                    occurredAt = draft.occurredAt,
+                    createdAt = nowMillis,
+                    updatedAt = nowMillis,
+                    source = draft.source.dbValue,
+                    rawContent = normalizedRawContent,
+                    externalId = normalizedExternalId,
+                ),
+            )
+        } catch (_: SQLiteConstraintException) {
+            throw BatchRollbackException(index, SaveTransactionResult.DuplicateExternalId)
+        }
+        replaceTagsInTransaction(txId, draft.tagIds)
+        return txId
     }
 
     suspend fun updateTransaction(

@@ -41,6 +41,66 @@ data class WebDavConfigState(
     val wasClearedDueToDecryptionFailure: Boolean = false,
 )
 
+@Serializable
+data class AiModelProfile(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelName: String,
+    val supportsVision: Boolean = false,
+    val createdAtEpochMillis: Long = 0L,
+) {
+    val isConfigured: Boolean
+        get() = id.isNotBlank() &&
+            name.isNotBlank() &&
+            baseUrl.isNotBlank() &&
+            apiKey.isNotBlank() &&
+            modelName.isNotBlank()
+
+    // Never leak API key via accidental toString() / logging
+    override fun toString(): String =
+        "AiModelProfile(id=$id, name=$name, baseUrl=$baseUrl, apiKey=***, modelName=$modelName, supportsVision=$supportsVision, createdAt=$createdAtEpochMillis)"
+}
+
+@Serializable
+data class AiProfilesConfig(
+    val profiles: List<AiModelProfile> = emptyList(),
+    val defaultProfileId: String? = null,
+    val visionProfileId: String? = null,
+) {
+    fun resolveTextProfile(): AiModelProfile? {
+        if (profiles.isEmpty()) return null
+        return defaultProfileId?.let { id -> profiles.firstOrNull { it.id == id } }
+            ?: profiles.firstOrNull()
+    }
+
+    /**
+     * Screenshot routing rule:
+     * 1. Dedicated visionProfileId (must exist and have supportsVision == true)
+     * 2. Fallback to default/text profile if it supportsVision == true
+     * 3. Otherwise null (UI prompts user to configure or assign a vision-capable model in Settings)
+     */
+    fun resolveVisionProfile(): AiModelProfile? {
+        val dedicated = visionProfileId?.let { id ->
+            profiles.firstOrNull { it.id == id && it.supportsVision }
+        }
+        if (dedicated != null) return dedicated
+        return resolveTextProfile()?.takeIf { it.supportsVision }
+    }
+
+    fun dedicatedVisionProfile(): AiModelProfile? =
+        visionProfileId?.let { id -> profiles.firstOrNull { it.id == id && it.supportsVision } }
+
+    fun hasAnyVisionCapableProfile(): Boolean = profiles.any { it.supportsVision }
+}
+
+data class AiProfilesState(
+    val config: AiProfilesConfig = AiProfilesConfig(),
+    val isCorrupted: Boolean = false,
+    val wasClearedDueToDecryptionFailure: Boolean = false,
+)
+
 /**
  * Encrypted local configuration store using Jetpack DataStore + Google Tink AES256_GCM.
  * Gracefully clears corrupted credentials on Keystore/decryption errors without crashing.
@@ -62,7 +122,10 @@ class EncryptedSettingsStore(
         encodeDefaults = true
     }
 
-    private val clearedNoticeFlow = MutableStateFlow(false)
+    private val webDavClearedNoticeFlow = MutableStateFlow(false)
+    private val aiClearedNoticeFlow = MutableStateFlow(false)
+
+    // region WebDAV Config
 
     /**
      * Pure reactive observation with zero write side effects inside [map].
@@ -71,20 +134,20 @@ class EncryptedSettingsStore(
     fun observeWebDavConfig(): Flow<WebDavConfigState> =
         combine(
             dataStore.data.map { prefs -> decodeWebDavFromPrefs(prefs) },
-            clearedNoticeFlow,
+            webDavClearedNoticeFlow,
         ) { decoded, clearedNotice ->
             when (decoded) {
-                DecodedConfig.Missing -> WebDavConfigState(
+                DecodedValue.Missing -> WebDavConfigState(
                     config = null,
                     isCorrupted = false,
                     wasClearedDueToDecryptionFailure = clearedNotice,
                 )
-                is DecodedConfig.Valid -> WebDavConfigState(
-                    config = decoded.config,
+                is DecodedValue.Valid -> WebDavConfigState(
+                    config = decoded.value,
                     isCorrupted = false,
                     wasClearedDueToDecryptionFailure = false,
                 )
-                DecodedConfig.Corrupted -> WebDavConfigState(
+                DecodedValue.Corrupted -> WebDavConfigState(
                     config = null,
                     isCorrupted = true,
                     wasClearedDueToDecryptionFailure = true,
@@ -92,9 +155,6 @@ class EncryptedSettingsStore(
             }
         }
 
-    /**
-     * Reads current WebDAV config and gently clears corrupted ciphertext if decryption fails.
-     */
     suspend fun getWebDavConfig(): WebDavConfigState {
         val current = observeWebDavConfig().first()
         if (current.isCorrupted) {
@@ -108,31 +168,27 @@ class EncryptedSettingsStore(
         return current
     }
 
-    /**
-     * Removes corrupted encrypted WebDAV ciphertext atomically and keeps the notice flag raised
-     * until [acknowledgeDecryptionResetNotice] or [saveWebDavConfig] is called.
-     */
     suspend fun clearCorruptedWebDavConfigIfNeeded(): Boolean {
         var cleared = false
         dataStore.edit { prefs ->
-            if (decodeWebDavFromPrefs(prefs) == DecodedConfig.Corrupted) {
+            if (decodeWebDavFromPrefs(prefs) == DecodedValue.Corrupted) {
                 prefs.remove(KEY_WEBDAV_CONFIG_ENC)
                 cleared = true
             }
         }
         if (cleared) {
-            clearedNoticeFlow.value = true
+            webDavClearedNoticeFlow.value = true
         }
         return cleared
     }
 
     fun acknowledgeDecryptionResetNotice() {
-        clearedNoticeFlow.value = false
+        webDavClearedNoticeFlow.value = false
     }
 
     suspend fun saveWebDavConfig(config: WebDavConfig) {
         dataStore.edit { prefs ->
-            val existing = (decodeWebDavFromPrefs(prefs) as? DecodedConfig.Valid)?.config
+            val existing = (decodeWebDavFromPrefs(prefs) as? DecodedValue.Valid)?.value
             val preservedLastBackup = config.lastBackupAtEpochMillis ?: existing?.lastBackupAtEpochMillis
             val sanitized = config.copy(
                 serverUrl = config.serverUrl.trim(),
@@ -143,18 +199,14 @@ class EncryptedSettingsStore(
             val encodedJson = json.encodeToString(sanitized)
             prefs[KEY_WEBDAV_CONFIG_ENC] = cryptoProvider.encrypt(encodedJson, AAD_WEBDAV_CONFIG)
         }
-        clearedNoticeFlow.value = false
+        webDavClearedNoticeFlow.value = false
     }
 
-    /**
-     * Atomically updates lastBackupAt inside a single DataStore edit transaction so concurrent
-     * edits or clears are never overwritten by a stale snapshot.
-     */
     suspend fun updateWebDavLastBackupTime(epochMillis: Long) {
         dataStore.edit { prefs ->
             val decoded = decodeWebDavFromPrefs(prefs)
-            if (decoded is DecodedConfig.Valid) {
-                val updated = decoded.config.copy(lastBackupAtEpochMillis = epochMillis)
+            if (decoded is DecodedValue.Valid) {
+                val updated = decoded.value.copy(lastBackupAtEpochMillis = epochMillis)
                 val encodedJson = json.encodeToString(updated)
                 prefs[KEY_WEBDAV_CONFIG_ENC] = cryptoProvider.encrypt(encodedJson, AAD_WEBDAV_CONFIG)
             }
@@ -165,32 +217,235 @@ class EncryptedSettingsStore(
         dataStore.edit { prefs ->
             prefs.remove(KEY_WEBDAV_CONFIG_ENC)
         }
-        clearedNoticeFlow.value = false
+        webDavClearedNoticeFlow.value = false
     }
 
-    private fun decodeWebDavFromPrefs(prefs: Preferences): DecodedConfig {
-        val encrypted = prefs[KEY_WEBDAV_CONFIG_ENC]
-        if (encrypted.isNullOrBlank()) return DecodedConfig.Missing
-        return try {
-            val decrypted = cryptoProvider.decrypt(encrypted, AAD_WEBDAV_CONFIG)
-            val decoded = json.decodeFromString<WebDavConfig>(decrypted)
-            DecodedConfig.Valid(decoded)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            DecodedConfig.Corrupted
+    // endregion
+
+    // region AI Model Profiles
+
+    fun observeAiProfiles(): Flow<AiProfilesState> =
+        combine(
+            dataStore.data.map { prefs -> decodeAiProfilesFromPrefs(prefs) },
+            aiClearedNoticeFlow,
+        ) { decoded, clearedNotice ->
+            when (decoded) {
+                DecodedValue.Missing -> AiProfilesState(
+                    config = AiProfilesConfig(),
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = clearedNotice,
+                )
+                is DecodedValue.Valid -> AiProfilesState(
+                    config = normalizeAiProfilesConfig(decoded.value),
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = false,
+                )
+                DecodedValue.Corrupted -> AiProfilesState(
+                    config = AiProfilesConfig(),
+                    isCorrupted = true,
+                    wasClearedDueToDecryptionFailure = true,
+                )
+            }
+        }
+
+    suspend fun getAiProfiles(): AiProfilesState {
+        val current = observeAiProfiles().first()
+        if (current.isCorrupted) {
+            clearCorruptedAiProfilesIfNeeded()
+            return AiProfilesState(
+                config = AiProfilesConfig(),
+                isCorrupted = false,
+                wasClearedDueToDecryptionFailure = true,
+            )
+        }
+        return current
+    }
+
+    suspend fun clearCorruptedAiProfilesIfNeeded(): Boolean {
+        var cleared = false
+        dataStore.edit { prefs ->
+            if (decodeAiProfilesFromPrefs(prefs) == DecodedValue.Corrupted) {
+                prefs.remove(KEY_AI_PROFILES_ENC)
+                cleared = true
+            }
+        }
+        if (cleared) {
+            aiClearedNoticeFlow.value = true
+        }
+        return cleared
+    }
+
+    fun acknowledgeAiDecryptionResetNotice() {
+        aiClearedNoticeFlow.value = false
+    }
+
+    suspend fun upsertAiProfile(profile: AiModelProfile) {
+        val sanitized = profile.copy(
+            id = profile.id.trim(),
+            name = profile.name.trim(),
+            baseUrl = profile.baseUrl.trim(),
+            apiKey = profile.apiKey.trim(),
+            modelName = profile.modelName.trim(),
+        )
+        require(sanitized.isConfigured) { "AI profile must contain non-blank id, name, baseUrl, apiKey, and modelName" }
+
+        dataStore.edit { prefs ->
+            val current = (decodeAiProfilesFromPrefs(prefs) as? DecodedValue.Valid)?.value
+                ?: AiProfilesConfig()
+            val updatedList = current.profiles.toMutableList()
+            val existingIdx = updatedList.indexOfFirst { it.id == sanitized.id }
+            if (existingIdx >= 0) {
+                val preservedCreatedAt = updatedList[existingIdx].createdAtEpochMillis
+                updatedList[existingIdx] = sanitized.copy(
+                    createdAtEpochMillis = if (sanitized.createdAtEpochMillis > 0L) {
+                        sanitized.createdAtEpochMillis
+                    } else {
+                        preservedCreatedAt
+                    },
+                )
+            } else {
+                updatedList.add(sanitized)
+            }
+
+            // Auto-assign defaultProfileId if empty or pointing to a missing profile
+            val nextDefaultId = current.defaultProfileId
+                ?.takeIf { id -> updatedList.any { it.id == id } }
+                ?: sanitized.id
+            // Unbind visionProfileId if this profile disabled supportsVision
+            val nextVisionId = current.visionProfileId
+                ?.takeIf { id -> updatedList.any { it.id == id && it.supportsVision } }
+
+            val normalized = AiProfilesConfig(
+                profiles = updatedList,
+                defaultProfileId = nextDefaultId,
+                visionProfileId = nextVisionId,
+            )
+            prefs[KEY_AI_PROFILES_ENC] = cryptoProvider.encrypt(
+                json.encodeToString(normalized),
+                AAD_AI_PROFILES,
+            )
+        }
+        aiClearedNoticeFlow.value = false
+    }
+
+    suspend fun deleteAiProfile(profileId: String) {
+        dataStore.edit { prefs ->
+            val current = (decodeAiProfilesFromPrefs(prefs) as? DecodedValue.Valid)?.value
+                ?: return@edit
+            val remaining = current.profiles.filterNot { it.id == profileId }
+            if (remaining.isEmpty()) {
+                prefs.remove(KEY_AI_PROFILES_ENC)
+                return@edit
+            }
+            val normalized = normalizeAiProfilesConfig(
+                current.copy(profiles = remaining),
+            )
+            prefs[KEY_AI_PROFILES_ENC] = cryptoProvider.encrypt(
+                json.encodeToString(normalized),
+                AAD_AI_PROFILES,
+            )
         }
     }
 
-    private sealed interface DecodedConfig {
-        data object Missing : DecodedConfig
-        data class Valid(val config: WebDavConfig) : DecodedConfig
-        data object Corrupted : DecodedConfig
+    suspend fun setDefaultAiProfile(profileId: String): Boolean {
+        var updated = false
+        dataStore.edit { prefs ->
+            val current = (decodeAiProfilesFromPrefs(prefs) as? DecodedValue.Valid)?.value
+                ?: return@edit
+            if (current.profiles.none { it.id == profileId }) return@edit
+            val normalized = normalizeAiProfilesConfig(current.copy(defaultProfileId = profileId))
+            prefs[KEY_AI_PROFILES_ENC] = cryptoProvider.encrypt(
+                json.encodeToString(normalized),
+                AAD_AI_PROFILES,
+            )
+            updated = true
+        }
+        return updated
+    }
+
+    /**
+     * Assigns a dedicated vision profile (must exist and have `supportsVision == true`),
+     * or passes `null` to clear the dedicated override and follow the default profile.
+     */
+    suspend fun setVisionAiProfile(profileId: String?): Boolean {
+        var updated = false
+        dataStore.edit { prefs ->
+            val current = (decodeAiProfilesFromPrefs(prefs) as? DecodedValue.Valid)?.value
+                ?: return@edit
+            if (profileId != null && current.profiles.none { it.id == profileId && it.supportsVision }) {
+                return@edit
+            }
+            val normalized = normalizeAiProfilesConfig(current.copy(visionProfileId = profileId))
+            prefs[KEY_AI_PROFILES_ENC] = cryptoProvider.encrypt(
+                json.encodeToString(normalized),
+                AAD_AI_PROFILES,
+            )
+            updated = true
+        }
+        return updated
+    }
+
+    suspend fun clearAllAiProfiles() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_AI_PROFILES_ENC)
+        }
+        aiClearedNoticeFlow.value = false
+    }
+
+    private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
+        val list = config.profiles
+        if (list.isEmpty()) return AiProfilesConfig()
+        val validDefault = config.defaultProfileId
+            ?.takeIf { id -> list.any { it.id == id } }
+            ?: list.first().id
+        val validVision = config.visionProfileId
+            ?.takeIf { id -> list.any { it.id == id && it.supportsVision } }
+        return AiProfilesConfig(
+            profiles = list,
+            defaultProfileId = validDefault,
+            visionProfileId = validVision,
+        )
+    }
+
+    // endregion
+
+    private fun decodeWebDavFromPrefs(prefs: Preferences): DecodedValue<WebDavConfig> {
+        val encrypted = prefs[KEY_WEBDAV_CONFIG_ENC]
+        if (encrypted.isNullOrBlank()) return DecodedValue.Missing
+        return try {
+            val decrypted = cryptoProvider.decrypt(encrypted, AAD_WEBDAV_CONFIG)
+            DecodedValue.Valid(json.decodeFromString<WebDavConfig>(decrypted))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DecodedValue.Corrupted
+        }
+    }
+
+    private fun decodeAiProfilesFromPrefs(prefs: Preferences): DecodedValue<AiProfilesConfig> {
+        val encrypted = prefs[KEY_AI_PROFILES_ENC]
+        if (encrypted.isNullOrBlank()) return DecodedValue.Missing
+        return try {
+            val decrypted = cryptoProvider.decrypt(encrypted, AAD_AI_PROFILES)
+            DecodedValue.Valid(json.decodeFromString<AiProfilesConfig>(decrypted))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DecodedValue.Corrupted
+        }
+    }
+
+    private sealed interface DecodedValue<out T> {
+        data object Missing : DecodedValue<Nothing>
+        data class Valid<T>(val value: T) : DecodedValue<T>
+        data object Corrupted : DecodedValue<Nothing>
     }
 
     companion object {
         const val DATASTORE_NAME: String = "finspark_encrypted_settings"
         internal val KEY_WEBDAV_CONFIG_ENC = stringPreferencesKey("webdav_config_enc_v1")
+        internal val KEY_AI_PROFILES_ENC = stringPreferencesKey("ai_profiles_enc_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
+        private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }
 }

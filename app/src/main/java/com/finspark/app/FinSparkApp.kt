@@ -2,6 +2,9 @@ package com.finspark.app
 
 import android.app.Application
 import android.content.Context
+import com.finspark.app.ai.client.OpenAiCompatibleClient
+import com.finspark.app.ai.image.ScreenshotProcessor
+import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.data.local.backup.CsvExporter
 import com.finspark.app.data.local.backup.JsonBackupManager
 import com.finspark.app.data.local.backup.WebDavClient
@@ -30,6 +33,9 @@ interface AppContainer {
     val jsonBackupManager: JsonBackupManager
     val csvExporter: CsvExporter
     val webDavClient: WebDavClient
+    val openAiCompatibleClient: OpenAiCompatibleClient
+    val screenshotProcessor: ScreenshotProcessor
+    val aiRecordParser: AiRecordParser
 }
 
 class DefaultAppContainer(
@@ -75,6 +81,18 @@ class DefaultAppContainer(
 
     override val webDavClient: WebDavClient by lazy {
         WebDavClient()
+    }
+
+    override val openAiCompatibleClient: OpenAiCompatibleClient by lazy {
+        OpenAiCompatibleClient()
+    }
+
+    override val screenshotProcessor: ScreenshotProcessor by lazy {
+        ScreenshotProcessor(appContext.contentResolver)
+    }
+
+    override val aiRecordParser: AiRecordParser by lazy {
+        AiRecordParser()
     }
 }
 
