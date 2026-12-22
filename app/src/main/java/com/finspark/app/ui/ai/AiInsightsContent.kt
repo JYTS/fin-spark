@@ -535,8 +535,8 @@ fun AiInsightsContent(
                         }
                     }
                 } else {
-                    // Collapsible Custom Focus Toggle
-                    if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                    // Collapsible Custom Focus Toggle (collapses cleanly even when customFocusInput is non-blank)
+                    if (showFocusEditor) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = uiState.customFocusInput,
@@ -609,7 +609,11 @@ fun AiInsightsContent(
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
-                                    text = if (showFocusEditor) "收起关注点" else "自定义关注点",
+                                    text = when {
+                                        showFocusEditor -> "收起关注点"
+                                        uiState.customFocusInput.isNotBlank() -> "自定义关注点（已填）"
+                                        else -> "自定义关注点"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -769,8 +773,8 @@ private fun EmeraldHeroOverviewCard(
     periodLabel: String,
     snapshot: LocalInsightsSnapshot,
 ) {
-    val savingsRatePermille: Int? = if (snapshot.periodIncomeCents > 0L) {
-        ((snapshot.periodBalanceCents * 1000L) / snapshot.periodIncomeCents).toInt()
+    val savingsRatePermille: Long? = if (snapshot.periodIncomeCents > 0L) {
+        (snapshot.periodBalanceCents * 1000L) / snapshot.periodIncomeCents
     } else {
         null
     }
@@ -866,9 +870,13 @@ private fun EmeraldHeroOverviewCard(
                 MetricBlock(
                     label = if (savingsRatePermille != null) "储蓄率" else "记账笔数",
                     value = if (savingsRatePermille != null) {
-                        val absPm = kotlin.math.abs(savingsRatePermille)
-                        val sign = if (savingsRatePermille < 0) "-" else ""
-                        "$sign${absPm / 10}.${absPm % 10}%"
+                        val absPm = if (savingsRatePermille == Long.MIN_VALUE) {
+                            Long.MAX_VALUE
+                        } else {
+                            kotlin.math.abs(savingsRatePermille)
+                        }
+                        val sign = if (savingsRatePermille < 0L) "-" else ""
+                        "$sign${absPm / 10L}.${absPm % 10L}%"
                     } else {
                         "${snapshot.periodTransactionCount} 笔"
                     },

@@ -118,7 +118,7 @@ internal object FinSparkMarkdownParser {
             }
 
             // 4. GFM Table (header row + separator row)
-            if (trimmed.contains('|') && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1])) {
+            if (trimmed.contains('|') && i + 1 < lines.size && isTableSeparatorLine(trimmed, lines[i + 1])) {
                 val headers = splitTableRow(trimmed)
                 i += 2
                 val rows = mutableListOf<List<String>>()
@@ -189,7 +189,7 @@ internal object FinSparkMarkdownParser {
                     HEADING_REGEX.matches(nextTrimmed) ||
                     ORDERED_REGEX.matches(next) ||
                     BULLET_REGEX.matches(next) ||
-                    (nextTrimmed.contains('|') && i + 1 < lines.size && isTableSeparatorLine(lines[i + 1]))
+                    (nextTrimmed.contains('|') && i + 1 < lines.size && isTableSeparatorLine(nextTrimmed, lines[i + 1]))
                 ) {
                     break
                 }
@@ -302,9 +302,14 @@ internal object FinSparkMarkdownParser {
         return tokens
     }
 
-    private fun isTableSeparatorLine(rawLine: String): Boolean {
-        val cells = splitTableRow(rawLine.trim())
-        return cells.isNotEmpty() && cells.all { TABLE_SEP_CELL_REGEX.matches(it) }
+    private fun isTableSeparatorLine(headerLine: String, rawLine: String): Boolean {
+        val trimmed = rawLine.trim()
+        if (!trimmed.contains('|')) return false
+        val headerCols = splitTableRow(headerLine).size
+        val sepCells = splitTableRow(trimmed)
+        return headerCols >= 2 &&
+            sepCells.size == headerCols &&
+            sepCells.all { TABLE_SEP_CELL_REGEX.matches(it) }
     }
 
     private fun splitTableRow(trimmedLine: String): List<String> {
@@ -480,6 +485,18 @@ fun FinSparkMarkdownText(
                 }
 
                 is MarkdownBlock.Table -> {
+                    val colCount = block.headers.size
+                    val colWidthsDp = remember(block) {
+                        List(colCount) { col ->
+                            val maxWeightedLen = buildList {
+                                add(block.headers[col])
+                                block.rows.forEach { add(it.getOrElse(col) { "" }) }
+                            }.maxOfOrNull { cell ->
+                                cell.sumOf { ch -> if (ch.code > 0x7F) 2 else 1 }
+                            } ?: 4
+                            (maxWeightedLen * 8 + 20).coerceIn(72, 168).dp
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
                         color = MaterialTheme.colorScheme.background,
@@ -489,16 +506,19 @@ fun FinSparkMarkdownText(
                             .clip(RoundedCornerShape(FinSparkDesign.ControlCorner)),
                     ) {
                         Column(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .width(IntrinsicSize.Max),
                         ) {
                             // Header row
                             Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
                                     .padding(horizontal = 8.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                block.headers.forEach { header ->
+                                block.headers.forEachIndexed { colIdx, header ->
                                     Text(
                                         text = buildInlineAnnotatedString(
                                             text = header,
@@ -509,14 +529,19 @@ fun FinSparkMarkdownText(
                                         style = MaterialTheme.typography.labelMedium.tabularNums(),
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.widthIn(min = 68.dp, max = 148.dp),
+                                        modifier = Modifier.width(colWidthsDp[colIdx]),
                                     )
                                 }
                             }
                             block.rows.forEachIndexed { rowIdx, cells ->
-                                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = dividerColor)
+                                HorizontalDivider(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    thickness = FinSparkDesign.BorderWidth,
+                                    color = dividerColor,
+                                )
                                 Row(
                                     modifier = Modifier
+                                        .fillMaxWidth()
                                         .background(
                                             if (rowIdx % 2 == 1) {
                                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -527,7 +552,7 @@ fun FinSparkMarkdownText(
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    cells.forEach { cell ->
+                                    cells.forEachIndexed { colIdx, cell ->
                                         Text(
                                             text = buildInlineAnnotatedString(
                                                 text = cell,
@@ -537,7 +562,7 @@ fun FinSparkMarkdownText(
                                             ),
                                             style = MaterialTheme.typography.bodySmall.tabularNums(),
                                             color = textColor,
-                                            modifier = Modifier.widthIn(min = 68.dp, max = 148.dp),
+                                            modifier = Modifier.width(colWidthsDp[colIdx]),
                                         )
                                     }
                                 }

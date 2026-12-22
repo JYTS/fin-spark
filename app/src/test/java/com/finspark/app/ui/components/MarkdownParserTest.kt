@@ -89,4 +89,20 @@ class MarkdownParserTest {
         assertTrue(joined.contains("3 * 4"))
         assertTrue(joined.contains("**保留原样"))
     }
+
+    @Test
+    fun parseBlocks_doesNotMisparsePipeParagraphFollowedByDividerAsTable() {
+        val md = """
+            收入 | 支出说明
+            ---
+            下一段正文
+        """.trimIndent()
+
+        val blocks = FinSparkMarkdownParser.parseBlocks(md)
+        assertEquals(3, blocks.size)
+        assertTrue(blocks[0] is MarkdownBlock.Paragraph)
+        assertEquals("收入 | 支出说明", (blocks[0] as MarkdownBlock.Paragraph).text)
+        assertEquals(MarkdownBlock.Divider, blocks[1])
+        assertTrue(blocks[2] is MarkdownBlock.Paragraph)
+    }
 }
