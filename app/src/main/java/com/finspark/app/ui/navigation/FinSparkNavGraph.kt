@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -194,7 +195,8 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             startDestination = FinSparkRoutes.LEDGER,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding()),
+                .padding(bottom = innerPadding.calculateBottomPadding())
+                .consumeWindowInsets(innerPadding),
         ) {
             composable(FinSparkRoutes.LEDGER) {
                 val homeState by ledgerHomeViewModel.uiState.collectAsStateWithLifecycle()

@@ -1,7 +1,10 @@
 package com.finspark.app.ui.ai
 
 import android.app.Application
+import android.graphics.Bitmap
 import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -52,10 +55,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AiRecordViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
@@ -214,6 +219,150 @@ class AiRecordViewModelTest {
         assertEquals(38_000L, racketTx.amountCents)
         assertEquals("运动", racketTx.category.name)
         assertEquals(listOf("球拍"), racketTx.tags.map { it.name })
+    }
+
+    @Test
+    fun cancelParsing_abortsInFlightCallAndLeavesDraftsEmpty() = runTest(testDispatcher) {
+        store.upsertAiProfile(
+            AiModelProfile(
+                id = "gem",
+                name = "Gemini Vision",
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-vision-key-123",
+                modelName = "gemini-2.5-flash",
+                supportsVision = true,
+            ),
+        )
+        val vm = AiRecordViewModel(
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            screenshotProcessor = screenshotProcessor,
+            aiRecordParser = AiRecordParser(),
+            categoryRepository = categoryRepo,
+            tagRepository = tagRepo,
+            transactionRepository = txRepo,
+            clock = fixedClock,
+            zoneId = zone,
+        )
+        advanceUntilIdle()
+
+        vm.setInputMode(AiRecordInputMode.TEXT)
+        vm.updateTextInput("晚饭 50")
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(500, TimeUnit.MILLISECONDS)
+                .setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"content":"{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"50\",\"categoryName\":\"餐饮\",\"note\":\"晚饭\"}]}"}}]}"""),
+        )
+        vm.parseText()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isParsing)
+        vm.cancelParsing()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isParsing)
+        assertTrue(vm.uiState.value.drafts.isEmpty())
+    }
+
+    @Test
+    fun screenshotParse_restoresArchivedRollsBackAndStripsRawContent() = runTest(testDispatcher) {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        store.upsertAiProfile(
+            AiModelProfile(
+                id = "gem",
+                name = "Gemini Vision",
+                baseUrl = server.url("/v1").toString(),
+                apiKey = "sk-vision-key-123",
+                modelName = "gemini-2.5-flash",
+                supportsVision = true,
+            ),
+        )
+
+        // Archive an expense category so AI can propose RestoreArchived
+        val transit = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "交通" }
+        categoryRepo.archiveCategory(transit.id)
+
+        val vm = AiRecordViewModel(
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            screenshotProcessor = screenshotProcessor,
+            aiRecordParser = AiRecordParser(),
+            categoryRepository = categoryRepo,
+            tagRepository = tagRepo,
+            transactionRepository = txRepo,
+            clock = fixedClock,
+            zoneId = zone,
+        )
+        advanceUntilIdle()
+
+        // Screenshot parse with real PNG temp file -> AI_IMAGE, RestoreArchived suggestion, rawContent == null
+        val pngFile = File(context.cacheDir, "test_receipt.png")
+        val bmp = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+        FileOutputStream(pngFile).use { fos ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        bmp.recycle()
+
+        vm.setInputMode(AiRecordInputMode.IMAGE)
+        vm.selectScreenshotUri(Uri.fromFile(pngFile))
+        advanceUntilIdle()
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "choices": [
+                        {
+                          "message": {
+                            "content": "{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"26.50\",\"categoryName\":\"交通\",\"date\":\"2026-12-22\",\"note\":\"网约车发票\"}]}"
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        vm.parseScreenshot()
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.isParsing && waited < 80) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertEquals(1, vm.uiState.value.drafts.size)
+        val imgDraft = vm.uiState.value.drafts.single()
+        assertEquals(TransactionSource.AI_IMAGE, imgDraft.source)
+        assertNull(imgDraft.rawContent)
+        assertTrue(imgDraft.categorySuggestion is CategorySuggestion.RestoreArchived)
+
+        // Adopt RestoreArchived -> restores "交通" and assigns it
+        vm.adoptCategorySuggestion(imgDraft.draftKey)
+        advanceUntilIdle()
+        assertEquals(transit.id, vm.uiState.value.drafts.single().categoryId)
+        assertNull(vm.uiState.value.drafts.single().categorySuggestion)
+
+        // Archive "交通" again right before commit -> batch commit rolls back cleanly with error message
+        categoryRepo.archiveCategory(transit.id)
+        var committed = 0
+        vm.commitAllDrafts { count, _ -> committed = count }
+        advanceUntilIdle()
+        assertEquals(0, committed)
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertTrue(txRepo.observeByRange(0L, Long.MAX_VALUE).first().isEmpty())
+
+        // Restore "交通" and commit successfully -> persisted AI_IMAGE has rawContent == null
+        categoryRepo.restoreCategory(transit.id)
+        vm.commitAllDrafts { count, _ -> committed = count }
+        advanceUntilIdle()
+        assertEquals(1, committed)
+        val saved = txRepo.observeByRange(0L, Long.MAX_VALUE).first().single()
+        assertEquals(TransactionSource.AI_IMAGE, saved.source)
+        assertNull(saved.rawContent)
+        assertEquals(2_650L, saved.amountCents)
+        assertNull(vm.uiState.value.selectedImageUri)
+        pngFile.delete()
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {

@@ -277,6 +277,10 @@ class AiRecordViewModel(
                     localState.update { it.copy(isParsing = false) }
                 }
                 throw e
+            } catch (_: Throwable) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, errorMessage = "AI 解析发生异常，请重试") }
+                }
             } finally {
                 if (parseSeq == mySeq) {
                     activeParseJob = null
@@ -354,6 +358,10 @@ class AiRecordViewModel(
                     localState.update { it.copy(isParsing = false) }
                 }
                 throw e
+            } catch (_: Throwable) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, errorMessage = "AI 解析发生异常，请重试") }
+                }
             } finally {
                 if (parseSeq == mySeq) {
                     activeParseJob = null
@@ -370,10 +378,12 @@ class AiRecordViewModel(
     }
 
     fun clearDrafts() {
+        if (localState.value.isCommitting) return
         localState.update { it.copy(drafts = emptyList(), errorMessage = null, inlineNotice = null) }
     }
 
     fun updateDraftType(draftKey: String, newType: TransactionType) {
+        if (localState.value.isCommitting) return
         val activePool = if (newType == TransactionType.INCOME) {
             allIncomeCategoriesFlow.value.filter { !it.isArchived }
         } else {
@@ -439,14 +449,31 @@ class AiRecordViewModel(
         onError: (String) -> Unit,
         onDone: () -> Unit,
     ) {
+        if (localState.value.isCommitting) return
         viewModelScope.launch {
             when (val res = tagRepository.createTag(rawTagName)) {
                 is TagMutationResult.Success -> {
-                    updateDraft(draftKey) { it.copy(selectedTagIds = it.selectedTagIds + res.tag.id) }
+                    val createdLower = res.tag.name.trim().lowercase()
+                    updateDraft(draftKey) {
+                        it.copy(
+                            selectedTagIds = it.selectedTagIds + res.tag.id,
+                            suggestedNewTagNames = it.suggestedNewTagNames.filterNot { name ->
+                                name.trim().lowercase() == createdLower
+                            },
+                        )
+                    }
                     onDone()
                 }
                 is TagMutationResult.AlreadyExists -> {
-                    updateDraft(draftKey) { it.copy(selectedTagIds = it.selectedTagIds + res.existing.id) }
+                    val existingLower = res.existing.name.trim().lowercase()
+                    updateDraft(draftKey) {
+                        it.copy(
+                            selectedTagIds = it.selectedTagIds + res.existing.id,
+                            suggestedNewTagNames = it.suggestedNewTagNames.filterNot { name ->
+                                name.trim().lowercase() == existingLower
+                            },
+                        )
+                    }
                     onDone()
                 }
                 TagMutationResult.BlankName -> onError("标签名称不能为空")
@@ -456,6 +483,7 @@ class AiRecordViewModel(
     }
 
     fun removeDraft(draftKey: String) {
+        if (localState.value.isCommitting) return
         localState.update { state ->
             state.copy(
                 drafts = state.drafts.filterNot { it.draftKey == draftKey },
@@ -469,6 +497,7 @@ class AiRecordViewModel(
      * Backfills all drafts in the current batch matching BOTH `type` and the same suggestion.
      */
     fun adoptCategorySuggestion(draftKey: String) {
+        if (localState.value.isCommitting) return
         val targetDraft = localState.value.drafts.firstOrNull { it.draftKey == draftKey } ?: return
         val suggestion = targetDraft.categorySuggestion ?: return
         val draftType = targetDraft.type
@@ -611,14 +640,21 @@ class AiRecordViewModel(
                         val latestOccurredAt = batchDrafts.maxOf { it.occurredAt }
                         val latestMonth = LedgerDateTimeHelper.epochMillisToYearMonth(latestOccurredAt, zoneId)
                         val committedCount = batchResult.transactionIds.size
+                        val hadTextSource = batchDrafts.any { it.source == TransactionSource.AI_TEXT }
+                        val hadImageSource = batchDrafts.any { it.source == TransactionSource.AI_IMAGE }
+                        if (hadImageSource) {
+                            thumbnailJob?.cancel()
+                            thumbnailJob = null
+                        }
                         localState.update {
                             it.copy(
                                 isCommitting = false,
                                 drafts = emptyList(),
-                                textInput = if (it.inputMode == AiRecordInputMode.TEXT) "" else it.textInput,
-                                selectedImageUri = if (it.inputMode == AiRecordInputMode.IMAGE) null else it.selectedImageUri,
-                                selectedImageThumbnail = if (it.inputMode == AiRecordInputMode.IMAGE) null else it.selectedImageThumbnail,
-                                imageHintInput = if (it.inputMode == AiRecordInputMode.IMAGE) "" else it.imageHintInput,
+                                textInput = if (hadTextSource) "" else it.textInput,
+                                selectedImageUri = if (hadImageSource) null else it.selectedImageUri,
+                                selectedImageThumbnail = if (hadImageSource) null else it.selectedImageThumbnail,
+                                isLoadingThumbnail = if (hadImageSource) false else it.isLoadingThumbnail,
+                                imageHintInput = if (hadImageSource) "" else it.imageHintInput,
                                 errorMessage = null,
                                 inlineNotice = null,
                             )
@@ -729,7 +765,9 @@ class AiRecordViewModel(
     }
 
     private fun updateDraft(draftKey: String, transform: (EditableAiDraft) -> EditableAiDraft) {
+        if (localState.value.isCommitting) return
         localState.update { state ->
+            if (state.isCommitting) return@update state
             state.copy(
                 drafts = state.drafts.map { if (it.draftKey == draftKey) transform(it) else it },
                 errorMessage = null,

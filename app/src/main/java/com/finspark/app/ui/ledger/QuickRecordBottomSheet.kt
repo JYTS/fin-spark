@@ -233,6 +233,7 @@ fun QuickRecordBottomSheet(
                     onCommitDrafts = onAiCommitDrafts,
                     onOpenAiModelSettings = onOpenAiModelSettings,
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .navigationBarsPadding()
                         .imePadding()
                         .padding(horizontal = 16.dp, vertical = 4.dp),

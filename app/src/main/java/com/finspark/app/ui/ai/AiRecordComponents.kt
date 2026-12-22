@@ -117,11 +117,11 @@ fun AiRecordWorkspaceContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Scrollable content region (bounded when inside ModalBottomSheet so bottom bar stays pinned)
+        // Scrollable content region uses weight(1f, fill = false) in bottom sheet so pinned bar stays visible above IME
         val scrollModifier = if (inBottomSheet) {
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         } else {
             Modifier.fillMaxWidth()
@@ -220,6 +220,7 @@ fun AiRecordWorkspaceContent(
                         today = uiState.today,
                         categories = categoriesForType,
                         allTags = uiState.allTags,
+                        enabled = !uiState.isCommitting,
                         onSelectType = { onUpdateDraftType(draft.draftKey, it) },
                         onUpdateAmount = { onUpdateDraftAmount(draft.draftKey, it) },
                         onSelectCategory = { onUpdateDraftCategory(draft.draftKey, it) },
@@ -669,6 +670,7 @@ private fun AiDraftEditableCard(
     today: LocalDate,
     categories: List<Category>,
     allTags: List<Tag>,
+    enabled: Boolean,
     onSelectType: (TransactionType) -> Unit,
     onUpdateAmount: (String) -> Unit,
     onSelectCategory: (Long) -> Unit,
@@ -732,7 +734,7 @@ private fun AiDraftEditableCard(
                                     color = if (active) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .clickable { onSelectType(type) },
+                                        .clickable(enabled = enabled) { onSelectType(type) },
                                 ) {
                                     Text(
                                         text = label,
@@ -753,7 +755,7 @@ private fun AiDraftEditableCard(
                     }
                 }
 
-                IconButton(onClick = onRemove, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onRemove, enabled = enabled, modifier = Modifier.size(30.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "删除该草稿",
@@ -774,6 +776,7 @@ private fun AiDraftEditableCard(
                     onValueChange = onUpdateAmount,
                     prefix = { Text("¥") },
                     isError = !isAmountValid,
+                    enabled = enabled,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.titleMedium.tabularNums(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -784,7 +787,7 @@ private fun AiDraftEditableCard(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable(onClick = onOpenDatePicker),
+                        .clickable(enabled = enabled, onClick = onOpenDatePicker),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -813,7 +816,7 @@ private fun AiDraftEditableCard(
                     },
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable(onClick = onOpenTagDialog),
+                        .clickable(enabled = enabled, onClick = onOpenTagDialog),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
@@ -859,7 +862,7 @@ private fun AiDraftEditableCard(
                         ),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable { onSelectCategory(cat.id) },
+                            .clickable(enabled = enabled) { onSelectCategory(cat.id) },
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -916,7 +919,7 @@ private fun AiDraftEditableCard(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable(onClick = onAdoptSuggestion),
+                                .clickable(enabled = enabled, onClick = onAdoptSuggestion),
                         ) {
                             Text(
                                 text = actionLabel,
@@ -936,6 +939,7 @@ private fun AiDraftEditableCard(
                 onValueChange = onUpdateNote,
                 label = { Text("备注") },
                 placeholder = { Text("商户或消费说明") },
+                enabled = enabled,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
