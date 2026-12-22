@@ -1,6 +1,7 @@
 package com.finspark.app.ai.client
 
 import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
@@ -125,6 +126,9 @@ class OpenAiCompatibleClient internal constructor(
         explicitNulls = false
     }
 
+    internal fun isAcceptableBaseUrl(rawBaseUrl: String): Boolean =
+        resolveChatCompletionsUrl(rawBaseUrl, allowInsecureHttp = allowInsecureHttpForTesting) != null
+
     suspend fun chatCompletion(
         profile: AiModelProfile,
         messages: List<AiChatMessage>,
@@ -160,6 +164,7 @@ class OpenAiCompatibleClient internal constructor(
             modelName = cleanModel,
             messages = messages,
             tools = tools,
+            reasoningEffort = profile.reasoningEffort,
         )
 
         val request = try {
@@ -319,7 +324,7 @@ class OpenAiCompatibleClient internal constructor(
         return try {
             val root = json.parseToJsonElement(bodyText)
             val rawArray = when (root) {
-                is JsonObject -> (root["data"] ?: root["models"]) as? JsonArray
+                is JsonObject -> (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray)
                 is JsonArray -> root
                 else -> null
             } ?: return AiModelsListResult.Failure(
@@ -549,10 +554,14 @@ class OpenAiCompatibleClient internal constructor(
         modelName: String,
         messages: List<AiChatMessage>,
         tools: List<AiToolDefinition>? = null,
+        reasoningEffort: AiReasoningEffort = AiReasoningEffort.DEFAULT,
     ): String {
         val body = buildJsonObject {
             put("model", modelName)
             put("stream", false)
+            reasoningEffort.apiValue?.let { effort ->
+                put("reasoning_effort", effort)
+            }
             put(
                 "messages",
                 buildJsonArray {
@@ -796,8 +805,10 @@ class OpenAiCompatibleClient internal constructor(
                 id.startsWith("gpt-4o") || id.startsWith("gpt-4.1") || id.startsWith("gpt-5") ||
                     id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4") ||
                     id.startsWith("gemini-") ||
-                    id.startsWith("claude-3") || id.startsWith("claude-sonnet-4") ||
-                    id.startsWith("claude-opus-4") || id.startsWith("claude-haiku-4") ||
+                    id.startsWith("deepseek-flash") || id.startsWith("deepseek-v4") || id.startsWith("deepseek-vl") ||
+                    id.startsWith("claude-3") || id.startsWith("claude-4") ||
+                    id.startsWith("claude-sonnet-4") || id.startsWith("claude-opus-4") ||
+                    id.startsWith("claude-haiku-4") ||
                     id.contains("-vl") || id.contains("vision") || id.startsWith("glm-4v") -> true
                 else -> null
             }
@@ -811,12 +822,18 @@ class OpenAiCompatibleClient internal constructor(
         private fun modelPriorityRank(modelId: String): Int {
             val id = modelId.lowercase()
             return when {
-                id == "gpt-4o-mini" || id == "deepseek-chat" || id == "gemini-2.5-flash" -> 0
-                id == "gpt-4o" || id == "deepseek-reasoner" || id == "gemini-2.5-pro" -> 1
-                id.startsWith("gpt-4.1") || id.startsWith("gpt-5") || id.startsWith("o4") ||
-                    id.startsWith("gemini-2.5") -> 2
-                id.startsWith("gpt-4o") || id.startsWith("o3") || id.startsWith("gemini-2.0") -> 3
-                id.startsWith("deepseek") || id.startsWith("claude") || id.startsWith("qwen") -> 4
+                id == "gpt-5.6-luna" || id == "deepseek-flash" || id == "gemini-3.8-flash" -> 0
+                id == "gpt-5.6-terra" || id == "gpt-5.6-sol" || id == "gpt-5.6" ||
+                    id == "deepseek-v4-pro" || id == "gemini-4-neon" ||
+                    id == "gemini-4-carbon" || id == "gemini-3.5-flash-lite" -> 1
+                id.startsWith("gpt-5") || id.startsWith("gemini-4") ||
+                    id.startsWith("gemini-3") || id.startsWith("deepseek-v4") ||
+                    id.startsWith("deepseek-flash") -> 2
+                id.startsWith("gpt-4.1") || id.startsWith("o4") || id.startsWith("gemini-2.5") ||
+                    id == "gpt-4o-mini" || id == "gpt-4o" ||
+                    id == "deepseek-chat" || id == "deepseek-reasoner" -> 3
+                id.startsWith("gpt-4o") || id.startsWith("o3") || id.startsWith("gemini-2.0") ||
+                    id.startsWith("deepseek") || id.startsWith("claude") || id.startsWith("qwen") -> 4
                 else -> 5
             }
         }

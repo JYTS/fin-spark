@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
@@ -104,6 +107,7 @@ fun AiModelSettingsRoute(
         onFetchModels = viewModel::fetchModelsForEditor,
         onCancelFetchModels = viewModel::cancelFetchModels,
         onUpdateFormSupportsVision = viewModel::updateFormSupportsVision,
+        onUpdateFormReasoningEffort = viewModel::updateFormReasoningEffort,
         onTestEditor = viewModel::testEditorConnection,
         onCancelEditorTest = viewModel::cancelEditorTest,
         onSaveEditor = viewModel::saveEditorProfile,
@@ -133,6 +137,7 @@ fun AiModelSettingsScreen(
     onFetchModels: () -> Unit,
     onCancelFetchModels: () -> Unit,
     onUpdateFormSupportsVision: (Boolean) -> Unit,
+    onUpdateFormReasoningEffort: (AiReasoningEffort) -> Unit,
     onTestEditor: () -> Unit,
     onCancelEditorTest: () -> Unit,
     onSaveEditor: () -> Unit,
@@ -384,6 +389,7 @@ fun AiModelSettingsScreen(
             onFetchModels = onFetchModels,
             onCancelFetchModels = onCancelFetchModels,
             onUpdateSupportsVision = onUpdateFormSupportsVision,
+            onUpdateReasoningEffort = onUpdateFormReasoningEffort,
             onTest = onTestEditor,
             onCancelTest = onCancelEditorTest,
             onSave = onSaveEditor,
@@ -628,6 +634,13 @@ private fun AiModelProfileCard(
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (profile.reasoningEffort != AiReasoningEffort.DEFAULT) {
+                    ProfileBadge(
+                        text = "思考: ${profile.reasoningEffort.displayLabel}",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
             }
 
             // Inline test status
@@ -764,6 +777,7 @@ private fun AiProfileEditorDialog(
     onFetchModels: () -> Unit,
     onCancelFetchModels: () -> Unit,
     onUpdateSupportsVision: (Boolean) -> Unit,
+    onUpdateReasoningEffort: (AiReasoningEffort) -> Unit,
     onTest: () -> Unit,
     onCancelTest: () -> Unit,
     onSave: () -> Unit,
@@ -833,7 +847,7 @@ private fun AiProfileEditorDialog(
                     value = form.name,
                     onValueChange = onUpdateName,
                     label = { Text("配置名称") },
-                    placeholder = { Text("例如 DeepSeek / GPT-4o") },
+                    placeholder = { Text("例如 DeepSeek / GPT-5.6 / Gemini") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -876,7 +890,7 @@ private fun AiProfileEditorDialog(
                         value = form.modelName,
                         onValueChange = onUpdateModelName,
                         label = { Text("模型名称（Model ID）") },
-                        placeholder = { Text("gpt-4o-mini / deepseek-chat") },
+                        placeholder = { Text("gpt-5.6-luna / deepseek-flash / gemini-3.8-flash") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
@@ -1003,6 +1017,57 @@ private fun AiProfileEditorDialog(
                     )
                 }
 
+                // Reasoning effort selector (OpenAI-compatible reasoning_effort)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "思考强度（reasoning_effort）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "仅对支持推理强度的模型生效；选「默认」时不发送该字段，若测试报错请切回默认",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AiReasoningEffort.entries.forEach { effort ->
+                            val isSelected = form.reasoningEffort == effort
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onUpdateReasoningEffort(effort) },
+                            ) {
+                                Text(
+                                    text = effort.displayLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 form.errorMessage?.let { err ->
                     Text(
                         text = err,
@@ -1100,7 +1165,7 @@ private fun ModelListPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索模型名称，如 gpt-4o / gemini") },
+                    placeholder = { Text("搜索模型名称，如 gpt-5.6 / gemini / deepseek") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -1111,21 +1176,23 @@ private fun ModelListPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 300.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (filtered.isEmpty()) {
-                        Text(
-                            text = "没有匹配的模型",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp),
-                        )
-                    } else {
-                        filtered.forEachIndexed { idx, modelId ->
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "没有匹配的模型",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp),
+                    ) {
+                        itemsIndexed(
+                            items = filtered,
+                            key = { _, modelId -> modelId },
+                        ) { idx, modelId ->
                             val isSelected = currentModel.trim().equals(modelId, ignoreCase = true)
                             val inferredVision = com.finspark.app.ai.client.OpenAiCompatibleClient.inferSupportsVision(modelId)
                             Row(

@@ -7,6 +7,7 @@ import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiProfilesConfig
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import java.time.Clock
 import java.util.UUID
@@ -30,27 +31,27 @@ enum class AiModelPreset(
 ) {
     OPENAI(
         displayName = "OpenAI",
-        defaultProfileName = "OpenAI GPT",
+        defaultProfileName = "OpenAI GPT-5.6",
         baseUrl = "https://api.openai.com/v1",
-        modelName = "gpt-4o-mini",
+        modelName = "gpt-5.6-luna",
         supportsVision = true,
-        commonModels = listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "o4-mini"),
+        commonModels = listOf("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.4"),
     ),
     DEEPSEEK(
         displayName = "DeepSeek",
         defaultProfileName = "DeepSeek",
         baseUrl = "https://api.deepseek.com",
-        modelName = "deepseek-chat",
-        supportsVision = false,
-        commonModels = listOf("deepseek-chat", "deepseek-reasoner"),
+        modelName = "deepseek-flash",
+        supportsVision = true,
+        commonModels = listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"),
     ),
     GEMINI(
         displayName = "Gemini",
-        defaultProfileName = "Gemini Flash",
+        defaultProfileName = "Gemini 3.8 Flash",
         baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-        modelName = "gemini-2.5-flash",
+        modelName = "gemini-3.8-flash",
         supportsVision = true,
-        commonModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
+        commonModels = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"),
     ),
     CUSTOM(
         displayName = "自定义",
@@ -69,6 +70,7 @@ data class AiProfileFormState(
     val apiKey: String = "",
     val modelName: String = "",
     val supportsVision: Boolean = true,
+    val reasoningEffort: AiReasoningEffort = AiReasoningEffort.DEFAULT,
     val isTesting: Boolean = false,
     val isSaving: Boolean = false,
     val isFetchingModels: Boolean = false,
@@ -83,7 +85,7 @@ data class AiProfileFormState(
     val isEditMode: Boolean get() = editingProfileId != null
 
     override fun toString(): String =
-        "AiProfileFormState(editingId=$editingProfileId, name=$name, baseUrl=$baseUrl, apiKey=***, model=$modelName, vision=$supportsVision)"
+        "AiProfileFormState(editingId=$editingProfileId, name=$name, baseUrl=$baseUrl, apiKey=***, model=$modelName, vision=$supportsVision, effort=$reasoningEffort)"
 }
 
 data class ProfileTestStatus(
@@ -168,6 +170,7 @@ class AiModelSettingsViewModel(
                     apiKey = "",
                     modelName = preset.modelName,
                     supportsVision = preset.supportsVision,
+                    reasoningEffort = AiReasoningEffort.DEFAULT,
                     suggestedModels = preset.commonModels,
                 ),
                 statusMessage = null,
@@ -192,6 +195,7 @@ class AiModelSettingsViewModel(
                     apiKey = profile.apiKey,
                     modelName = profile.modelName,
                     supportsVision = profile.supportsVision,
+                    reasoningEffort = profile.reasoningEffort,
                     suggestedModels = matchedPreset?.commonModels.orEmpty(),
                 ),
                 statusMessage = null,
@@ -217,6 +221,7 @@ class AiModelSettingsViewModel(
                     baseUrl = preset.baseUrl,
                     modelName = preset.modelName,
                     supportsVision = preset.supportsVision,
+                    reasoningEffort = AiReasoningEffort.DEFAULT,
                     suggestedModels = preset.commonModels,
                     fetchedModels = emptyList(),
                     isFetchingModels = false,
@@ -308,7 +313,7 @@ class AiModelSettingsViewModel(
         val currentForm = localState.value.editorForm ?: return
         val baseUrl = currentForm.baseUrl.trim()
         val apiKey = currentForm.apiKey.trim()
-        if (baseUrl.isEmpty() || !OpenAiCompatibleClient.isValidHttpsBaseUrl(baseUrl)) {
+        if (baseUrl.isEmpty() || !openAiCompatibleClient.isAcceptableBaseUrl(baseUrl)) {
             updateForm {
                 it.copy(
                     fetchModelsFailed = true,
@@ -401,6 +406,19 @@ class AiModelSettingsViewModel(
 
     fun updateFormSupportsVision(enabled: Boolean) {
         updateForm { it.copy(supportsVision = enabled) }
+    }
+
+    fun updateFormReasoningEffort(effort: AiReasoningEffort) {
+        cancelEditorTest()
+        updateForm {
+            it.copy(
+                reasoningEffort = effort,
+                isTesting = false,
+                testStatusMessage = null,
+                testSucceeded = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun testEditorConnection() {
@@ -599,9 +617,9 @@ class AiModelSettingsViewModel(
         val modelName = form.modelName.trim()
 
         val error = when {
-            name.isEmpty() -> "请填写配置名称（如 DeepSeek 或 GPT-4o）"
+            name.isEmpty() -> "请填写配置名称（如 DeepSeek 或 GPT-5.6）"
             baseUrl.isEmpty() -> "请填写接口 Base URL"
-            !OpenAiCompatibleClient.isValidHttpsBaseUrl(baseUrl) ->
+            !openAiCompatibleClient.isAcceptableBaseUrl(baseUrl) ->
                 "接口地址必须是有效的 HTTPS URL（例如 https://api.openai.com/v1）"
             OpenAiCompatibleClient.validateApiKey(apiKey) == null ->
                 "API Key 不能为空，且不能包含空格、换行或非 ASCII 字符"
@@ -620,6 +638,7 @@ class AiModelSettingsViewModel(
             apiKey = apiKey,
             modelName = modelName,
             supportsVision = form.supportsVision,
+            reasoningEffort = form.reasoningEffort,
             createdAtEpochMillis = if (form.isEditMode) 0L else clock.millis(),
         )
     }

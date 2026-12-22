@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.PrepopulateCallback
 import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.local.prefs.InMemoryTinkCryptoProvider
 import com.finspark.app.data.local.prefs.WebDavConfig
@@ -82,17 +83,20 @@ class AiProfilesAndBatchRepoTest {
             apiKey = "sk-secret-deepseek-key",
             modelName = "deepseek-chat",
             supportsVision = false,
+            reasoningEffort = AiReasoningEffort.LOW,
             createdAtEpochMillis = 1_000L,
         )
         // toString() must never expose apiKey
         assertFalse(deepseek.toString().contains("sk-secret-deepseek-key"))
         assertTrue(deepseek.toString().contains("apiKey=***"))
+        assertTrue(deepseek.toString().contains("reasoningEffort=LOW"))
 
         // First profile automatically becomes default; vision resolution is null since supportsVision=false
         store.upsertAiProfile(deepseek)
         var state = store.observeAiProfiles().first()
         assertEquals("ds", state.config.defaultProfileId)
         assertEquals("ds", state.config.resolveTextProfile()?.id)
+        assertEquals(AiReasoningEffort.LOW, state.config.resolveTextProfile()?.reasoningEffort)
         assertNull(state.config.resolveVisionProfile())
 
         // Add vision-capable Gemini profile and assign as dedicated vision model

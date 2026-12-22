@@ -8,6 +8,7 @@ import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.AiToolDefinition
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -100,8 +101,10 @@ class OpenAiCompatibleClientTest {
             "https://proxy.example.com/v1/models?key=abc",
             OpenAiCompatibleClient.resolveModelsUrl("https://proxy.example.com/v1/chat/completions?key=abc")?.toString(),
         )
-        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gpt-4o-mini"))
-        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gemini-2.5-flash"))
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gpt-5.6-luna"))
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gemini-3.8-flash"))
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("deepseek-flash"))
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("deepseek-v4-pro"))
         assertEquals(false, OpenAiCompatibleClient.inferSupportsVision("deepseek-chat"))
         assertNull(OpenAiCompatibleClient.inferSupportsVision("my-custom-finetune"))
     }
@@ -117,9 +120,9 @@ class OpenAiCompatibleClientTest {
                       "data": [
                         {"id": "text-embedding-3-large"},
                         {"id": "whisper-1"},
-                        {"id": "models/gemini-2.5-flash"},
-                        {"id": "gpt-4o-mini"},
-                        {"id": "deepseek-chat"},
+                        {"id": "models/gemini-3.8-flash"},
+                        {"id": "gpt-5.6-luna"},
+                        {"id": "deepseek-flash"},
                         {"id": "z-custom-chat"}
                       ]
                     }
@@ -136,8 +139,18 @@ class OpenAiCompatibleClientTest {
         val models = (res as AiModelsListResult.Success).models
         assertFalse(models.contains("text-embedding-3-large"))
         assertFalse(models.contains("whisper-1"))
-        assertTrue(models.contains("gemini-2.5-flash"))
-        assertEquals(listOf("deepseek-chat", "gemini-2.5-flash", "gpt-4o-mini", "z-custom-chat"), models)
+        assertTrue(models.contains("gemini-3.8-flash"))
+        assertEquals(listOf("deepseek-flash", "gemini-3.8-flash", "gpt-5.6-luna", "z-custom-chat"), models)
+
+        // JsonNull "data" falls back to "models" array
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":null,"models":[{"name":"models/gemini-4-neon"}]}"""),
+        )
+        val fallbackRes = client.fetchModels(server.url("/v1").toString(), "sk-fetch-key-123") as AiModelsListResult.Success
+        assertEquals(listOf("gemini-4-neon"), fallbackRes.models)
+        server.takeRequest()
 
         // 401 error redacts key
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad sk-fetch-key-123"}}"""))
@@ -218,6 +231,21 @@ class OpenAiCompatibleClientTest {
         assertFalse(reqObj.containsKey("temperature"))
         assertFalse(reqObj.containsKey("max_tokens"))
         assertFalse(reqObj.containsKey("response_format"))
+        assertFalse(reqObj.containsKey("reasoning_effort"))
+
+        // Explicit reasoningEffort emits "reasoning_effort"
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"model":"gpt-5.6-sol","choices":[{"message":{"role":"assistant","content":"OK"}}]}"""),
+        )
+        val effortResult = client.chatCompletion(
+            profile = profile.copy(modelName = "gpt-5.6-sol", reasoningEffort = AiReasoningEffort.HIGH),
+            messages = listOf(AiChatMessage(role = "user", content = "hi")),
+        )
+        assertTrue(effortResult is AiClientResult.Success)
+        val effortReq = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("high", effortReq["reasoning_effort"]?.jsonPrimitive?.content)
         val userMsg = reqObj["messages"]!!.jsonArray[0].jsonObject
         assertFalse(userMsg.containsKey("reasoning_content"))
         assertFalse(userMsg.containsKey("tool_calls"))

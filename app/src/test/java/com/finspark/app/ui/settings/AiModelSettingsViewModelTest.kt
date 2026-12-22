@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.local.prefs.InMemoryTinkCryptoProvider
 import java.time.Clock
@@ -22,7 +23,11 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -69,32 +74,46 @@ class AiModelSettingsViewModelTest {
         val vm = AiModelSettingsViewModel(store, client, fixedClock)
         advanceUntilIdle()
 
-        // Open add dialog with DeepSeek preset and verify HTTP URL is rejected
-        vm.openAddProfileDialog(AiModelPreset.DEEPSEEK)
-        vm.updateFormBaseUrl("http://api.deepseek.com")
-        vm.updateFormApiKey("sk-deepseek-12345")
-        vm.saveEditorProfile()
+        // Verify production client strictly rejects HTTP URLs in saveEditorProfile
+        val prodVm = AiModelSettingsViewModel(store, OpenAiCompatibleClient(), fixedClock)
         advanceUntilIdle()
-        assertNotNull(vm.uiState.value.editorForm?.errorMessage)
-        assertTrue(vm.uiState.value.config.profiles.isEmpty())
+        prodVm.openAddProfileDialog(AiModelPreset.DEEPSEEK)
+        prodVm.updateFormBaseUrl("http://api.deepseek.com")
+        prodVm.updateFormApiKey("sk-deepseek-12345")
+        prodVm.saveEditorProfile()
+        advanceUntilIdle()
+        assertNotNull(prodVm.uiState.value.editorForm?.errorMessage)
+        assertTrue(prodVm.uiState.value.config.profiles.isEmpty())
 
-        // Fix URL to HTTPS and save -> automatically becomes defaultProfileId
+        // Open add dialog with DeepSeek preset, set non-vision + LOW reasoningEffort, and save -> auto default
+        vm.openAddProfileDialog(AiModelPreset.DEEPSEEK)
+        advanceUntilIdle()
+        assertEquals("deepseek-flash", vm.uiState.value.editorForm?.modelName)
+        assertEquals(true, vm.uiState.value.editorForm?.supportsVision)
         vm.updateFormBaseUrl("https://api.deepseek.com")
+        vm.updateFormApiKey("sk-deepseek-12345")
+        vm.updateFormSupportsVision(false)
+        vm.updateFormReasoningEffort(AiReasoningEffort.LOW)
         vm.saveEditorProfile()
         advanceUntilIdle()
         assertNull(vm.uiState.value.editorForm)
         assertEquals(1, vm.uiState.value.config.profiles.size)
         val deepseek = vm.uiState.value.config.profiles.first()
         assertEquals(deepseek.id, vm.uiState.value.config.defaultProfileId)
+        assertEquals(AiReasoningEffort.LOW, deepseek.reasoningEffort)
         assertNull(vm.uiState.value.config.resolveVisionProfile())
 
         // Add Gemini Vision profile and set as dedicated vision model
         vm.openAddProfileDialog(AiModelPreset.GEMINI)
+        advanceUntilIdle()
+        assertEquals("gemini-3.8-flash", vm.uiState.value.editorForm?.modelName)
         vm.updateFormApiKey("sk-gemini-67890")
+        vm.updateFormReasoningEffort(AiReasoningEffort.MEDIUM)
         vm.saveEditorProfile()
         advanceUntilIdle()
         assertEquals(2, vm.uiState.value.config.profiles.size)
         val gemini = vm.uiState.value.config.profiles.last()
+        assertEquals(AiReasoningEffort.MEDIUM, gemini.reasoningEffort)
         vm.setVisionProfile(gemini.id)
         advanceUntilIdle()
         assertEquals(gemini.id, vm.uiState.value.config.visionProfileId)
@@ -106,8 +125,10 @@ class AiModelSettingsViewModelTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.config.visionProfileId)
 
-        // Form toString masks apiKey
+        // Form toString masks apiKey and edit dialog loads saved reasoningEffort
         vm.openEditProfileDialog(gemini)
+        advanceUntilIdle()
+        assertEquals(AiReasoningEffort.MEDIUM, vm.uiState.value.editorForm?.reasoningEffort)
         assertFalse(vm.uiState.value.editorForm.toString().contains("sk-gemini-67890"))
         vm.dismissProfileDialog()
 
@@ -199,34 +220,127 @@ class AiModelSettingsViewModelTest {
         vm.clearFeedback()
         advanceUntilIdle()
         assertNull(vm.uiState.value.errorMessage)
+    }
 
-        // Rapid cancel-and-retest in editor with MockWebServer verifies editorTestSeq guard
-        val slowVm = AiModelSettingsViewModel(rotatedStore, client, fixedClock)
+    @Test
+    fun viewModel_handlesEditorTestCancellationAndRetest() = runTest(testDispatcher) {
+        val vm = AiModelSettingsViewModel(store, client, fixedClock)
         advanceUntilIdle()
-        slowVm.openAddProfileDialog(AiModelPreset.OPENAI)
-        slowVm.updateFormBaseUrl("https://api.openai.com/v1")
-        slowVm.updateFormApiKey("sk-editor-test-12345")
-        slowVm.cancelFetchModels()
-        // Verify manual model selection infers vision capability
-        slowVm.selectModelFromList("deepseek-chat")
+        vm.openAddProfileDialog(AiModelPreset.CUSTOM)
+        vm.updateFormName("Mock Relay")
+        vm.updateFormBaseUrl(server.url("/v1").toString())
+        vm.updateFormApiKey("sk-editor-test-1234567890")
+        vm.selectModelFromList("deepseek-chat")
         advanceUntilIdle()
-        assertEquals(false, slowVm.uiState.value.editorForm?.supportsVision)
-        slowVm.selectModelFromList("gpt-4o-mini")
+        assertEquals(false, vm.uiState.value.editorForm?.supportsVision)
+        vm.selectModelFromList("gpt-5.6-luna")
         advanceUntilIdle()
-        assertEquals(true, slowVm.uiState.value.editorForm?.supportsVision)
+        assertEquals(true, vm.uiState.value.editorForm?.supportsVision)
 
-        // Fetch live models via MockWebServer (bypassing HTTPS check via test client)
+        // Enqueue delayed responses so cancellation & retest stay deterministic
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(400, TimeUnit.MILLISECONDS)
+                .setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"content":"STALE"}}]}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(50, TimeUnit.MILLISECONDS)
+                .setResponseCode(200)
+                .setBody("""{"model":"gpt-5.6-luna","choices":[{"message":{"content":"OK"}}]}"""),
+        )
+        vm.testEditorConnection()
+        advanceUntilIdle()
+        assertEquals(true, vm.uiState.value.editorForm?.isTesting)
+        vm.cancelEditorTest()
+        vm.testEditorConnection()
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.editorForm?.isTesting == true && waited < 80) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertEquals(true, vm.uiState.value.editorForm?.testSucceeded)
+    }
+
+    @Test
+    fun viewModel_fetchesModelsCancelsInFlightAndAutoFetchesOfficialPaste() = runTest(testDispatcher) {
+        val vm = AiModelSettingsViewModel(store, client, fixedClock)
+        advanceUntilIdle()
+        vm.openAddProfileDialog(AiModelPreset.CUSTOM)
+        vm.updateFormName("Mock Relay")
+        vm.updateFormBaseUrl(server.url("/v1").toString())
+        vm.updateFormApiKey("sk-editor-test-1234567890")
+
+        // fetchModelsForEditor() auto-fills blank modelName & infers vision
+        vm.updateFormModelName("")
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
-                .setBody("""{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-chat"}]}"""),
+                .setBody("""{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-flash"}]}"""),
         )
-        val fetched = client.fetchModels(server.url("/").toString(), "sk-live-fetch-key")
-        assertTrue(fetched is com.finspark.app.ai.client.AiModelsListResult.Success)
-        assertEquals(
-            listOf("deepseek-chat", "deepseek-reasoner"),
-            (fetched as com.finspark.app.ai.client.AiModelsListResult.Success).models,
+        vm.fetchModelsForEditor()
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.editorForm?.isFetchingModels == true && waited < 80) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertEquals(listOf("deepseek-flash", "deepseek-reasoner"), vm.uiState.value.editorForm?.fetchedModels)
+        assertEquals("deepseek-flash", vm.uiState.value.editorForm?.modelName)
+        assertEquals(true, vm.uiState.value.editorForm?.supportsVision)
+
+        // In-flight cancelFetchModels clears isFetchingModels cleanly
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(500, TimeUnit.MILLISECONDS)
+                .setResponseCode(200)
+                .setBody("""{"data":[{"id":"gpt-5.6-luna"}]}"""),
         )
+        vm.fetchModelsForEditor()
+        advanceUntilIdle()
+        assertEquals(true, vm.uiState.value.editorForm?.isFetchingModels)
+        vm.cancelFetchModels()
+        advanceUntilIdle()
+        assertEquals(false, vm.uiState.value.editorForm?.isFetchingModels)
+
+        // Official endpoint paste (>=20 chars, delta >=12) triggers automatic /models fetch (intercepted offline)
+        val offlineOfficialOkHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"data":[{"id":"gpt-5.6-luna"},{"id":"gpt-5.6-sol"}]}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            }
+            .build()
+        val officialVm = AiModelSettingsViewModel(
+            store,
+            OpenAiCompatibleClient(offlineOfficialOkHttp, allowInsecureHttpForTesting = false),
+            fixedClock,
+        )
+        advanceUntilIdle()
+        officialVm.openAddProfileDialog(AiModelPreset.OPENAI)
+        advanceUntilIdle()
+        assertEquals("gpt-5.6-luna", officialVm.uiState.value.editorForm?.modelName)
+        officialVm.updateFormApiKey("sk-proj-official-key-1234567890")
+        advanceUntilIdle()
+        waited = 0
+        while (officialVm.uiState.value.editorForm?.isFetchingModels == true && waited < 80) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertEquals(listOf("gpt-5.6-luna", "gpt-5.6-sol"), officialVm.uiState.value.editorForm?.fetchedModels)
+        assertEquals(false, officialVm.uiState.value.editorForm?.fetchModelsFailed)
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {

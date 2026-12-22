@@ -42,6 +42,18 @@ data class WebDavConfigState(
 )
 
 @Serializable
+enum class AiReasoningEffort(
+    val apiValue: String?,
+    val displayLabel: String,
+) {
+    DEFAULT(null, "默认"),
+    NONE("none", "关闭"),
+    LOW("low", "低"),
+    MEDIUM("medium", "中"),
+    HIGH("high", "高"),
+}
+
+@Serializable
 data class AiModelProfile(
     val id: String,
     val name: String,
@@ -49,6 +61,7 @@ data class AiModelProfile(
     val apiKey: String,
     val modelName: String,
     val supportsVision: Boolean = false,
+    val reasoningEffort: AiReasoningEffort = AiReasoningEffort.DEFAULT,
     val createdAtEpochMillis: Long = 0L,
 ) {
     val isConfigured: Boolean
@@ -60,7 +73,7 @@ data class AiModelProfile(
 
     // Never leak API key via accidental toString() / logging
     override fun toString(): String =
-        "AiModelProfile(id=$id, name=$name, baseUrl=$baseUrl, apiKey=***, modelName=$modelName, supportsVision=$supportsVision, createdAt=$createdAtEpochMillis)"
+        "AiModelProfile(id=$id, name=$name, baseUrl=$baseUrl, apiKey=***, modelName=$modelName, supportsVision=$supportsVision, reasoningEffort=$reasoningEffort, createdAt=$createdAtEpochMillis)"
 }
 
 @Serializable
