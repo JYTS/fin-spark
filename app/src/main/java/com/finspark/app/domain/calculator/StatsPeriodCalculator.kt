@@ -244,7 +244,7 @@ object StatsPeriodCalculator {
             val end = start.plusDays(6)
             when {
                 start.year != end.year ->
-                    "${start.year}/${start.monthValue}/${start.dayOfMonth} - ${end.year}/${end.monthValue}/${end.dayOfMonth}"
+                    "${start.year % 100}/${start.monthValue}/${start.dayOfMonth}-${end.year % 100}/${end.monthValue}/${end.dayOfMonth}"
                 start.year != today.year ->
                     "${start.year}年${start.monthValue}/${start.dayOfMonth}-${end.monthValue}/${end.dayOfMonth}"
                 else ->
@@ -310,6 +310,21 @@ object StatsPeriodCalculator {
                 if (frac == 0L) "¥${whole}k" else "¥$whole.${frac}k"
             }
             else -> "¥$yuan"
+        }
+    }
+
+    fun formatCompactBarValueCents(cents: Long): String {
+        if (cents <= 0L) return "¥0"
+        val yuan = cents / 100L
+        val remCents = cents % 100L
+        return when {
+            yuan >= 1_000L -> formatCompactAxisCents(cents)
+            remCents == 0L -> "¥$yuan"
+            yuan < 100L -> "¥$yuan.${remCents.toString().padStart(2, '0')}"
+            else -> {
+                val roundedYuan = (cents + 50L) / 100L
+                "¥$roundedYuan"
+            }
         }
     }
 
@@ -648,8 +663,13 @@ object StatsPeriodCalculator {
             val totalPrefix = if (selectedCategoryIds.isEmpty()) "总" else ""
             "$shortPeriodName$totalPrefix$typeLabel$catSuffix"
         }
-        val sharePermille = if (selectedCategoryIds.isNotEmpty() && grandTypeTotal > 0L) {
-            computePermille(activeSingleTotal, grandTypeTotal)
+        val shareDenominator = if (focusedBucket != null) {
+            if (activeType == TransactionType.INCOME) focusedBucket.incomeCents else focusedBucket.expenseCents
+        } else {
+            grandTypeTotal
+        }
+        val sharePermille = if (selectedCategoryIds.isNotEmpty() && shareDenominator > 0L) {
+            computePermille(singleAmount, shareDenominator)
         } else {
             null
         }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,12 +64,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.finspark.app.domain.calculator.CategoryBreakdownItem
 import com.finspark.app.domain.calculator.StatsOverviewSummary
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
@@ -111,12 +117,18 @@ fun StatsScreen(
         }
     }
 
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     var isCategoryPickerExpanded by rememberSaveable { mutableStateOf(false) }
     var isFullscreenChart by rememberSaveable { mutableStateOf(false) }
+    var orientationBeforeFullscreen by rememberSaveable {
+        mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+    }
 
-    // Automatically collapse picker when entering compare mode
-    if (report.viewMode == StatsViewMode.COMPARE && isCategoryPickerExpanded) {
-        isCategoryPickerExpanded = false
+    LaunchedEffect(report.viewMode) {
+        if (report.viewMode == StatsViewMode.COMPARE) {
+            isCategoryPickerExpanded = false
+        }
     }
 
     Column(
@@ -150,9 +162,12 @@ fun StatsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
                 IconButton(onClick = onPreviousPeriod, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.ChevronLeft,
@@ -166,6 +181,8 @@ fun StatsScreen(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 IconButton(onClick = onNextPeriod, modifier = Modifier.size(36.dp)) {
                     Icon(
@@ -177,46 +194,54 @@ fun StatsScreen(
             }
             StatsViewModeToggle(
                 selected = report.viewMode,
-                onSelect = onSelectViewMode,
+                onSelect = { nextViewMode ->
+                    if (nextViewMode == StatsViewMode.COMPARE) {
+                        isCategoryPickerExpanded = false
+                    }
+                    onSelectViewMode(nextViewMode)
+                },
             )
+        }
+
+        // Pinned Multi-Select Category Chips + Expandable All-Categories Panel (never jumps LazyColumn scroll)
+        if (report.viewMode != StatsViewMode.COMPARE && uiState.allCategories.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CategoryFilterStrip(
+                    commonCategories = uiState.commonCategories,
+                    allCount = uiState.allCategories.size,
+                    selectedIds = report.selectedCategoryIds,
+                    isExpanded = isCategoryPickerExpanded,
+                    isDark = isDark,
+                    onClearAll = {
+                        onClearCategoryFilters()
+                        isCategoryPickerExpanded = false
+                    },
+                    onToggleCategory = onToggleCategoryFilter,
+                    onToggleExpand = { isCategoryPickerExpanded = !isCategoryPickerExpanded },
+                )
+                AnimatedVisibility(visible = isCategoryPickerExpanded) {
+                    AllCategoriesMultiSelectPanel(
+                        categories = uiState.allCategories,
+                        selectedIds = report.selectedCategoryIds,
+                        isDark = isDark,
+                        onToggleCategory = onToggleCategoryFilter,
+                        onClearAll = onClearCategoryFilters,
+                        onCollapse = { isCategoryPickerExpanded = false },
+                    )
+                }
+            }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Top Multi-Select Category Chips + Expandable All-Categories Panel
-            if (report.viewMode != StatsViewMode.COMPARE && uiState.allCategories.isNotEmpty()) {
-                item(key = "category_filter_strip") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryFilterStrip(
-                            commonCategories = uiState.commonCategories,
-                            allCount = uiState.allCategories.size,
-                            selectedIds = report.selectedCategoryIds,
-                            isExpanded = isCategoryPickerExpanded,
-                            isDark = isDark,
-                            onClearAll = {
-                                onClearCategoryFilters()
-                                isCategoryPickerExpanded = false
-                            },
-                            onToggleCategory = onToggleCategoryFilter,
-                            onToggleExpand = { isCategoryPickerExpanded = !isCategoryPickerExpanded },
-                        )
-                        AnimatedVisibility(visible = isCategoryPickerExpanded) {
-                            AllCategoriesMultiSelectPanel(
-                                categories = uiState.allCategories,
-                                selectedIds = report.selectedCategoryIds,
-                                isDark = isDark,
-                                onToggleCategory = onToggleCategoryFilter,
-                                onClearAll = onClearCategoryFilters,
-                                onCollapse = { isCategoryPickerExpanded = false },
-                            )
-                        }
-                    }
-                }
-            }
-
             // Overview Card (A2 Daily Avg + Count, A3 MoM/WoW/YoY, Focus-Bucket Sync)
             item(key = "stats_overview") {
                 StatsOverviewCard(
@@ -234,29 +259,74 @@ fun StatsScreen(
                     isLoaded = uiState.isLoaded,
                     isDark = isDark,
                     onSelectBucket = onToggleBucket,
-                    onOpenFullscreen = { isFullscreenChart = true },
+                    onOpenFullscreen = {
+                        val current = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        orientationBeforeFullscreen =
+                            if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            } else {
+                                current
+                            }
+                        isFullscreenChart = true
+                    },
                 )
             }
 
-            // Smart Bottom Card: Category Breakdown (default) OR Inline Transaction Details (no drawer)
-            item(key = "bottom_smart_section") {
-                if (!report.showInlineDetails) {
+            // Smart Bottom Section: Category Breakdown (default) OR Lazy Virtualized Inline Transaction Details
+            if (!report.showInlineDetails) {
+                item(key = "category_breakdown") {
                     CategoryBreakdownCard(
                         report = report,
                         isLoaded = uiState.isLoaded,
                         isDark = isDark,
                         onCategoryClick = onSelectSingleCategory,
                     )
-                } else {
-                    InlineDetailsCard(
+                }
+            } else {
+                item(key = "inline_details_header") {
+                    InlineDetailsHeaderCard(
                         report = report,
                         categoryById = categoryById,
-                        zoneId = zoneId,
                         isDark = isDark,
                         onClearBucket = onClearBucket,
                         onClearCategories = onClearCategoryFilters,
-                        onTransactionClick = onTransactionClick,
                     )
+                }
+                if (report.detailTransactions.isEmpty()) {
+                    item(key = "inline_details_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "当前筛选条件下暂无流水记录",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = report.detailTransactions,
+                        key = { _, tx -> "detail_tx_${tx.id}" },
+                    ) { _, tx ->
+                        InlineDetailTransactionRowCard(
+                            tx = tx,
+                            isCompare = report.viewMode == StatsViewMode.COMPARE,
+                            zoneId = zoneId,
+                            isDark = isDark,
+                            onClick = { onTransactionClick(tx) },
+                        )
+                    }
                 }
             }
         }
@@ -267,6 +337,7 @@ fun StatsScreen(
             report = report,
             categoryById = categoryById,
             isDark = isDark,
+            restoreOrientation = orientationBeforeFullscreen,
             onSelectMode = onSelectMode,
             onSelectViewMode = onSelectViewMode,
             onPreviousPeriod = onPreviousPeriod,
@@ -1057,16 +1128,24 @@ private fun ChartHeaderLegend(
             }
         }
         report.isStackedCategories -> {
-            val selectedCats = report.selectedCategoryIds
+            val allSelectedCats = report.selectedCategoryIds
                 .mapNotNull { categoryById[it] }
                 .sortedWith(compareBy<Category> { it.sortOrder }.thenBy { it.id })
-                .take(4)
+            val visibleCats = allSelectedCats.take(4)
+            val overflowCount = (allSelectedCats.size - visibleCats.size).coerceAtLeast(0)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                selectedCats.forEach { cat ->
+                visibleCats.forEach { cat ->
                     LegendChip(color = StatsChartPalette.categoryColor(cat, isDark), label = cat.name)
+                }
+                if (overflowCount > 0) {
+                    Text(
+                        text = "+$overflowCount",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -1328,14 +1407,12 @@ private fun CategoryProportionRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun InlineDetailsCard(
+private fun InlineDetailsHeaderCard(
     report: StatsReport,
     categoryById: Map<Long, Category>,
-    zoneId: ZoneId,
     isDark: Boolean,
     onClearBucket: () -> Unit,
     onClearCategories: () -> Unit,
-    onTransactionClick: (LedgerTransaction) -> Unit,
 ) {
     val isCompare = report.viewMode == StatsViewMode.COMPARE
     val focusedBucket = report.selectedBucketIndex?.let { report.trendPoints.getOrNull(it) }
@@ -1364,7 +1441,7 @@ private fun InlineDetailsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1423,24 +1500,24 @@ private fun InlineDetailsCard(
                 }
             }
 
-            HorizontalDivider(
-                thickness = FinSparkDesign.BorderWidth,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-
             // Compact split proportion bar when multi-selecting >= 2 categories
             if (report.isStackedCategories && report.detailTransactions.isNotEmpty()) {
-                val multiSplits = remember(report.detailTransactions, report.selectedCategoryIds) {
+                val multiSplits = remember(report.detailTransactions, report.selectedCategoryIds, categoryById) {
                     val sums = LinkedHashMap<Long, Long>()
                     for (tx in report.detailTransactions) {
                         sums[tx.category.id] = (sums[tx.category.id] ?: 0L) + tx.amountCents
                     }
                     sums.entries
+                        .filter { it.value > 0L }
                         .mapNotNull { (cid, sum) -> categoryById[cid]?.let { it to sum } }
                         .sortedByDescending { it.second }
                 }
                 val totalMulti = multiSplits.sumOf { it.second }
                 if (totalMulti > 0L) {
+                    HorizontalDivider(
+                        thickness = FinSparkDesign.BorderWidth,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1489,110 +1566,100 @@ private fun InlineDetailsCard(
                             }
                         }
                     }
-                    HorizontalDivider(
-                        thickness = FinSparkDesign.BorderWidth,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
                 }
             }
+        }
+    }
+}
 
-            if (report.detailTransactions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "当前筛选条件下暂无流水记录",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                report.detailTransactions.forEachIndexed { index, tx ->
-                    val txIsIncome = tx.type == TransactionType.INCOME
-                    val accent = if (txIsIncome) {
-                        StatsChartPalette.compareIncomeSolid(isDark)
-                    } else {
-                        StatsChartPalette.categoryColor(tx.category, isDark)
-                    }
-                    val dateTimeText = Instant.ofEpochMilli(tx.occurredAt)
-                        .atZone(zoneId)
-                        .format(INLINE_DETAIL_DATE_FORMAT)
-                    val subtitleText = buildString {
-                        append(tx.category.name)
-                        append(" · ")
-                        append(dateTimeText)
-                        if (tx.tags.isNotEmpty()) {
-                            append(" · ")
-                            append(tx.tags.joinToString(" ") { "#${it.name}" })
-                        }
-                    }
+@Composable
+private fun InlineDetailTransactionRowCard(
+    tx: LedgerTransaction,
+    isCompare: Boolean,
+    zoneId: ZoneId,
+    isDark: Boolean,
+    onClick: () -> Unit,
+) {
+    val txIsIncome = tx.type == TransactionType.INCOME
+    val accent = if (txIsIncome) {
+        StatsChartPalette.compareIncomeSolid(isDark)
+    } else {
+        StatsChartPalette.categoryColor(tx.category, isDark)
+    }
+    val dateTimeText = Instant.ofEpochMilli(tx.occurredAt)
+        .atZone(zoneId)
+        .format(INLINE_DETAIL_DATE_FORMAT)
+    val subtitleText = buildString {
+        append(tx.category.name)
+        append(" · ")
+        append(dateTimeText)
+        if (tx.tags.isNotEmpty()) {
+            append(" · ")
+            append(tx.tags.joinToString(" ") { "#${it.name}" })
+        }
+    }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onTransactionClick(tx) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = CategoryIconMapper.iconFor(tx.category.iconKey),
-                                contentDescription = tx.category.name,
-                                tint = accent,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tx.note.ifBlank { tx.category.name },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = subtitleText,
-                                style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Text(
-                            text = if (txIsIncome) {
-                                "+${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
-                            } else {
-                                "-${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
-                            },
-                            style = MaterialTheme.typography.titleSmall.tabularNums(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = when {
-                                txIsIncome -> FinSparkDesign.colors.income
-                                isCompare -> StatsChartPalette.compareExpenseSolid(isDark)
-                                else -> FinSparkDesign.colors.expense
-                            },
-                        )
-                    }
-                    if (index < report.detailTransactions.lastIndex) {
-                        HorizontalDivider(
-                            thickness = FinSparkDesign.BorderWidth,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            modifier = Modifier.padding(start = 64.dp),
-                        )
-                    }
-                }
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FinSparkDesign.ControlCorner))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = CategoryIconMapper.iconFor(tx.category.iconKey),
+                    contentDescription = tx.category.name,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp),
+                )
             }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = tx.note.ifBlank { tx.category.name },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall.tabularNums(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (txIsIncome) {
+                    "+${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
+                } else {
+                    "-${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
+                },
+                style = MaterialTheme.typography.titleSmall.tabularNums(),
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    txIsIncome -> FinSparkDesign.colors.income
+                    isCompare -> StatsChartPalette.compareExpenseSolid(isDark)
+                    else -> FinSparkDesign.colors.expense
+                },
+            )
         }
     }
 }
@@ -1602,6 +1669,7 @@ private fun StatsFullscreenChartDialog(
     report: StatsReport,
     categoryById: Map<Long, Category>,
     isDark: Boolean,
+    restoreOrientation: Int,
     onSelectMode: (StatsPeriodMode) -> Unit,
     onSelectViewMode: (StatsViewMode) -> Unit,
     onPreviousPeriod: () -> Unit,
@@ -1611,13 +1679,19 @@ private fun StatsFullscreenChartDialog(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val safeRestoreOrientation = remember(restoreOrientation) {
+        if (restoreOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            restoreOrientation
+        }
+    }
 
-    DisposableEffect(activity) {
-        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    DisposableEffect(activity, safeRestoreOrientation) {
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         onDispose {
             if (activity != null && !activity.isChangingConfigurations) {
-                activity.requestedOrientation = previousOrientation
+                activity.requestedOrientation = safeRestoreOrientation
             }
         }
     }
@@ -1630,6 +1704,17 @@ private fun StatsFullscreenChartDialog(
         ),
     ) {
         BackHandler(onBack = onDismiss)
+
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView, isDark) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, dialogView)
+                controller.isAppearanceLightStatusBars = !isDark
+                controller.isAppearanceLightNavigationBars = !isDark
+            }
+            onDispose {}
+        }
 
         val overview = report.overview
         val summaryPillText = if (report.viewMode == StatsViewMode.COMPARE) {
@@ -1651,7 +1736,7 @@ private fun StatsFullscreenChartDialog(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1672,6 +1757,7 @@ private fun StatsFullscreenChartDialog(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         IconButton(onClick = onNextPeriod, modifier = Modifier.size(32.dp)) {
                             Icon(
@@ -1685,6 +1771,7 @@ private fun StatsFullscreenChartDialog(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.weight(1f, fill = false),
                     ) {
                         Text(
                             text = summaryPillText,

@@ -195,6 +195,54 @@ class StatsCalculatorAndViewModelTest {
         val largeScale = StatsPeriodCalculator.computeAxisScale(1_580_000L) // ¥15,800
         assertEquals(2_000_000L, largeScale.maxCents)
         assertEquals("¥2w", StatsPeriodCalculator.formatCompactAxisCents(largeScale.maxCents))
+
+        // Bar value formatting preserves sub-yuan cents instead of printing "¥0"
+        assertEquals("¥0.50", StatsPeriodCalculator.formatCompactBarValueCents(50L))
+        assertEquals("¥1.99", StatsPeriodCalculator.formatCompactBarValueCents(199L))
+        assertEquals("¥48", StatsPeriodCalculator.formatCompactBarValueCents(4_800L))
+    }
+
+    @Test
+    fun focusedBucket_scopesCategorySharePermilleToBucketNotWholePeriod() {
+        val food = Category(1L, "餐饮", TransactionType.EXPENSE, "food", 0xFF0F766E, 1, false)
+        val shop = Category(2L, "购物", TransactionType.EXPENSE, "shopping", 0xFF3B82A6, 2, false)
+        val dec21 = LocalDate.of(2026, 12, 21).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec22 = LocalDate.of(2026, 12, 22).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val txs = listOf(
+            sampleTx(1L, 1_000L, TransactionType.EXPENSE, food, dec21),
+            sampleTx(2L, 3_000L, TransactionType.EXPENSE, shop, dec21),
+            sampleTx(3L, 2_000L, TransactionType.EXPENSE, food, dec22),
+        )
+
+        // Focus Dec 21 with food selected -> food is 1000 / 4000 = 25.0% of Dec 21 (NOT 3000/6000 = 50.0% of week)
+        val dec21Focused = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.WEEK,
+            viewMode = StatsViewMode.EXPENSE,
+            selectedWeekStart = fixedToday,
+            selectedMonth = YearMonth.of(2026, 12),
+            selectedYear = 2026,
+            selectedCategoryIds = setOf(food.id),
+            selectedBucketIndex = 0, // Dec 21
+            transactions = txs,
+            zoneId = zone,
+            today = fixedToday,
+        )
+        assertEquals(250, dec21Focused.overview.shareOfTypePermille)
+
+        // Focus empty Dec 23 -> shareOfTypePermille must be null, not whole-period share
+        val dec23Empty = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.WEEK,
+            viewMode = StatsViewMode.EXPENSE,
+            selectedWeekStart = fixedToday,
+            selectedMonth = YearMonth.of(2026, 12),
+            selectedYear = 2026,
+            selectedCategoryIds = setOf(food.id),
+            selectedBucketIndex = 2, // Dec 23 (empty)
+            transactions = txs,
+            zoneId = zone,
+            today = fixedToday,
+        )
+        assertNull(dec23Empty.overview.shareOfTypePermille)
     }
 
     @Test

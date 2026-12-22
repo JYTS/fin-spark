@@ -347,7 +347,7 @@ fun StatsBarChart(
                                     ) {
                                         if (showValue) {
                                             Text(
-                                                text = StatsPeriodCalculator.formatCompactAxisCents(total),
+                                                text = StatsPeriodCalculator.formatCompactBarValueCents(total),
                                                 style = MaterialTheme.typography.labelSmall.tabularNums().copy(fontSize = 9.sp),
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = if (isSelected) primaryColor else onSurface,
@@ -404,7 +404,7 @@ fun StatsBarChart(
                                     ) {
                                         if (showValue) {
                                             Text(
-                                                text = StatsPeriodCalculator.formatCompactAxisCents(amount),
+                                                text = StatsPeriodCalculator.formatCompactBarValueCents(amount),
                                                 style = MaterialTheme.typography.labelSmall.tabularNums().copy(fontSize = 9.sp),
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (isSelected) primaryColor else onSurface,
