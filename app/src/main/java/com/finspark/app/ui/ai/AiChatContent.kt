@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finspark.app.data.local.prefs.AiChatMemoryConfig
 import com.finspark.app.data.repository.AiRepository
+import com.finspark.app.ui.components.FinSparkMarkdownText
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.tabularNums
 
@@ -479,7 +480,11 @@ private fun AiChatMessageItem(
             } else {
                 BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant)
             },
-            modifier = Modifier.widthIn(max = 330.dp),
+            modifier = if (isUser) {
+                Modifier.widthIn(max = 310.dp)
+            } else {
+                Modifier.fillMaxWidth(0.96f)
+            },
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -546,15 +551,19 @@ private fun AiChatMessageItem(
                     }
                 }
 
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isUser) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
+                if (isUser) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    FinSparkMarkdownText(
+                        markdown = message.content,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        baseTextStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
 

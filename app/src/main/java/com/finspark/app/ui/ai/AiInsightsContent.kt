@@ -23,10 +23,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,16 +40,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finspark.app.ai.report.AiInsightsPeriod
+import com.finspark.app.domain.calculator.LocalInsightsSnapshot
 import com.finspark.app.domain.model.LedgerCurrency
+import com.finspark.app.ui.components.FinSparkMarkdownText
+import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.tabularNums
 import java.time.Instant
@@ -55,6 +65,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val REPORT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+private val TOP_TX_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
 
 @Composable
 fun AiInsightsContent(
@@ -68,6 +79,9 @@ fun AiInsightsContent(
     modifier: Modifier = Modifier,
 ) {
     val snapshot = uiState.localSnapshot
+    var showFocusEditor by remember(uiState.selectedPeriod) {
+        mutableStateOf(uiState.customFocusInput.isNotBlank())
+    }
 
     Column(
         modifier = modifier
@@ -77,7 +91,7 @@ fun AiInsightsContent(
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Period switcher + date range subtitle
+        // 1. Period Switcher + Date Range Label
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -119,111 +133,114 @@ fun AiInsightsContent(
             )
         }
 
-        // Instant Local Summary & MoM Card (zero tokens)
-        Surface(
-            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        // 2. Scheme 2 Briefing Banner (Pure-local one-sentence takeaway, zero tokens)
+        LocalBriefingBanner(
+            periodLabel = uiState.selectedPeriod.displayLabel,
+            snapshot = snapshot,
+        )
+
+        // 3. Emerald Gradient Hero Overview Card
+        EmeraldHeroOverviewCard(
+            periodLabel = uiState.selectedPeriod.displayLabel,
+            snapshot = snapshot,
+        )
+
+        // 4. Visualized Top Expense Category Bars
+        if (snapshot.topExpenseCategories.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "${uiState.selectedPeriod.displayLabel}实时概览",
+                        text = "支出结构分布",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    snapshot.expenseMomDeltaPermille?.let { pm ->
-                        val absPm = kotlin.math.abs(pm)
-                        val sign = when {
-                            pm > 0 -> "+"
-                            pm < 0 -> "-"
-                            else -> ""
-                        }
-                        val pct = "$sign${absPm / 10}.${absPm % 10}%"
-                        val isIncrease = pm > 0
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isIncrease) {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                        ) {
-                            Text(
-                                text = "较上期 $pct",
-                                style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                fontWeight = FontWeight.Medium,
-                                color = if (isIncrease) {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                },
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    MetricBlock(
-                        label = "总支出",
-                        value = LedgerCurrency.formatCentsGrouped(snapshot.periodExpenseCents),
-                        valueColor = FinSparkDesign.colors.expense,
-                        modifier = Modifier.weight(1f),
-                    )
-                    MetricBlock(
-                        label = "总收入",
-                        value = LedgerCurrency.formatCentsGrouped(snapshot.periodIncomeCents),
-                        valueColor = FinSparkDesign.colors.income,
-                        modifier = Modifier.weight(1f),
-                    )
-                    MetricBlock(
-                        label = "结余",
-                        value = LedgerCurrency.formatCentsGrouped(snapshot.periodBalanceCents),
-                        valueColor = if (snapshot.periodBalanceCents >= 0L) {
-                            FinSparkDesign.colors.income
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                if (snapshot.topExpenseCategories.isNotEmpty()) {
-                    HorizontalDivider(
-                        thickness = FinSparkDesign.BorderWidth,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        snapshot.topExpenseCategories.take(4).forEach { catItem ->
-                            val pct = "${catItem.sharePermille / 10}.${catItem.sharePermille % 10}%"
+                    snapshot.topExpenseCategories.take(5).forEach { catItem ->
+                        val ratio = (catItem.sharePermille / 1000f).coerceIn(0.02f, 1f)
+                        val pctText = "${catItem.sharePermille / 10}.${catItem.sharePermille % 10}%"
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text(
-                                    text = "${catItem.category.name}（${catItem.transactionCount} 笔）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "${LedgerCurrency.formatCentsGrouped(catItem.amountCents)} · $pct",
-                                    style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = CategoryIconMapper.iconFor(catItem.category.iconKey),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = catItem.category.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "${catItem.transactionCount} 笔",
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = LedgerCurrency.formatCentsGrouped(catItem.amountCents),
+                                        style = MaterialTheme.typography.bodyMedium.tabularNums(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = pctText,
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(ratio)
+                                        .height(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                                                    MaterialTheme.colorScheme.primary,
+                                                ),
+                                            ),
+                                        ),
                                 )
                             }
                         }
@@ -232,112 +249,68 @@ fun AiInsightsContent(
             }
         }
 
-        // Hidden Pattern 1: Latte Factors (current period)
-        LocalInsightSectionCard(
-            icon = Icons.Rounded.Coffee,
-            title = "拿铁因子（当期高频小额）",
-            subtitle = "单笔 ≤ ¥50 且同类出现 ≥ 4 次",
-            isEmpty = snapshot.latteFactors.isEmpty(),
-            emptyText = "当期未检测到明显的高频小额开销，消费习惯很克制。",
-        ) {
-            snapshot.latteFactors.take(5).forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.displayName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${item.categoryName} · ${item.count} 次 · 均价 ${LedgerCurrency.formatCents(item.averageAmountCents)}",
-                            style = MaterialTheme.typography.labelSmall.tabularNums(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        text = LedgerCurrency.formatCentsGrouped(item.totalAmountCents),
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-
-        // Hidden Pattern 2: Suspected Subscriptions (wider 3-4 month lookback window)
-        LocalInsightSectionCard(
-            icon = Icons.Rounded.EventRepeat,
-            title = "近 3–4 个月疑似周期订阅",
-            subtitle = "跨 ≥ 2 自然月、间隔 25–35 天、金额波动 ≤ 5%",
-            isEmpty = snapshot.suspectedSubscriptions.isEmpty(),
-            emptyText = "近 3–4 个月暂未检出固定周期扣费项目。",
-        ) {
-            snapshot.suspectedSubscriptions.take(5).forEach { item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.displayName,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "约每 ${item.averageIntervalDays} 天 · 已扣 ${item.count} 次 · 最近 ${item.lastOccurredDate}",
-                            style = MaterialTheme.typography.labelSmall.tabularNums(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        text = "${LedgerCurrency.formatCents(item.averageAmountCents)}/期",
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-
-        // Hidden Pattern 3: Top Single Expenses
-        if (snapshot.topSingleExpenses.isNotEmpty()) {
+        // 5. Hidden Pattern 1: Latte Factors (compact row when empty)
+        if (snapshot.latteFactors.isEmpty()) {
+            CompactHealthyInsightRow(
+                icon = Icons.Rounded.Coffee,
+                text = "当期未检测到高频小额拿铁因子（≤¥50 且 ≥4 次）",
+            )
+        } else {
             LocalInsightSectionCard(
-                icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                title = "当期大额支出 Top ${minOf(5, snapshot.topSingleExpenses.size)}",
-                subtitle = "按单笔支出金额降序排列",
-                isEmpty = false,
-                emptyText = "",
+                icon = Icons.Rounded.Coffee,
+                title = "拿铁因子（当期高频小额）",
+                subtitle = "单笔 ≤ ¥50 且同类出现 ≥ 4 次",
             ) {
-                snapshot.topSingleExpenses.take(5).forEachIndexed { idx, tx ->
+                snapshot.latteFactors.take(5).forEachIndexed { idx, item ->
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = FinSparkDesign.BorderWidth,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "${idx + 1}. ${tx.note.ifBlank { tx.category.name }}（${tx.category.name}）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(
                             modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = item.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                ) {
+                                    Text(
+                                        text = "${item.count} 次",
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${item.categoryName} · 均价 ${LedgerCurrency.formatCents(item.averageAmountCents)}",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            text = LedgerCurrency.formatCentsGrouped(tx.amountCents),
-                            style = MaterialTheme.typography.bodyMedium.tabularNums(),
-                            fontWeight = FontWeight.SemiBold,
+                            text = LedgerCurrency.formatCentsGrouped(item.totalAmountCents),
+                            style = MaterialTheme.typography.titleSmall.tabularNums(),
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -345,7 +318,152 @@ fun AiInsightsContent(
             }
         }
 
-        // AI Deep Report Card (with optional custom focus prompt + cached report)
+        // 6. Hidden Pattern 2: Suspected Subscriptions (with pure-Long annualized estimate)
+        if (snapshot.suspectedSubscriptions.isEmpty()) {
+            CompactHealthyInsightRow(
+                icon = Icons.Rounded.EventRepeat,
+                text = "近 3–4 个月暂未检出固定周期扣费订阅",
+            )
+        } else {
+            LocalInsightSectionCard(
+                icon = Icons.Rounded.EventRepeat,
+                title = "近 3–4 个月疑似周期订阅",
+                subtitle = "跨 ≥ 2 自然月、间隔 25–35 天、波动 ≤ 5%",
+            ) {
+                snapshot.suspectedSubscriptions.take(5).forEachIndexed { idx, item ->
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = FinSparkDesign.BorderWidth,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        )
+                    }
+                    val annualizedCents = item.averageAmountCents * 12L
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = item.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "约每 ${item.averageIntervalDays} 天 · 已扣 ${item.count} 次 · 最近 ${item.lastOccurredDate}",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "${LedgerCurrency.formatCents(item.averageAmountCents)}/期",
+                                style = MaterialTheme.typography.titleSmall.tabularNums(),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Text(
+                                    text = "年化约 ${LedgerCurrency.formatCentsGrouped(annualizedCents)}",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Ranked Top Single Expenses
+        if (snapshot.topSingleExpenses.isNotEmpty()) {
+            LocalInsightSectionCard(
+                icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                title = "当期大额支出 Top ${minOf(5, snapshot.topSingleExpenses.size)}",
+                subtitle = "按单笔支出金额降序排列",
+            ) {
+                snapshot.topSingleExpenses.take(5).forEachIndexed { idx, tx ->
+                    val isTop3 = idx < 3
+                    val dateText = Instant.ofEpochMilli(tx.occurredAt)
+                        .atZone(zoneId)
+                        .format(TOP_TX_DATE_FORMATTER)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isTop3) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isTop3) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tx.note.ifBlank { tx.category.name },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${tx.category.name} · $dateText",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = LedgerCurrency.formatCentsGrouped(tx.amountCents),
+                            style = MaterialTheme.typography.bodyMedium.tabularNums(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 8. AI Deep Report Card (Full Markdown Renderer + Collapsible Custom Focus)
         Surface(
             shape = RoundedCornerShape(FinSparkDesign.CardCorner),
             color = MaterialTheme.colorScheme.surface,
@@ -417,38 +535,42 @@ fun AiInsightsContent(
                         }
                     }
                 } else {
-                    OutlinedTextField(
-                        value = uiState.customFocusInput,
-                        onValueChange = onUpdateCustomFocus,
-                        label = { Text("自定义关注点（可选）") },
-                        placeholder = { Text("例如：重点分析餐饮外卖、给我下月省钱预算建议") },
-                        enabled = !uiState.isGenerating,
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        AiInsightsViewModel.QUICK_FOCUS_SUGGESTIONS.forEach { chipText ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                    // Collapsible Custom Focus Toggle
+                    if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = uiState.customFocusInput,
+                                onValueChange = onUpdateCustomFocus,
+                                label = { Text("自定义关注点（可选）") },
+                                placeholder = { Text("例如：重点分析餐饮外卖、给我下月省钱预算建议") },
+                                enabled = !uiState.isGenerating,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(enabled = !uiState.isGenerating) {
-                                        onUpdateCustomFocus(chipText)
-                                    },
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(
-                                    text = chipText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
+                                AiInsightsViewModel.QUICK_FOCUS_SUGGESTIONS.forEach { chipText ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !uiState.isGenerating) {
+                                                onUpdateCustomFocus(chipText)
+                                            },
+                                    ) {
+                                        Text(
+                                            text = chipText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -456,17 +578,48 @@ fun AiInsightsContent(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = uiState.activeModelName?.let { "模型：$it" }.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = !uiState.isGenerating) {
+                                    showFocusEditor = !showFocusEditor
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (showFocusEditor) "收起关注点" else "自定义关注点",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
                         if (uiState.isGenerating) {
                             OutlinedButton(
                                 onClick = onCancelGeneration,
@@ -496,7 +649,7 @@ fun AiInsightsContent(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (uiState.cachedReport != null) "重新生成报告" else "生成 AI 深度报告",
+                                    text = if (uiState.cachedReport != null) "重新生成" else "生成 AI 报告",
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -524,7 +677,7 @@ fun AiInsightsContent(
                         thickness = FinSparkDesign.BorderWidth,
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
-                    FormattedReportText(
+                    FinSparkMarkdownText(
                         markdown = report.markdownContent,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -538,6 +691,242 @@ fun AiInsightsContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun LocalBriefingBanner(
+    periodLabel: String,
+    snapshot: LocalInsightsSnapshot,
+) {
+    val briefingText = buildBriefingSentence(periodLabel, snapshot)
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(16.dp),
+            )
+            Text(
+                text = briefingText,
+                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+private fun buildBriefingSentence(
+    periodLabel: String,
+    snapshot: LocalInsightsSnapshot,
+): String {
+    if (snapshot.periodTransactionCount == 0 && snapshot.suspectedSubscriptions.isEmpty()) {
+        return "${periodLabel}暂无记账流水，先去记几笔吧，本地洞察会自动实时更新。"
+    }
+    val parts = mutableListOf<String>()
+    val momPart = snapshot.expenseMomDeltaPermille?.let { pm ->
+        "${periodLabel}支出较上期 ${formatSignedPermille(pm)}"
+    } ?: "${periodLabel}累计支出 ${LedgerCurrency.formatCentsGrouped(snapshot.periodExpenseCents)}"
+    parts.add(momPart)
+
+    snapshot.topExpenseCategories.firstOrNull()?.let { top ->
+        val share = "${top.sharePermille / 10}.${top.sharePermille % 10}%"
+        parts.add("${top.category.name}占比最高（$share）")
+    }
+    val alerts = mutableListOf<String>()
+    if (snapshot.latteFactors.isNotEmpty()) {
+        alerts.add("${snapshot.latteFactors.size} 组高频小额")
+    }
+    if (snapshot.suspectedSubscriptions.isNotEmpty()) {
+        alerts.add("${snapshot.suspectedSubscriptions.size} 项疑似订阅")
+    }
+    if (alerts.isNotEmpty()) {
+        parts.add("另检出 ${alerts.joinToString("、")}")
+    } else {
+        parts.add("暂未发现异常隐性开销")
+    }
+    return parts.joinToString("，") + "。"
+}
+
+@Composable
+private fun EmeraldHeroOverviewCard(
+    periodLabel: String,
+    snapshot: LocalInsightsSnapshot,
+) {
+    val savingsRatePermille: Int? = if (snapshot.periodIncomeCents > 0L) {
+        ((snapshot.periodBalanceCents * 1000L) / snapshot.periodIncomeCents).toInt()
+    } else {
+        null
+    }
+
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            MaterialTheme.colorScheme.surface,
+                        ),
+                    ),
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "${periodLabel}总支出",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = LedgerCurrency.formatCentsGrouped(snapshot.periodExpenseCents),
+                        style = MaterialTheme.typography.headlineMedium.tabularNums(),
+                        fontWeight = FontWeight.Bold,
+                        color = FinSparkDesign.colors.expense,
+                    )
+                }
+
+                snapshot.expenseMomDeltaPermille?.let { pm ->
+                    val isIncrease = pm > 0
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isIncrease) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                    ) {
+                        Text(
+                            text = "较上期 ${formatSignedPermille(pm)}",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isIncrease) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = FinSparkDesign.BorderWidth,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MetricBlock(
+                    label = "总收入",
+                    value = LedgerCurrency.formatCentsGrouped(snapshot.periodIncomeCents),
+                    valueColor = FinSparkDesign.colors.income,
+                    modifier = Modifier.weight(1f),
+                )
+                MetricBlock(
+                    label = "周期结余",
+                    value = LedgerCurrency.formatCentsGrouped(snapshot.periodBalanceCents),
+                    valueColor = if (snapshot.periodBalanceCents >= 0L) {
+                        FinSparkDesign.colors.income
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                MetricBlock(
+                    label = if (savingsRatePermille != null) "储蓄率" else "记账笔数",
+                    value = if (savingsRatePermille != null) {
+                        val absPm = kotlin.math.abs(savingsRatePermille)
+                        val sign = if (savingsRatePermille < 0) "-" else ""
+                        "$sign${absPm / 10}.${absPm % 10}%"
+                    } else {
+                        "${snapshot.periodTransactionCount} 笔"
+                    },
+                    valueColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(0.85f),
+                )
+            }
+        }
+    }
+}
+
+private fun formatSignedPermille(pm: Int): String {
+    val absPm = kotlin.math.abs(pm)
+    val sign = when {
+        pm > 0 -> "+"
+        pm < 0 -> "-"
+        else -> ""
+    }
+    return "$sign${absPm / 10}.${absPm % 10}%"
+}
+
+@Composable
+private fun CompactHealthyInsightRow(
+    icon: ImageVector,
+    text: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = FinSparkDesign.colors.income,
+                modifier = Modifier.size(16.dp),
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -573,8 +962,6 @@ private fun LocalInsightSectionCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    isEmpty: Boolean,
-    emptyText: String,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -620,71 +1007,7 @@ private fun LocalInsightSectionCard(
                 }
             }
 
-            if (isEmpty) {
-                Text(
-                    text = emptyText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                content()
-            }
-        }
-    }
-}
-
-@Composable
-private fun FormattedReportText(
-    markdown: String,
-    modifier: Modifier = Modifier,
-) {
-    val lines = markdown.replace("\r\n", "\n").lines()
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        lines.forEach { rawLine ->
-            val line = rawLine.trim()
-            if (line.isEmpty()) return@forEach
-            when {
-                line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ") -> {
-                    val heading = line.trimStart('#').trim().replace("**", "")
-                    Text(
-                        text = heading,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                line.startsWith("- ") || line.startsWith("* ") -> {
-                    val bullet = line.drop(2).trim().replace("**", "")
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = bullet,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                else -> {
-                    Text(
-                        text = line.replace("**", ""),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+            content()
         }
     }
 }
