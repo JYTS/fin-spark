@@ -25,6 +25,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -664,6 +665,7 @@ class LedgerToolExecutor(
         val pendingTagsByLower = mutableMapOf<String, Pair<String, TagRef.Pending>>() // lowerName -> (itemId, ref)
         val touchedTxIds = mutableSetOf<Long>()
         val touchedTagIds = mutableSetOf<Long>()
+        val pendingRenameTargetsLower = mutableSetOf<String>()
 
         val preparedItems = mutableListOf<PreparedMutationItem>()
         val errors = mutableListOf<String>()
@@ -769,6 +771,7 @@ class LedgerToolExecutor(
                         allTags = allTags,
                         touchedTagIds = touchedTagIds,
                         pendingTagsByLower = pendingTagsByLower,
+                        pendingRenameTargetsLower = pendingRenameTargetsLower,
                         preparedItems = preparedItems,
                         errors = errors,
                     )
@@ -970,7 +973,15 @@ class LedgerToolExecutor(
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
-        val type = parseTypeStrict(readString(obj, "type")) ?: TransactionType.EXPENSE
+        val rawType = readString(obj, "type")?.trim()?.ifEmpty { null }
+        val type = if (rawType == null) {
+            TransactionType.EXPENSE
+        } else {
+            parseTypeStrict(rawType) ?: run {
+                errors.add("第 ${idx + 1} 项新增流水 type 无效：$rawType（仅支持 EXPENSE 或 INCOME）")
+                return
+            }
+        }
         val amountCents = readString(obj, "amount")?.let { AiRecordParser.parseAmountCentsStrict(it) }
         if (amountCents == null) {
             errors.add("第 ${idx + 1} 项新增流水金额无效")
@@ -989,7 +1000,15 @@ class LedgerToolExecutor(
         }
 
         val today = LocalDate.now(clock.withZone(zoneId))
-        val date = readString(obj, "date")?.let { parseIsoDateOrNull(it) } ?: today
+        val rawDate = readString(obj, "date")?.trim()?.ifEmpty { null }
+        val date = if (rawDate == null) {
+            today
+        } else {
+            parseIsoDateOrNull(rawDate) ?: run {
+                errors.add("第 ${idx + 1} 项新增流水日期格式无效：$rawDate")
+                return
+            }
+        }
         val occurredAt = LedgerDateTimeHelper.combineDateWithReferenceTime(date, clock.instant(), zoneId)
         val note = readString(obj, "note")?.trim()?.take(120).orEmpty()
 
@@ -1112,14 +1131,20 @@ class LedgerToolExecutor(
             )
         }
 
-        val newNote = if (obj.containsKey("note")) {
-            readString(obj, "note")?.trim()?.take(120).orEmpty()
+        val noteElem = obj["note"]
+        val newNote = if (noteElem is JsonPrimitive && noteElem !is JsonNull) {
+            noteElem.contentOrNull?.trim()?.take(120).orEmpty()
         } else {
             oldDomain.note
         }
 
         val desiredTagRefs = linkedMapOf<String, TagRef>()
-        if (obj.containsKey("set_tags")) {
+        val setTagsElem = obj["set_tags"]
+        if (setTagsElem != null && setTagsElem !is JsonNull) {
+            if (setTagsElem !is JsonArray) {
+                errors.add("第 ${idx + 1} 项流水 #$txId 的 set_tags 必须是数组")
+                return
+            }
             for (rawTag in readStringList(obj, "set_tags")) {
                 val resolved = resolveTagForProposal(rawTag, allTags, pendingTagsByLower)
                     ?: run {
@@ -1262,6 +1287,7 @@ class LedgerToolExecutor(
         allTags: List<TagEntity>,
         touchedTagIds: MutableSet<Long>,
         pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
+        pendingRenameTargetsLower: MutableSet<String>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
@@ -1276,7 +1302,7 @@ class LedgerToolExecutor(
             errors.add("第 ${idx + 1} 项找不到标签「#$oldName」")
             return
         }
-        if (!touchedTagIds.add(target.id)) {
+        if (target.id in touchedTagIds) {
             errors.add("第 ${idx + 1} 项与同提案中其他标签操作冲突：#${target.name}")
             return
         }
@@ -1284,12 +1310,16 @@ class LedgerToolExecutor(
             errors.add("第 ${idx + 1} 项标签名未变化")
             return
         }
+        val newLower = newName.lowercase()
         if (allTags.any { it.id != target.id && it.name.equals(newName, ignoreCase = true) } ||
-            newName.lowercase() in pendingTagsByLower
+            newLower in pendingTagsByLower ||
+            newLower in pendingRenameTargetsLower
         ) {
-            errors.add("第 ${idx + 1} 项目标标签名「#$newName」已存在（如需合并请用 MERGE_TAG）")
+            errors.add("第 ${idx + 1} 项目标标签名「#$newName」已存在或与同批重命名冲突（如需合并请用 MERGE_TAG）")
             return
         }
+        touchedTagIds.add(target.id)
+        pendingRenameTargetsLower.add(newLower)
         preparedItems.add(
             PreparedMutationItem(
                 itemId = itemId,
@@ -1331,10 +1361,12 @@ class LedgerToolExecutor(
             errors.add("第 ${idx + 1} 项源标签与目标标签相同")
             return
         }
-        if (!touchedTagIds.add(source.id) || !touchedTagIds.add(target.id)) {
+        if (source.id in touchedTagIds || target.id in touchedTagIds) {
             errors.add("第 ${idx + 1} 项与同提案中其他标签操作冲突")
             return
         }
+        touchedTagIds.add(source.id)
+        touchedTagIds.add(target.id)
         val affectedCount = transactionDao.getTransactionIdsByTagId(source.id).size
         preparedItems.add(
             PreparedMutationItem(

@@ -143,5 +143,14 @@ class SpendingPatternAnalyzerTest {
         )
         assertNull(zeroPrev.expenseMomDeltaPermille)
         assertTrue(zeroPrev.suspectedSubscriptions.isEmpty())
+
+        // Verify Top 10 truncation cap when > 10 expenses exist
+        val twelveExpenses = (1..12).map { i ->
+            tx(id = 100L + i, amountCents = i * 1_000L, note = "item-$i", date = LocalDate.of(2026, 12, i))
+        }
+        val top10 = analyzer.computeTopSingleExpenses(twelveExpenses)
+        assertEquals(SpendingPatternAnalyzer.TOP_EXPENSES_LIMIT, top10.size)
+        assertEquals(12_000L, top10.first().amountCents)
+        assertEquals(3_000L, top10.last().amountCents)
     }
 }

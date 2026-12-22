@@ -303,6 +303,92 @@ class LedgerToolAndMutationEngineTest {
         assertTrue(tagRepo.observeAll().first().any { it.name == "旅行" })
     }
 
+    @Test
+    fun mutationEngine_handlesNullOptionalJsonInvalidCreateFieldsMidBatchRollbackAndRestoreRenameDeleteTagUndo() = runTest {
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }
+        val transit = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "交通" }
+        val tagA = (tagRepo.createTag("旧标A") as TagMutationResult.Success).tag
+        val tagB = (tagRepo.createTag("旧标B") as TagMutationResult.Success).tag
+        val tagKeep = (tagRepo.createTag("常驻") as TagMutationResult.Success).tag
+        val ts = fixedClock.millis()
+        val txId = (txRepo.createTransaction(3_500L, TransactionType.EXPENSE, food.id, "保留备注", ts, setOf(tagA.id, tagKeep.id)) as SaveTransactionResult.Success).transactionId
+
+        // 1. UPDATE_TRANSACTION with `"note": null` and `"set_tags": null` MUST preserve note & existing tags while applying add_tags
+        val nullFieldsOut = toolExecutor.executeToolCall(
+            AiToolCall(
+                "n1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"空字段保底","operations":[{"op":"UPDATE_TRANSACTION","transaction_id":$txId,"note":null,"set_tags":null,"add_tags":["旧标B"]}]}""",
+            ),
+        )
+        val nullProp = nullFieldsOut.preparedProposal!!
+        val nullExec = mutationEngine.executeProposal(nullProp, nullProp.items.map { it.itemId }.toSet()) as MutationExecutionResult.Success
+        val updated = txRepo.getById(txId)!!
+        assertEquals("保留备注", updated.note)
+        assertEquals(setOf("旧标A", "旧标B", "常驻"), updated.tags.map { it.name }.toSet())
+        assertTrue(mutationEngine.undoExecution(nullExec.undoSnapshot) is UndoExecutionResult.Success)
+        assertEquals(setOf("旧标A", "常驻"), txRepo.getById(txId)!!.tags.map { it.name }.toSet())
+
+        // 2. CREATE_TRANSACTION rejects invalid date & invalid type (does NOT silently default)
+        val badCreate = toolExecutor.executeToolCall(
+            AiToolCall(
+                "n2",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"非法参数","operations":[
+                    {"op":"CREATE_TRANSACTION","type":"EXPENSE","amount":"10","category_name":"餐饮","date":"2026-02-30"},
+                    {"op":"CREATE_TRANSACTION","type":"TRANSFER","amount":"10","category_name":"餐饮","date":"2026-12-22"}
+                ]}""",
+            ),
+        )
+        assertNull(badCreate.preparedProposal)
+
+        // 3. RESTORE_CATEGORY + RENAME_TAG + DELETE_TAG + duplicate rename target rejection + full Undo & conflict checks
+        categoryRepo.archiveCategory(transit.id)
+        val multiOp = toolExecutor.executeToolCall(
+            AiToolCall(
+                "n3",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"恢复与标签整理","operations":[
+                    {"op":"CREATE_CATEGORY","type":"EXPENSE","category_name":"交通"},
+                    {"op":"RENAME_TAG","tag_name":"旧标A","new_tag_name":"统一名"},
+                    {"op":"RENAME_TAG","tag_name":"旧标B","new_tag_name":"统一名"},
+                    {"op":"DELETE_TAG","tag_name":"常驻"}
+                ]}""",
+            ),
+        )
+        val multiProp = multiOp.preparedProposal!!
+        // Duplicate rename target "统一名" rejected during preparation -> 3 valid items (RESTORE_CATEGORY + RENAME_TAG + DELETE_TAG)
+        assertEquals(3, multiProp.items.size)
+        assertTrue(multiProp.items.any { it.kind == ProposalOperationKind.RESTORE_CATEGORY })
+        val multiExec = mutationEngine.executeProposal(multiProp, multiProp.items.map { it.itemId }.toSet()) as MutationExecutionResult.Success
+        assertFalse(categoryRepo.getById(transit.id)!!.isArchived)
+        assertEquals("统一名", tagRepo.observeAll().first().first { it.id == tagA.id }.name)
+        assertFalse(tagRepo.observeAll().first().any { it.id == tagKeep.id })
+
+        // Undo restores archived category, reverts tag name, and restores deleted tag + tx link
+        assertTrue(mutationEngine.undoExecution(multiExec.undoSnapshot) is UndoExecutionResult.Success)
+        assertTrue(categoryRepo.getById(transit.id)!!.isArchived)
+        assertEquals("旧标A", tagRepo.observeAll().first().first { it.id == tagA.id }.name)
+        assertEquals(setOf("旧标A", "常驻"), txRepo.getById(txId)!!.tags.map { it.name }.toSet())
+
+        // 4. Mid-batch rollback: item 1 (CREATE_CATEGORY) rolls back completely when item 2 (UPDATE_TRANSACTION) hits stale snapshot
+        val rollbackProp = toolExecutor.executeToolCall(
+            AiToolCall(
+                "n4",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"中段失败回滚","operations":[
+                    {"op":"CREATE_CATEGORY","type":"EXPENSE","category_name":"应回滚分类"},
+                    {"op":"UPDATE_TRANSACTION","transaction_id":$txId,"note":"更新备注"}
+                ]}""",
+            ),
+        ).preparedProposal!!
+        // Tamper with txId before Approve -> item 1 succeeds first, item 2 throws MutationRollbackException -> Room rolls back item 1!
+        txRepo.updateTransaction(txId, 3_500L, TransactionType.EXPENSE, food.id, "手动改过了", ts, setOf(tagA.id, tagKeep.id))
+        val rolledBack = mutationEngine.executeProposal(rollbackProp, rollbackProp.items.map { it.itemId }.toSet())
+        assertTrue(rolledBack is MutationExecutionResult.Failure)
+        assertNull(categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().firstOrNull { it.name == "应回滚分类" })
+    }
+
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
