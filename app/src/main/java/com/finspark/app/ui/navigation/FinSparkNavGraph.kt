@@ -53,6 +53,8 @@ import com.finspark.app.ui.ledger.LedgerHomeScreen
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordBottomSheet
 import com.finspark.app.ui.ledger.QuickRecordViewModel
+import com.finspark.app.ui.settings.AiModelSettingsRoute
+import com.finspark.app.ui.settings.AiModelSettingsViewModel
 import com.finspark.app.ui.settings.BackupSettingsRoute
 import com.finspark.app.ui.settings.BackupSettingsViewModel
 import com.finspark.app.ui.settings.CategoryTagManagementScreen
@@ -69,6 +71,7 @@ object FinSparkRoutes {
     const val SETTINGS = "settings"
     const val SETTINGS_CATEGORIES = "settings/categories"
     const val SETTINGS_BACKUP = "settings/backup"
+    const val SETTINGS_AI_MODELS = "settings/ai_models"
 
     // Reserved inside NavGraph for M4 external AutoAccounting DeepLink integration
     const val DEEPLINK_RECORD_URI = "finspark://record"
@@ -216,6 +219,21 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                     onOpenBackupSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_BACKUP)
                     },
+                    onOpenAiModelSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
+                    },
+                )
+            }
+
+            composable(FinSparkRoutes.SETTINGS_AI_MODELS) {
+                val aiSettingsViewModel: AiModelSettingsViewModel = viewModel(
+                    factory = FinSparkViewModelFactory.Factory,
+                )
+                val aiSettingsState by aiSettingsViewModel.uiState.collectAsStateWithLifecycle()
+                AiModelSettingsRoute(
+                    uiState = aiSettingsState,
+                    onBack = { navController.popBackStack() },
+                    viewModel = aiSettingsViewModel,
                 )
             }
 

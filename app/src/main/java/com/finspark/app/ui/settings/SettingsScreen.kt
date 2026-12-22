@@ -45,6 +45,7 @@ import com.finspark.app.ui.theme.FinSparkTheme
 fun SettingsScreen(
     onOpenCategoryTags: () -> Unit,
     onOpenBackupSettings: () -> Unit,
+    onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -88,10 +89,21 @@ fun SettingsScreen(
                     subtitle = "JSON 全量恢复、CSV 导出与加密 WebDAV",
                     onClick = onOpenBackupSettings,
                 )
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 68.dp),
+                )
+                ActiveSettingRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "AI 模型配置",
+                    subtitle = "管理默认模型与识图专用模型、连通性测试",
+                    onClick = onOpenAiModelSettings,
+                )
             }
         }
 
-        // Upcoming Phase 1 Modules (M3-M4)
+        // Upcoming Phase 1 Modules (M5)
         Surface(
             shape = RoundedCornerShape(FinSparkDesign.CardCorner),
             color = MaterialTheme.colorScheme.surface,
@@ -100,21 +112,10 @@ fun SettingsScreen(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 UpcomingSettingRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "AI 模型配置",
-                    subtitle = "管理 GPT / DeepSeek 等多套加密模型配置",
-                    badge = "M3",
-                )
-                HorizontalDivider(
-                    thickness = FinSparkDesign.BorderWidth,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.padding(start = 68.dp),
-                )
-                UpcomingSettingRow(
                     icon = Icons.Rounded.NotificationsActive,
                     title = "系统级自动记账",
                     subtitle = "免 Root 通知监听与 AutoAccounting DeepLink",
-                    badge = "M4",
+                    badge = "M5",
                 )
             }
         }
@@ -253,7 +254,11 @@ private fun UpcomingSettingRow(
 @Composable
 private fun SettingsPreviewLight() {
     FinSparkTheme(darkTheme = false) {
-        SettingsScreen(onOpenCategoryTags = {}, onOpenBackupSettings = {})
+        SettingsScreen(
+            onOpenCategoryTags = {},
+            onOpenBackupSettings = {},
+            onOpenAiModelSettings = {},
+        )
     }
 }
 
@@ -267,6 +272,10 @@ private fun SettingsPreviewLight() {
 @Composable
 private fun SettingsPreviewDark() {
     FinSparkTheme(darkTheme = true) {
-        SettingsScreen(onOpenCategoryTags = {}, onOpenBackupSettings = {})
+        SettingsScreen(
+            onOpenCategoryTags = {},
+            onOpenBackupSettings = {},
+            onOpenAiModelSettings = {},
+        )
     }
 }
