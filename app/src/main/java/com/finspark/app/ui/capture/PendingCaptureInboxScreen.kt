@@ -3,6 +3,8 @@ package com.finspark.app.ui.capture
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,8 +70,20 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CAPTURE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-private val AMBER_BG = Color(0xFFFEF3C7)
-private val AMBER_TEXT = Color(0xFF92400E)
+private val LIGHT_AMBER_BG = Color(0xFFFEF3C7)
+private val LIGHT_AMBER_TEXT = Color(0xFF92400E)
+private val LIGHT_AMBER_BORDER = Color(0xFFD97706).copy(alpha = 0.45f)
+private val DARK_AMBER_BG = Color(0xFF3B2806)
+private val DARK_AMBER_TEXT = Color(0xFFFCD34D)
+private val DARK_AMBER_BORDER = Color(0xFFF59E0B).copy(alpha = 0.55f)
+
+@Composable
+private fun warningColors(): Triple<Color, Color, Color> =
+    if (isSystemInDarkTheme()) {
+        Triple(DARK_AMBER_BG, DARK_AMBER_TEXT, DARK_AMBER_BORDER)
+    } else {
+        Triple(LIGHT_AMBER_BG, LIGHT_AMBER_TEXT, LIGHT_AMBER_BORDER)
+    }
 
 @Composable
 fun PendingCaptureInboxScreen(
@@ -270,12 +284,14 @@ private fun PendingCaptureCard(
         else -> "本地规则"
     }
 
+    val (warnBg, warnText, warnBorder) = warningColors()
+
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.CardCorner),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             FinSparkDesign.BorderWidth,
-            if (item.isSuspectedDuplicate) AMBER_TEXT.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
+            if (item.isSuspectedDuplicate) warnBorder else MaterialTheme.colorScheme.outlineVariant,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -321,7 +337,7 @@ private fun PendingCaptureCard(
             if (item.isSuspectedDuplicate) {
                 Surface(
                     shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
-                    color = AMBER_BG,
+                    color = warnBg,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -332,13 +348,13 @@ private fun PendingCaptureCard(
                         Icon(
                             imageVector = Icons.Rounded.WarningAmber,
                             contentDescription = null,
-                            tint = AMBER_TEXT,
+                            tint = warnText,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = item.duplicateHint ?: "疑似重复记录，请核对后再入账",
                             style = MaterialTheme.typography.labelMedium,
-                            color = AMBER_TEXT,
+                            color = warnText,
                         )
                     }
                 }
@@ -443,7 +459,8 @@ private fun EditPendingCaptureDialog(
         mutableLongStateOf(initial)
     }
     var noteText by remember(capture.id) { mutableStateOf(capture.note) }
-    var amountError by remember { mutableStateOf<String?>(null) }
+    var amountError by remember(capture.id) { mutableStateOf<String?>(null) }
+    val (warnBg, warnText, _) = warningColors()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -451,17 +468,20 @@ private fun EditPendingCaptureDialog(
             Text(if (capture.isSuspectedDuplicate) "核对疑似重复账单" else "核对并确认入账")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 if (capture.isSuspectedDuplicate) {
                     Surface(
                         shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
-                        color = AMBER_BG,
+                        color = warnBg,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
                             text = capture.duplicateHint ?: "检测到疑似重复记录，请确认后入账",
                             style = MaterialTheme.typography.bodySmall,
-                            color = AMBER_TEXT,
+                            color = warnText,
                             modifier = Modifier.padding(10.dp),
                         )
                     }

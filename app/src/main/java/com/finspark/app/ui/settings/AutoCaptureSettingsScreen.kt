@@ -1,10 +1,14 @@
 package com.finspark.app.ui.settings
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,11 +74,21 @@ fun AutoCaptureSettingsRoute(
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        val listenerGranted = NotificationPermissionHelper.isNotificationListenerGranted(context)
+        val postGranted = NotificationPermissionHelper.isPostNotificationsGranted(context)
         viewModel.refreshPermissionStatus(
-            listenerGranted = NotificationPermissionHelper.isNotificationListenerGranted(context),
-            postNotificationsGranted = NotificationPermissionHelper.isPostNotificationsGranted(context),
+            listenerGranted = listenerGranted,
+            postNotificationsGranted = postGranted,
         )
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findActivity()
+            val canShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            if (!canShowRationale) {
+                context.startActivity(NotificationPermissionHelper.buildAppNotificationSettingsIntent(context))
+            }
+        }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -91,10 +105,10 @@ fun AutoCaptureSettingsRoute(
             context.startActivity(NotificationPermissionHelper.buildNotificationListenerSettingsIntent())
         },
         onRequestPostNotifications = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
+            if (uiState.isPostNotificationsGranted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 context.startActivity(NotificationPermissionHelper.buildAppNotificationSettingsIntent(context))
+            } else {
+                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },
         onOpenPendingCaptures = onOpenPendingCaptures,
@@ -182,7 +196,7 @@ fun AutoCaptureSettingsScreen(
                     title = "发送通知权限",
                     subtitle = if (uiState.isPostNotificationsGranted) "已授权，可弹出待确认提醒" else "未授权，仅能在应用内查看待确认项",
                     granted = uiState.isPostNotificationsGranted,
-                    actionLabel = if (uiState.isPostNotificationsGranted) "已开启" else "去开启",
+                    actionLabel = if (uiState.isPostNotificationsGranted) "管理" else "去开启",
                     onAction = onRequestPostNotifications,
                 )
             }
@@ -499,4 +513,10 @@ private fun ToggleRow(
             enabled = enabled,
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

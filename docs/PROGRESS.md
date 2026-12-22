@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 1 — **M4（Spark AI 对话查账 + 受控批量变更审批与撤销 + 周期消费洞察）已完成实现、单测与复审收口**，已安装至真机待实网验收，确认后进入 **M5（系统级自动记账）**
-- **当前状态**：已完成 M4 全链路——方案 A 品牌收口（`Spark AI` / `FinSpark`）、零 Schema 迁移复用 Room v1 `ai_chat_messages` 与 `ai_reports`、可自定义轻量滚动单会话记忆（默认本地保留 20 条 / 发模型携带 10 条，设置页与对话顶栏均可调且即时修剪）、4 个本地只读 Tool + 1 个提案专用 `propose_ledger_changes`（全 4 类数据变更：改流水/删流水/补录流水/分类与标签整理含合并标签，永不静默写库）、多轮 Tool Calling（4 轮 + `reasoning_content` 透传 + Round-1 非 Tool 摘要直传降级）、逐项依赖联动 Diff 审批卡 + 高危二次确认 + 会话内严序 LIFO 5 条冲突安全撤销、以及「洞察」子页（当期纯本地摘要/环比/拿铁因子/大额 Top 5 + 近 3–4 月宽回看窗疑似周期订阅 + 可选自定义关注点生成 AI 深度报告并缓存）
-- **当前分支**：`main`（M0–M3 `e6a412b` 已推送 `origin/main`；M4-A `7f69251`/`62dec68`、M4-B `bf85ea6` 及修复、M4-C 已提交待最终复审闭环与推送）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **67/67**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk` 并已安装至真机 `659e2218`）
+- **当前阶段**：Phase 1 — **M0–M5 全部里程碑已完成实现、单测、审查与模拟器端到端验收**，后续按优先级进入真机验收与视觉对比度/色彩层次打磨
+- **当前状态**：已完成 M5 全链路（Room v2 `pending_captures` + `MIGRATION_1_2` 无损升级、免 Root `NotificationListenerService` + 4 组白名单开关 + 本地正则秒解/防余额误判/退款优先收入 + 可选默认关闭的 AI 文本兜底与防噪声闸门 + 双层去重（5 分钟同源自动丢弃 / 3 分钟跨源疑似重复标黄且禁快捷按钮）+ 可选通知栏快捷按钮 + `finspark://record` DeepLink 热/冷启动 `Channel(BUFFERED)` 路由 + 待确认记账箱/首页横幅/编辑确认弹窗 + Debug-only `com.android.shell` 模拟器测试钩子）。已完成 API 36 模拟器端到端 5 项用例验收与截图（0 崩溃、0 敏感日志）。
+- **当前分支**：`main`（M5-A `1a001ed`、M5-B `5a3f589`、M5-C `9a0adc9` 及 M5-C 审查修复已推送 `origin/main`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **93/93**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk`）
 
 ---
 
@@ -23,17 +23,18 @@
 | **M1** | Room v1 Schema + 预置分类 + 手动极速记账键盘（含加减算式）+ Home 流水页 + Settings 分类/标签管理 | 已完成（已推 `05698fb`） | `testDebugUnitTest` (24/24)、`lintDebug` (0 errors)、M1-A/B/C Review 闭环、`medium_phone` API 36 模拟器浅/深色实机验收通过 |
 | **M2** | Tink + DataStore 加密底座 + Stats 页（Vico + Compose 占比条 + 下钻）+ JSON/CSV/WebDAV 快照备份 | 已完成（含模拟器验收） | `testDebugUnitTest` (36/36)、`lintDebug` (0 errors)、`assembleDebug`、M2-A/B/C Review `No findings`、`medium_phone` API 36 模拟器浅/深色统计页、分类下钻与备份页实测通过（0 crash） |
 | **M3** | 多模型 AI Profile 管理（默认 + 识图专用 + 思考强度 + 自动拉取 `/models`）与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡 + 刘海屏适配 + AI 标签复用与可取消 | 已完成（真机验收通过，已推 `e6a412b`） | `testDebugUnitTest` (54/54)、`lintDebug` (0 errors)、`assembleDebug`、真机实测通过 |
-| **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存） | 已完成（已装真机待实网验收） | `testDebugUnitTest` (67/67)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C Review 闭环 |
-| **M5** | 系统级自动记账（免 Root `NotificationListenerService` + 规则/AI 兜底 + `finspark://record` DeepLink） | 未开始 | - |
+| **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
+| **M5** | 系统级自动记账（Room v2 `pending_captures` + 免 Root `NotificationListenerService` + 规则/AI 兜底 + 双层去重 + `finspark://record` DeepLink + 混合确认与可选快捷按钮） | 已完成（含 API 36 模拟器验收） | `testDebugUnitTest` (93/93)、`lintDebug` (0 errors)、`assembleDebug`、M5-A/B/C Review 闭环、`medium_phone` API 36 模拟器 5 项 E2E 全通（0 crash / 0 leak） |
 
 ---
 
 ## 3. 当前待办 / 下次接力起点
 
-- **下一步起点（M5，待真机验收 M4 并确认后启动）**：
-  - 系统级自动记账：免 Root `NotificationListenerService`（微信/支付宝/云闪付/银行通知白名单 + 本地正则规则秒解 + 可选 AI 文本兜底 + 时间窗 `externalId` 去重 + 确认通知/确认卡，永不静默入库）+ `finspark://record` DeepLink 对接 `AutoAccounting`。
+- **下一步起点（M5 收口后）**：
+  1. **视觉色彩层次与对比度优化**（用户反馈：当前全页偏单绿、对比度偏低易审美疲劳，待 M5 完成后做视觉提亮与色彩层次拉开）。
+  2. **真机实测验证**：按需在真机（`659e2218`）验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实公网模型对话/审批/洞察及 WebDAV 备份。
 - **未验证项**：
-  - 真实公网模型在真机（`659e2218`）上的多轮 Tool Calling 查账、批量修改审批与会话内撤销、自定义关注点 AI 深度报告端到端实测；真实 WebDAV 服务端按需实网验证。
+  - 真机 OEM（MIUI/HyperOS）后台保活与真实银行短信模板多样性；真实 WebDAV 服务端按需实网验证。
 
 ---
 
@@ -49,3 +50,5 @@
 | 2026-12-22 | 统计分析页 v2 交互升级 | 按用户验收反馈升级为：按周（直接写日期）/按月（ISO 自然周段）/按年（12月）；`支出/收入/对比` 可选三段切换（对比高对比绿收暖橙支 + 选柱联动总览）；顶部分类多选胶囊与展开面板；底部无抽屉智能切换内联明细；原生 Compose `StatsBarChart` 支持动态 `Long` 纵坐标、分档渐变、多选堆叠彩柱及真实横屏全屏。C9 自定义日期范围留待后续迭代。 |
 | 2026-12-22 | M3 产品边界与 M4/M5 顺序调整 | 经 `/grill-me` 锁定：AI 模型管理与切换统一放设置页（默认模型 + 可选识图专用模型），底栏 AI 页不放模型切换；单张选图、单/多笔预览确认卡、分类先匹配后提议新建/恢复；同时按用户优先级将 **AI 对话查账 + 受控批量修改审批 + 消费报告** 提前为 **新 M4**，系统级自动记账顺延至 **新 M5**。 |
 | 2026-12-23 | M4 品牌收口、可配置滚动记忆与 LIFO 撤销 | 经 `/grill-me` 锁定：App 主视觉收口为 `FinSpark` / `Spark AI`；AI Tab 默认进「对话」，三段切换「对话 \| 记账 \| 洞察」；采用可自定义上限的轻量滚动单会话记忆（默认保留 20 条 / 带入上下文 10 条，设置页与对话顶栏即时修剪）；全 4 类受控批量变更均走逐项依赖联动 Diff 卡 + 删除/≥10 项二次确认 + 会话内严序 LIFO 5 条冲突安全撤销；洞察页结合近 3–4 月宽回看窗识别疑似订阅，并支持自定义关注点生成缓存 AI 深度报告。 |
+| 2026-12-23 | M5 系统级自动记账边界与测试钩子 | 经 `/grill-me` 锁定：默认混合确认模式（系统通知点入可编辑确认卡 + 待确认箱/首页横幅），可选开启通知栏快捷按钮（默认关；疑似重复永不给快捷按钮）；4 组白名单（微信/支付宝/云闪付/银行与短信），本地正则优先 + 可选 AI 文本兜底（默认关）；设置页不放测试工作台 UI，仅 Debug 包内允许 `com.android.shell` 带 `finspark_test_` tag 映射测试来源。 |
+| 2026-12-23 | 视觉对比度与色彩层次待优化 | 用户反馈当前全页偏单绿、对比度偏低易审美疲劳，记录至 M5 后统一规划色彩层次拉开与提亮。 |
