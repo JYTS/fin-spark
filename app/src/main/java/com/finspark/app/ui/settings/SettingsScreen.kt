@@ -46,6 +46,8 @@ fun SettingsScreen(
     onOpenCategoryTags: () -> Unit,
     onOpenBackupSettings: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
+    onOpenAutoCaptureSettings: () -> Unit = {},
+    pendingCaptureCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -100,22 +102,20 @@ fun SettingsScreen(
                     subtitle = "管理默认模型与识图专用模型、连通性测试",
                     onClick = onOpenAiModelSettings,
                 )
-            }
-        }
-
-        // Upcoming Phase 1 Modules (M5)
-        Surface(
-            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                UpcomingSettingRow(
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 68.dp),
+                )
+                ActiveSettingRow(
                     icon = Icons.Rounded.NotificationsActive,
                     title = "系统级自动记账",
-                    subtitle = "免 Root 通知监听与 AutoAccounting DeepLink",
-                    badge = "M5",
+                    subtitle = if (pendingCaptureCount > 0) {
+                        "免 Root 通知监听与 DeepLink · 当前 $pendingCaptureCount 笔待确认"
+                    } else {
+                        "免 Root 通知监听与 AutoAccounting DeepLink"
+                    },
+                    onClick = onOpenAutoCaptureSettings,
                 )
             }
         }

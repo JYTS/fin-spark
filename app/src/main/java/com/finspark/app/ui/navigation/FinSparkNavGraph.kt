@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.finspark.app.AppEntryEvent
 import com.finspark.app.FinSparkApp
 import com.finspark.app.R
 import com.finspark.app.ui.FinSparkViewModelFactory
@@ -65,6 +67,9 @@ import com.finspark.app.ui.ai.AiHubScreen
 import com.finspark.app.ui.ai.AiInsightsViewModel
 import com.finspark.app.ui.ai.AiRecordInputMode
 import com.finspark.app.ui.ai.AiRecordViewModel
+import com.finspark.app.ui.capture.DeepLinkHandlingOutcome
+import com.finspark.app.ui.capture.PendingCaptureInboxScreen
+import com.finspark.app.ui.capture.PendingCaptureViewModel
 import com.finspark.app.ui.ledger.LedgerHomeScreen
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordBottomSheet
@@ -72,6 +77,8 @@ import com.finspark.app.ui.ledger.QuickRecordEntryTab
 import com.finspark.app.ui.ledger.QuickRecordViewModel
 import com.finspark.app.ui.settings.AiModelSettingsRoute
 import com.finspark.app.ui.settings.AiModelSettingsViewModel
+import com.finspark.app.ui.settings.AutoCaptureSettingsRoute
+import com.finspark.app.ui.settings.AutoCaptureSettingsViewModel
 import com.finspark.app.ui.settings.BackupSettingsRoute
 import com.finspark.app.ui.settings.BackupSettingsViewModel
 import com.finspark.app.ui.settings.CategoryTagManagementScreen
@@ -80,6 +87,8 @@ import com.finspark.app.ui.settings.SettingsScreen
 import com.finspark.app.ui.stats.StatsScreen
 import com.finspark.app.ui.stats.StatsViewModel
 import com.finspark.app.ui.theme.FinSparkDesign
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 object FinSparkRoutes {
@@ -90,8 +99,9 @@ object FinSparkRoutes {
     const val SETTINGS_CATEGORIES = "settings/categories"
     const val SETTINGS_BACKUP = "settings/backup"
     const val SETTINGS_AI_MODELS = "settings/ai_models"
+    const val SETTINGS_AUTO_CAPTURE = "settings/auto_capture"
+    const val PENDING_CAPTURES = "capture/pending"
 
-    // Reserved inside NavGraph for M4 external AutoAccounting DeepLink integration
     const val DEEPLINK_RECORD_URI = "finspark://record"
 }
 
@@ -109,7 +119,10 @@ private val BOTTOM_TABS = listOf(
 )
 
 @Composable
-fun FinSparkAppRoot(modifier: Modifier = Modifier) {
+fun FinSparkAppRoot(
+    entryEvents: Flow<AppEntryEvent> = emptyFlow(),
+    modifier: Modifier = Modifier,
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -121,12 +134,43 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
     val aiRecordViewModel: AiRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val aiChatViewModel: AiChatViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val aiInsightsViewModel: AiInsightsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val pendingCaptureViewModel: PendingCaptureViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val pendingCaptureState by pendingCaptureViewModel.uiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     var showQuickRecordSheet by rememberSaveable { mutableStateOf(false) }
     var quickRecordEntryTab by rememberSaveable { mutableStateOf(QuickRecordEntryTab.MANUAL) }
+
+    LaunchedEffect(entryEvents) {
+        entryEvents.collect { event ->
+            when (event) {
+                is AppEntryEvent.OpenPendingCapture -> {
+                    pendingCaptureViewModel.requestFocus(event.captureId)
+                    navController.navigate(FinSparkRoutes.PENDING_CAPTURES) {
+                        launchSingleTop = true
+                    }
+                }
+                is AppEntryEvent.HandleDeepLink -> {
+                    pendingCaptureViewModel.ingestDeepLink(event.uri) { outcome ->
+                        when (outcome) {
+                            is DeepLinkHandlingOutcome.OpenCapture -> {
+                                navController.navigate(FinSparkRoutes.PENDING_CAPTURES) {
+                                    launchSingleTop = true
+                                }
+                            }
+                            is DeepLinkHandlingOutcome.Feedback -> {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(outcome.message)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val handleAiCommitted: (Int, java.time.YearMonth, Boolean) -> Unit = { count, latestMonth, closeSheet ->
         val currentMonth = ledgerHomeViewModel.uiState.value.selectedMonth
@@ -229,6 +273,12 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                         quickRecordEntryTab = QuickRecordEntryTab.MANUAL
                         showQuickRecordSheet = true
                     },
+                    pendingCaptureCount = pendingCaptureState.pendingCount,
+                    onOpenPendingCaptures = {
+                        navController.navigate(FinSparkRoutes.PENDING_CAPTURES) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 
@@ -319,6 +369,61 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                     },
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
+                    },
+                    onOpenAutoCaptureSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AUTO_CAPTURE)
+                    },
+                    pendingCaptureCount = pendingCaptureState.pendingCount,
+                )
+            }
+
+            composable(FinSparkRoutes.SETTINGS_AUTO_CAPTURE) {
+                val autoCaptureSettingsViewModel: AutoCaptureSettingsViewModel = viewModel(
+                    factory = FinSparkViewModelFactory.Factory,
+                )
+                val autoCaptureSettingsState by autoCaptureSettingsViewModel.uiState.collectAsStateWithLifecycle()
+                AutoCaptureSettingsRoute(
+                    uiState = autoCaptureSettingsState,
+                    viewModel = autoCaptureSettingsViewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenPendingCaptures = {
+                        navController.navigate(FinSparkRoutes.PENDING_CAPTURES) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenAiModelSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
+                    },
+                )
+            }
+
+            composable(FinSparkRoutes.PENDING_CAPTURES) {
+                PendingCaptureInboxScreen(
+                    uiState = pendingCaptureState,
+                    zoneId = app.container.zoneId,
+                    onBack = { navController.popBackStack() },
+                    onConfirmSingle = { id, amount, type, catId, note, occurredAt, onConfirmed, onMessage ->
+                        pendingCaptureViewModel.confirmSingle(
+                            captureId = id,
+                            amountCentsOverride = amount,
+                            typeOverride = type,
+                            categoryIdOverride = catId,
+                            noteOverride = note,
+                            occurredAtOverride = occurredAt,
+                            onConfirmed = onConfirmed,
+                            onMessage = onMessage,
+                        )
+                    },
+                    onDismissSingle = { id -> pendingCaptureViewModel.dismissSingle(id) },
+                    onConfirmAllNonDuplicates = pendingCaptureViewModel::confirmAllNonDuplicates,
+                    onClearFocus = pendingCaptureViewModel::clearFocus,
+                    onLedgerCommitted = { count, latestMonth ->
+                        handleAiCommitted(count, latestMonth, false)
+                    },
+                    onShowMessage = { message ->
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(message)
+                        }
                     },
                 )
             }

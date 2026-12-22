@@ -26,8 +26,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -55,6 +59,7 @@ class AutoCapturePipelineViewModelTest {
     val tempFolder = TemporaryFolder()
 
     private val testDispatcher = StandardTestDispatcher()
+    private lateinit var dataStoreScope: CoroutineScope
     private val zoneId = ZoneId.of("Asia/Shanghai")
     private val fixedInstant = Instant.parse("2026-12-23T08:00:00Z")
     private val clock = Clock.fixed(fixedInstant, zoneId)
@@ -87,9 +92,10 @@ class AutoCapturePipelineViewModelTest {
             CategoryEntity(name = "工资", type = "INCOME", iconKey = "salary", colorArgb = 0xFF059669, sortOrder = 1),
         )
 
+        dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dsFile = File(tempFolder.newFolder(), "auto_capture_test.preferences_pb")
         val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(
-            scope = TestScope(testDispatcher),
+            scope = dataStoreScope,
             produceFile = { dsFile },
         )
         settingsStore = EncryptedSettingsStore(dataStore, FakeCryptoProvider())
@@ -123,6 +129,7 @@ class AutoCapturePipelineViewModelTest {
     fun tearDown() {
         mockWebServer.shutdown()
         db.close()
+        dataStoreScope.cancel()
         Dispatchers.resetMain()
     }
 
@@ -197,7 +204,7 @@ class AutoCapturePipelineViewModelTest {
     }
 
     @Test
-    fun `AI fallback stages record when local rule misses an ambiguous payment`() = runTest {
+    fun `AI fallback stages record when local rule misses an ambiguous payment`() = runBlocking {
         settingsStore.saveAutoCaptureConfig(
             AutoCaptureConfig(enabled = true, enableAiFallback = true),
         )
@@ -228,19 +235,87 @@ class AutoCapturePipelineViewModelTest {
                 ),
         )
 
-        // Lacks explicit verb immediately adjacent to currency, contains "扣款" + "元" so passes pre-AI gate
-        // Force a case where regex fails (e.g., decimal > 2 places isn't expected, use Chinese phrasing):
+        // Local regex misses gap between verb "支付" and amount "36.00元", yet pre-AI gate passes
         val outcome = processor.processNotification(
             rawPackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
             tag = null,
             title = "银行消息",
-            content = "您的尾号8848卡片发生一笔境外交易，折算人民币金额约三十六元，已成功扣款。",
+            content = "您的卡片于本日完成支付，账单折算36.00元",
             postTimeMillis = fixedInstant.toEpochMilli(),
             isDebuggable = false,
         )
-        // Strict pre-AI gate requires numeric amount hint, so non-numeric text stays local safely
-        assertEquals(AutoCaptureProcessOutcome.IgnoredNoMatch, outcome)
-        assertEquals(0, mockWebServer.requestCount)
+        assertTrue("Expected Staged but got $outcome (requests=${mockWebServer.requestCount})", outcome is AutoCaptureProcessOutcome.Staged)
+        val staged = (outcome as AutoCaptureProcessOutcome.Staged).entity
+        assertEquals(PendingCaptureEntity.ENGINE_AI_FALLBACK, staged.parseEngine)
+        assertEquals(3600L, staged.amountCents)
+        assertEquals("星巴克", staged.note)
+        assertEquals(1, mockWebServer.requestCount)
+        assertTrue(fakeNotifier.notifiedIds.contains(staged.id))
+    }
+
+    @Test
+    fun `PendingCaptureViewModel confirmAllNonDuplicates cancels only confirmedIds and dismissSingle cancels target`() = runTest {
+        settingsStore.saveAutoCaptureConfig(
+            AutoCaptureConfig(enabled = true, showNotificationQuickActions = true),
+        )
+        val wx = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_WECHAT,
+            tag = null,
+            title = "微信支付",
+            content = "微信支付凭证：已向瑞幸咖啡付款¥28.50",
+            postTimeMillis = fixedInstant.toEpochMilli(),
+            isDebuggable = false,
+        ) as AutoCaptureProcessOutcome.Staged
+        val alipay = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_ALIPAY,
+            tag = null,
+            title = "支付宝",
+            content = "你已成功付款¥15.00，商户：滴滴出行",
+            postTimeMillis = fixedInstant.toEpochMilli() + 1_000L,
+            isDebuggable = false,
+        ) as AutoCaptureProcessOutcome.Staged
+        val bankDup = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            tag = null,
+            title = "招商银行",
+            content = "您尾号8848卡12月23日消费人民币28.50元，余额9820.00元",
+            postTimeMillis = fixedInstant.toEpochMilli() + 20_000L,
+            isDebuggable = false,
+        ) as AutoCaptureProcessOutcome.Staged
+
+        val vm = PendingCaptureViewModel(
+            pendingCaptureRepository = pendingCaptureRepository,
+            categoryRepository = categoryRepository,
+            deepLinkParser = AutoCaptureDeepLinkParser(clock, zoneId),
+            notifier = fakeNotifier,
+        )
+
+        // Note: no active uiState collector -> verifies cancellation uses repository confirmedIds (not stale uiState.value)
+        val batchDeferred = CompletableDeferred<com.finspark.app.data.repository.BatchConfirmResult>()
+        vm.confirmAllNonDuplicates { batchDeferred.complete(it) }
+        val batch = awaitWithDrain(batchDeferred)
+
+        assertEquals(2, batch.confirmedCount)
+        assertEquals(1, batch.skippedDuplicateCount)
+        assertTrue(batch.confirmedIds.containsAll(listOf(wx.entity.id, alipay.entity.id)))
+        assertTrue(fakeNotifier.cancelledIds.containsAll(listOf(wx.entity.id, alipay.entity.id)))
+        assertTrue(!fakeNotifier.cancelledIds.contains(bankDup.entity.id))
+
+        val dismissDeferred = CompletableDeferred<Unit>()
+        vm.dismissSingle(bankDup.entity.id) { dismissDeferred.complete(Unit) }
+        awaitWithDrain(dismissDeferred)
+        assertTrue(fakeNotifier.cancelledIds.contains(bankDup.entity.id))
+        assertEquals(0, db.pendingCaptureDao().getPendingOnce().size)
+    }
+
+    @Test
+    fun `AutoCaptureNotificationHelper uses unique requestCodes and hides quick actions on duplicates`() {
+        val rc0 = AutoCaptureNotificationHelper.requestCodeFor(10L, 0)
+        val rc1 = AutoCaptureNotificationHelper.requestCodeFor(10L, 1)
+        val rc2 = AutoCaptureNotificationHelper.requestCodeFor(10L, 2)
+        val other = AutoCaptureNotificationHelper.requestCodeFor(11L, 0)
+        assertEquals(4, setOf(rc0, rc1, rc2, other).size)
+        assertTrue(AutoCaptureNotificationHelper.notificationIdFor(10L) != AutoCaptureNotificationHelper.notificationIdFor(11L))
     }
 
     @Test

@@ -43,6 +43,7 @@ data class BatchConfirmResult(
     val skippedDuplicateCount: Int,
     val failedCount: Int,
     val latestMonth: YearMonth?,
+    val confirmedIds: List<Long> = emptyList(),
 )
 
 /**
@@ -340,6 +341,7 @@ class PendingCaptureRepository(
         var skippedDuplicates = 0
         var failed = 0
         var latestMonth: YearMonth? = null
+        val confirmedIds = mutableListOf<Long>()
 
         for (item in pendingList) {
             if (item.isSuspectedDuplicate) {
@@ -349,14 +351,14 @@ class PendingCaptureRepository(
             when (val result = confirmCapture(captureId = item.id, allowSuspectedDuplicate = false)) {
                 is ConfirmCaptureResult.Confirmed -> {
                     confirmed++
+                    confirmedIds.add(item.id)
                     if (latestMonth == null || result.yearMonth.isAfter(latestMonth)) {
                         latestMonth = result.yearMonth
                     }
                 }
                 ConfirmCaptureResult.RequiresInAppReview -> skippedDuplicates++
-                ConfirmCaptureResult.AlreadyCommitted,
-                ConfirmCaptureResult.AlreadyHandled,
-                -> Unit
+                ConfirmCaptureResult.AlreadyCommitted -> confirmedIds.add(item.id)
+                ConfirmCaptureResult.AlreadyHandled -> Unit
                 ConfirmCaptureResult.NotFound,
                 is ConfirmCaptureResult.Failed,
                 -> failed++
@@ -367,6 +369,7 @@ class PendingCaptureRepository(
             skippedDuplicateCount = skippedDuplicates,
             failedCount = failed,
             latestMonth = latestMonth,
+            confirmedIds = confirmedIds,
         )
     }
 

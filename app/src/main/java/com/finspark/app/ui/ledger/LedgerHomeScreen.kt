@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +72,8 @@ fun LedgerHomeScreen(
     onNextMonth: () -> Unit,
     onAddClick: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
+    pendingCaptureCount: Int = 0,
+    onOpenPendingCaptures: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -97,6 +100,15 @@ fun LedgerHomeScreen(
                         totalIncomeCents = uiState.totalIncomeCents,
                         balanceCents = uiState.balanceCents,
                     )
+                }
+
+                if (pendingCaptureCount > 0) {
+                    item(key = "pending_captures_banner") {
+                        PendingCapturesBanner(
+                            count = pendingCaptureCount,
+                            onClick = onOpenPendingCaptures,
+                        )
+                    }
                 }
 
                 if (uiState.isLoaded && uiState.dayGroups.isEmpty()) {
@@ -244,6 +256,52 @@ private fun MonthSummaryCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PendingCapturesBanner(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = "有 $count 笔自动捕获账单待确认",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "去核对",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

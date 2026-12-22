@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.finspark.app.FinSparkApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +31,10 @@ class AutoCaptureActionReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(TIMEOUT_MILLIS) {
                     handler.handle(action = action, captureId = captureId)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Swallow unexpected DB/OEM notification exceptions safely without logging sensitive text
             } finally {
                 pendingResult.finish()
             }

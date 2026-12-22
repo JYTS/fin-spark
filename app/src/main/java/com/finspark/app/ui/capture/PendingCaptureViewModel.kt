@@ -195,11 +195,8 @@ class PendingCaptureViewModel(
         viewModelScope.launch {
             isProcessingFlow.value = true
             try {
-                val idsBefore = uiState.value.items
-                    .filterNot { it.isSuspectedDuplicate }
-                    .map { it.id }
                 val result = pendingCaptureRepository.confirmAllNonDuplicatePending()
-                idsBefore.forEach { notifier.cancelCaptureNotification(it) }
+                result.confirmedIds.forEach { notifier.cancelCaptureNotification(it) }
                 onCompleted(result)
             } finally {
                 isProcessingFlow.value = false

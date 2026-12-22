@@ -7,6 +7,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import com.finspark.app.FinSparkApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,14 +49,20 @@ class PaymentNotificationListener : NotificationListenerService() {
         val processor = app.container.autoCaptureProcessor
 
         serviceScope.launch {
-            processor.processNotification(
-                rawPackage = rawPackage,
-                tag = tag,
-                title = title,
-                content = content,
-                postTimeMillis = postTimeMillis,
-                isDebuggable = isDebuggable,
-            )
+            try {
+                processor.processNotification(
+                    rawPackage = rawPackage,
+                    tag = tag,
+                    title = title,
+                    content = content,
+                    postTimeMillis = postTimeMillis,
+                    isDebuggable = isDebuggable,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Swallow unexpected DB/OEM notification exceptions safely without logging notification text
+            }
         }
     }
 
