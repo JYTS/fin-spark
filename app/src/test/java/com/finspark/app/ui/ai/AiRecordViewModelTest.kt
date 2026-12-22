@@ -1,0 +1,230 @@
+package com.finspark.app.ui.ai
+
+import android.app.Application
+import android.net.Uri
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.finspark.app.ai.client.OpenAiCompatibleClient
+import com.finspark.app.ai.image.ScreenshotProcessor
+import com.finspark.app.ai.parser.AiRecordParser
+import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.db.PrepopulateCallback
+import com.finspark.app.data.local.prefs.AiModelProfile
+import com.finspark.app.data.local.prefs.EncryptedSettingsStore
+import com.finspark.app.data.local.prefs.InMemoryTinkCryptoProvider
+import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.TagRepository
+import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.model.TransactionSource
+import com.finspark.app.domain.model.TransactionType
+import java.time.Clock
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class AiRecordViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val zone = ZoneId.of("Asia/Shanghai")
+    private val fixedClock = Clock.fixed(Instant.parse("2026-12-22T04:00:00Z"), zone)
+
+    private lateinit var server: MockWebServer
+    private lateinit var database: FinSparkDatabase
+    private lateinit var store: EncryptedSettingsStore
+    private lateinit var client: OpenAiCompatibleClient
+    private lateinit var screenshotProcessor: ScreenshotProcessor
+    private lateinit var categoryRepo: CategoryRepository
+    private lateinit var tagRepo: TagRepository
+    private lateinit var txRepo: TransactionRepository
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        server = MockWebServer()
+        server.start()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        database = Room.inMemoryDatabaseBuilder(context, FinSparkDatabase::class.java)
+            .addCallback(PrepopulateCallback())
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .allowMainThreadQueries()
+            .build()
+        store = EncryptedSettingsStore(InMemoryPrefsDataStore(), InMemoryTinkCryptoProvider())
+        val okHttp = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .build()
+        client = OpenAiCompatibleClient(okHttp, allowInsecureHttpForTesting = true)
+        screenshotProcessor = ScreenshotProcessor(context.contentResolver)
+        categoryRepo = CategoryRepository(database)
+        tagRepo = TagRepository(database)
+        txRepo = TransactionRepository(database, fixedClock)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        server.shutdown()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun textParseAdoptSuggestedCategorySwitchTypeAndCommitAtomically() = runTest(testDispatcher) {
+        store.upsertAiProfile(
+            AiModelProfile(
+                id = "ds",
+                name = "DeepSeek",
+                baseUrl = server.url("/").toString(),
+                apiKey = "sk-test-text-only",
+                modelName = "deepseek-chat",
+                supportsVision = false,
+            ),
+        )
+
+        val vm = AiRecordViewModel(
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            screenshotProcessor = screenshotProcessor,
+            aiRecordParser = AiRecordParser(),
+            categoryRepository = categoryRepo,
+            tagRepository = tagRepo,
+            transactionRepository = txRepo,
+            clock = fixedClock,
+            zoneId = zone,
+        )
+        advanceUntilIdle()
+
+        // Non-vision default blocks screenshot parsing with clear guidance
+        vm.setInputMode(AiRecordInputMode.IMAGE)
+        vm.selectScreenshotUri(Uri.parse("content://test/receipt.jpg"))
+        advanceUntilIdle()
+        vm.parseScreenshot()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertTrue(vm.uiState.value.errorMessage!!.contains("识图"))
+
+        // Switch to TEXT and parse multi-item response with suggestedNewCategory
+        vm.setInputMode(AiRecordInputMode.TEXT)
+        vm.updateTextInput("买羽毛球拍 380，下午打车 18")
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "choices": [
+                        {
+                          "message": {
+                            "role": "assistant",
+                            "content": "{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"380.00\",\"categoryName\":\"其他\",\"suggestedNewCategory\":\"运动\",\"date\":\"2026-12-21\",\"note\":\"羽毛球拍\",\"tags\":[\"球拍\"]},{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"交通\",\"date\":\"2026-12-22\",\"note\":\"打车\"}]}"
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        vm.parseText()
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.isParsing && waited < 60) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+
+        // Drafts are NEVER committed silently before user taps commit
+        assertEquals(0, txRepo.observeByRange(0L, Long.MAX_VALUE).first().size)
+        assertEquals(2, vm.uiState.value.drafts.size)
+        val firstDraft = vm.uiState.value.drafts[0]
+        assertEquals(CategorySuggestion.CreateNew("运动"), firstDraft.categorySuggestion)
+
+        // Adopt opt-in suggested category "运动" -> creates category & selects it on draft
+        vm.adoptCategorySuggestion(firstDraft.draftKey)
+        advanceUntilIdle()
+        val updatedFirst = vm.uiState.value.drafts[0]
+        assertNull(updatedFirst.categorySuggestion)
+        val sportsCat = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().firstOrNull { it.name == "运动" }
+        assertNotNull(sportsCat)
+        assertEquals(sportsCat!!.id, updatedFirst.categoryId)
+
+        // Switching 2nd draft type EXPENSE -> INCOME resets categoryId to valid INCOME category
+        val secondDraft = vm.uiState.value.drafts[1]
+        vm.updateDraftType(secondDraft.draftKey, TransactionType.INCOME)
+        advanceUntilIdle()
+        val incomeCatIds = categoryRepo.observeActiveByType(TransactionType.INCOME).first().map { it.id }.toSet()
+        assertTrue(vm.uiState.value.drafts[1].categoryId in incomeCatIds)
+        // Switch back to EXPENSE for final commit
+        vm.updateDraftType(secondDraft.draftKey, TransactionType.EXPENSE)
+        advanceUntilIdle()
+
+        // Commit batch atomically
+        var committedCount = 0
+        var committedMonth: YearMonth? = null
+        vm.commitAllDrafts { count, latestMonth ->
+            committedCount = count
+            committedMonth = latestMonth
+        }
+        advanceUntilIdle()
+
+        assertEquals(2, committedCount)
+        assertEquals(YearMonth.of(2026, 12), committedMonth)
+        assertTrue(vm.uiState.value.drafts.isEmpty())
+
+        val persisted = txRepo.observeByRange(0L, Long.MAX_VALUE).first()
+        assertEquals(2, persisted.size)
+        assertTrue(persisted.all { it.source == TransactionSource.AI_TEXT })
+        val racketTx = persisted.first { it.note == "羽毛球拍" }
+        assertEquals(38_000L, racketTx.amountCents)
+        assertEquals("运动", racketTx.category.name)
+        assertEquals(listOf("球拍"), racketTx.tags.map { it.name })
+    }
+
+    private class InMemoryPrefsDataStore : DataStore<Preferences> {
+        private val mutex = Mutex()
+        private val state = MutableStateFlow<Preferences>(emptyPreferences())
+        override val data: Flow<Preferences> = state
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+            mutex.withLock {
+                val updated = transform(state.value)
+                state.value = updated
+                updated
+            }
+    }
+}

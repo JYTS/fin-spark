@@ -24,11 +24,15 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,9 +53,13 @@ import androidx.navigation.compose.rememberNavController
 import com.finspark.app.FinSparkApp
 import com.finspark.app.R
 import com.finspark.app.ui.FinSparkViewModelFactory
+import com.finspark.app.ui.ai.AiHubScreen
+import com.finspark.app.ui.ai.AiRecordInputMode
+import com.finspark.app.ui.ai.AiRecordViewModel
 import com.finspark.app.ui.ledger.LedgerHomeScreen
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordBottomSheet
+import com.finspark.app.ui.ledger.QuickRecordEntryTab
 import com.finspark.app.ui.ledger.QuickRecordViewModel
 import com.finspark.app.ui.settings.AiModelSettingsRoute
 import com.finspark.app.ui.settings.AiModelSettingsViewModel
@@ -63,6 +71,7 @@ import com.finspark.app.ui.settings.SettingsScreen
 import com.finspark.app.ui.stats.StatsScreen
 import com.finspark.app.ui.stats.StatsViewModel
 import com.finspark.app.ui.theme.FinSparkDesign
+import kotlinx.coroutines.launch
 
 object FinSparkRoutes {
     const val LEDGER = "ledger"
@@ -100,12 +109,36 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
     val app = LocalContext.current.applicationContext as FinSparkApp
     val ledgerHomeViewModel: LedgerHomeViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val quickRecordViewModel: QuickRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val aiRecordViewModel: AiRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var showQuickRecordSheet by rememberSaveable { mutableStateOf(false) }
+    var quickRecordEntryTab by rememberSaveable { mutableStateOf(QuickRecordEntryTab.MANUAL) }
+
+    val handleAiCommitted: (Int, java.time.YearMonth, Boolean) -> Unit = { count, latestMonth, closeSheet ->
+        val currentMonth = ledgerHomeViewModel.uiState.value.selectedMonth
+        if (latestMonth != currentMonth) {
+            ledgerHomeViewModel.selectMonth(latestMonth)
+        }
+        if (closeSheet) {
+            showQuickRecordSheet = false
+        }
+        val monthNote = if (latestMonth != currentMonth) {
+            "（已切换至 ${latestMonth.year}年${latestMonth.monthValue}月）"
+        } else {
+            ""
+        }
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("已成功入账 $count 笔流水$monthNote")
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (showBottomBar) {
                 Column {
@@ -172,10 +205,12 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                     onNextMonth = ledgerHomeViewModel::nextMonth,
                     onAddClick = {
                         quickRecordViewModel.openForCreate()
+                        quickRecordEntryTab = QuickRecordEntryTab.MANUAL
                         showQuickRecordSheet = true
                     },
                     onTransactionClick = { tx ->
                         quickRecordViewModel.openForEdit(tx)
+                        quickRecordEntryTab = QuickRecordEntryTab.MANUAL
                         showQuickRecordSheet = true
                     },
                 )
@@ -204,10 +239,34 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             }
 
             composable(FinSparkRoutes.AI) {
-                MilestonePlaceholderScreen(
-                    title = "溯流 AI 助手",
-                    subtitle = "将在 M3/M5 提供文字与截图记账、本地只读工具查账及周期消费报告。",
-                    icon = Icons.Rounded.AutoAwesome,
+                val aiState by aiRecordViewModel.uiState.collectAsStateWithLifecycle()
+                AiHubScreen(
+                    uiState = aiState,
+                    onSelectInputMode = aiRecordViewModel::setInputMode,
+                    onUpdateTextInput = aiRecordViewModel::updateTextInput,
+                    onUpdateImageHint = aiRecordViewModel::updateImageHint,
+                    onSelectScreenshotUri = aiRecordViewModel::selectScreenshotUri,
+                    onParseText = aiRecordViewModel::parseText,
+                    onParseScreenshot = aiRecordViewModel::parseScreenshot,
+                    onCancelParsing = aiRecordViewModel::cancelParsing,
+                    onClearDrafts = aiRecordViewModel::clearDrafts,
+                    onUpdateDraftType = aiRecordViewModel::updateDraftType,
+                    onUpdateDraftAmount = aiRecordViewModel::updateDraftAmount,
+                    onUpdateDraftCategory = aiRecordViewModel::updateDraftCategory,
+                    onUpdateDraftDate = aiRecordViewModel::updateDraftDate,
+                    onUpdateDraftNote = aiRecordViewModel::updateDraftNote,
+                    onToggleDraftTag = aiRecordViewModel::toggleDraftTag,
+                    onCreateTagForDraft = aiRecordViewModel::createAndSelectTagForDraft,
+                    onRemoveDraft = aiRecordViewModel::removeDraft,
+                    onAdoptCategorySuggestion = aiRecordViewModel::adoptCategorySuggestion,
+                    onCommitDrafts = {
+                        aiRecordViewModel.commitAllDrafts { count, latestMonth ->
+                            handleAiCommitted(count, latestMonth, false)
+                        }
+                    },
+                    onOpenAiModelSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
+                    },
                 )
             }
 
@@ -277,6 +336,7 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
     if (showQuickRecordSheet) {
         val homeState by ledgerHomeViewModel.uiState.collectAsStateWithLifecycle()
         val quickState by quickRecordViewModel.uiState.collectAsStateWithLifecycle()
+        val aiState by aiRecordViewModel.uiState.collectAsStateWithLifecycle()
         QuickRecordBottomSheet(
             uiState = quickState,
             onDismiss = { showQuickRecordSheet = false },
@@ -309,61 +369,41 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                     showQuickRecordSheet = false
                 }
             },
-        )
-    }
-}
-
-@Composable
-private fun MilestonePlaceholderScreen(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp),
-                    )
+            aiUiState = aiState,
+            activeEntryTab = quickRecordEntryTab,
+            onSelectEntryTab = { tab ->
+                quickRecordEntryTab = tab
+                when (tab) {
+                    QuickRecordEntryTab.AI_TEXT -> aiRecordViewModel.setInputMode(AiRecordInputMode.TEXT)
+                    QuickRecordEntryTab.AI_IMAGE -> aiRecordViewModel.setInputMode(AiRecordInputMode.IMAGE)
+                    QuickRecordEntryTab.MANUAL -> Unit
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+            },
+            onAiUpdateTextInput = aiRecordViewModel::updateTextInput,
+            onAiUpdateImageHint = aiRecordViewModel::updateImageHint,
+            onAiSelectScreenshotUri = aiRecordViewModel::selectScreenshotUri,
+            onAiParseText = aiRecordViewModel::parseText,
+            onAiParseScreenshot = aiRecordViewModel::parseScreenshot,
+            onAiCancelParsing = aiRecordViewModel::cancelParsing,
+            onAiClearDrafts = aiRecordViewModel::clearDrafts,
+            onAiUpdateDraftType = aiRecordViewModel::updateDraftType,
+            onAiUpdateDraftAmount = aiRecordViewModel::updateDraftAmount,
+            onAiUpdateDraftCategory = aiRecordViewModel::updateDraftCategory,
+            onAiUpdateDraftDate = aiRecordViewModel::updateDraftDate,
+            onAiUpdateDraftNote = aiRecordViewModel::updateDraftNote,
+            onAiToggleDraftTag = aiRecordViewModel::toggleDraftTag,
+            onAiCreateTagForDraft = aiRecordViewModel::createAndSelectTagForDraft,
+            onAiRemoveDraft = aiRecordViewModel::removeDraft,
+            onAiAdoptCategorySuggestion = aiRecordViewModel::adoptCategorySuggestion,
+            onAiCommitDrafts = {
+                aiRecordViewModel.commitAllDrafts { count, latestMonth ->
+                    handleAiCommitted(count, latestMonth, true)
+                }
+            },
+            onOpenAiModelSettings = {
+                showQuickRecordSheet = false
+                navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
+            },
+        )
     }
 }

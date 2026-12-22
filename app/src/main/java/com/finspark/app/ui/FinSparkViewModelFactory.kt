@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.finspark.app.FinSparkApp
+import com.finspark.app.ui.ai.AiRecordViewModel
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordViewModel
 import com.finspark.app.ui.settings.AiModelSettingsViewModel
@@ -65,6 +66,20 @@ object FinSparkViewModelFactory {
                 encryptedSettingsStore = container.encryptedSettingsStore,
                 openAiCompatibleClient = container.openAiCompatibleClient,
                 clock = container.clock,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            AiRecordViewModel(
+                encryptedSettingsStore = container.encryptedSettingsStore,
+                openAiCompatibleClient = container.openAiCompatibleClient,
+                screenshotProcessor = container.screenshotProcessor,
+                aiRecordParser = container.aiRecordParser,
+                categoryRepository = container.categoryRepository,
+                tagRepository = container.tagRepository,
+                transactionRepository = container.transactionRepository,
+                clock = container.clock,
+                zoneId = container.zoneId,
             )
         }
     }

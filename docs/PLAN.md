@@ -18,7 +18,7 @@
 - **AI 接入**：App 内直连 OpenAI 兼容 API，支持保存多套模型配置（如 GPT / DeepSeek）并一键切换，单模型即可完整工作。
 - **Phase 1 截图录入**：App 内通过系统相册选择器（`PickVisualMedia`，无需存储权限）选图；系统级“分享图片到 App（`ACTION_SEND`）”留待后续迭代。
 - **分期边界**：
-  - **Phase 1（M0–M5）**：手动极速记账 + 分类/标签管理 + 本地统计 + JSON/CSV/WebDAV 备份 + 多模型加密配置 + AI 文字/截图记账 + **系统级自动记账（免 Root 通知监听 + 本地规则/AI 兜底 + DeepLink 对接 AutoAccounting）** + AI 对话查账与周期消费报告/隐性洞察。
+  - **Phase 1（M0–M5）**：手动极速记账 + 分类/标签管理 + 本地统计 + JSON/CSV/WebDAV 备份 + 多模型加密配置 + AI 文字/截图记账 + **AI 对话查账、受控批量修改/删除审批（Diff 预览卡 + 用户 Approve 事务执行）与周期消费报告/隐性洞察（M4）** + **系统级自动记账（免 Root 通知监听 + 本地规则/AI 兜底 + DeepLink 对接 AutoAccounting，M5）**。
   - **Phase 2**：微信/支付宝历史导出账单（CSV）批量导入 + 系统分享图片入账 + 可选无障碍屏幕捕获增强。
 
 ---
@@ -121,9 +121,9 @@ app/src/main/java/com/finspark/app/
 - **M0**：Gradle Wrapper (`9.4.1`) + AGP 9.x Built-in Kotlin + `compileSdk 36.1` 骨架 + 基础编译/单测通。
 - **M1**：Room v1 Schema + 预置分类 + 手动极速记账键盘（含加减算式）+ Home 流水页 + Settings 分类/标签管理 UI（含归档与同名恢复）。
 - **M2**：Tink + DataStore 加密底座 + Stats 页（Vico 趋势图 + Compose 分类占比条 + 下钻）+ JSON/CSV/WebDAV 快照备份。
-- **M3**：多模型 AI Profile 管理与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡。
-- **M4**：**系统级自动记账** — 免 Root `NotificationListenerService`（微信/支付宝/云闪付/银行通知白名单 + 本地正则规则秒解 + 可选 M3 AI 文本解析兜底 + 时间窗 `externalId` 去重 + 确认通知/确认卡，永不静默入库）+ `finspark://record` DeepLink（无缝对接 `AutoAccounting`）。
-- **M5**：AI 对话查账（4 个本地只读 Tool + `reasoning_content` 透传 + 非 Tool 降级）+ 周报/月报/隐性洞察报告生成与缓存。
+- **M3**：多模型 AI Profile 管理（默认模型 + 可选识图专用模型）与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 可编辑预览确认入账卡。
+- **M4**：AI 对话查账（4 个本地只读 Tool + `reasoning_content` 透传 + 非 Tool 降级）+ **受控数据批量修改/删除提案（变更前后 Diff 预览卡 + 用户逐项勾选 Approve 后原子事务执行，永不静默写库）** + 周报/月报/隐性洞察报告生成与缓存。
+- **M5**：**系统级自动记账** — 免 Root `NotificationListenerService`（微信/支付宝/云闪付/银行通知白名单 + 本地正则规则秒解 + 可选 M3 AI 文本解析兜底 + 时间窗 `externalId` 去重 + 确认通知/确认卡，永不静默入库）+ `finspark://record` DeepLink（无缝对接 `AutoAccounting`）。
 
 ### Phase 2（后续迭代）
 - 微信/支付宝 CSV 历史账单导入 + 系统分享图片入账（`ACTION_SEND`）+ 可选无障碍服务增强。

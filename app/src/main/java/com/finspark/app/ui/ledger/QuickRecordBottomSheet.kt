@@ -74,11 +74,20 @@ import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
+import com.finspark.app.ui.ai.AiRecordInputMode
+import com.finspark.app.ui.ai.AiRecordUiState
+import com.finspark.app.ui.ai.AiRecordWorkspaceContent
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.tabularNums
 import java.time.LocalDate
+
+enum class QuickRecordEntryTab {
+    MANUAL,
+    AI_TEXT,
+    AI_IMAGE,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,8 +106,35 @@ fun QuickRecordBottomSheet(
     onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
     onSave: (keepOpen: Boolean) -> Unit,
     onDelete: () -> Unit,
+    aiUiState: AiRecordUiState? = null,
+    activeEntryTab: QuickRecordEntryTab = QuickRecordEntryTab.MANUAL,
+    onSelectEntryTab: (QuickRecordEntryTab) -> Unit = {},
+    onAiUpdateTextInput: (String) -> Unit = {},
+    onAiUpdateImageHint: (String) -> Unit = {},
+    onAiSelectScreenshotUri: (android.net.Uri?) -> Unit = {},
+    onAiParseText: () -> Unit = {},
+    onAiParseScreenshot: () -> Unit = {},
+    onAiCancelParsing: () -> Unit = {},
+    onAiClearDrafts: () -> Unit = {},
+    onAiUpdateDraftType: (String, TransactionType) -> Unit = { _, _ -> },
+    onAiUpdateDraftAmount: (String, String) -> Unit = { _, _ -> },
+    onAiUpdateDraftCategory: (String, Long) -> Unit = { _, _ -> },
+    onAiUpdateDraftDate: (String, LocalDate) -> Unit = { _, _ -> },
+    onAiUpdateDraftNote: (String, String) -> Unit = { _, _ -> },
+    onAiToggleDraftTag: (String, Long) -> Unit = { _, _ -> },
+    onAiCreateTagForDraft: (String, String, (String) -> Unit, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onAiRemoveDraft: (String) -> Unit = {},
+    onAiAdoptCategorySuggestion: (String) -> Unit = {},
+    onAiCommitDrafts: () -> Unit = {},
+    onOpenAiModelSettings: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focusManager = LocalFocusManager.current
+    val effectiveTab = if (uiState.isEditMode || aiUiState == null) {
+        QuickRecordEntryTab.MANUAL
+    } else {
+        activeEntryTab
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -106,21 +142,103 @@ fun QuickRecordBottomSheet(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = { WindowInsets(0) },
     ) {
-        QuickRecordSheetContent(
-            uiState = uiState,
-            onSelectType = onSelectType,
-            onSelectCategory = onSelectCategory,
-            onDigit = onDigit,
-            onDot = onDot,
-            onOperator = onOperator,
-            onBackspace = onBackspace,
-            onSelectDate = onSelectDate,
-            onUpdateNote = onUpdateNote,
-            onToggleTag = onToggleTag,
-            onCreateTag = onCreateTag,
-            onSave = onSave,
-            onDelete = onDelete,
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Dedicated top row for 3-mode create switcher (keeps 360dp layouts spacious)
+            if (!uiState.isEditMode && aiUiState != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Row(modifier = Modifier.padding(3.dp)) {
+                            listOf(
+                                QuickRecordEntryTab.MANUAL to "手动",
+                                QuickRecordEntryTab.AI_TEXT to "AI 文字",
+                                QuickRecordEntryTab.AI_IMAGE to "AI 截图",
+                            ).forEach { (tab, label) ->
+                                val selected = effectiveTab == tab
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            onSelectEntryTab(tab)
+                                        },
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (effectiveTab == QuickRecordEntryTab.MANUAL) {
+                QuickRecordSheetContent(
+                    uiState = uiState,
+                    onSelectType = onSelectType,
+                    onSelectCategory = onSelectCategory,
+                    onDigit = onDigit,
+                    onDot = onDot,
+                    onOperator = onOperator,
+                    onBackspace = onBackspace,
+                    onSelectDate = onSelectDate,
+                    onUpdateNote = onUpdateNote,
+                    onToggleTag = onToggleTag,
+                    onCreateTag = onCreateTag,
+                    onSave = onSave,
+                    onDelete = onDelete,
+                )
+            } else if (aiUiState != null) {
+                AiRecordWorkspaceContent(
+                    uiState = aiUiState,
+                    inBottomSheet = true,
+                    onUpdateTextInput = onAiUpdateTextInput,
+                    onUpdateImageHint = onAiUpdateImageHint,
+                    onSelectScreenshotUri = onAiSelectScreenshotUri,
+                    onParseText = onAiParseText,
+                    onParseScreenshot = onAiParseScreenshot,
+                    onCancelParsing = onAiCancelParsing,
+                    onClearDrafts = onAiClearDrafts,
+                    onUpdateDraftType = onAiUpdateDraftType,
+                    onUpdateDraftAmount = onAiUpdateDraftAmount,
+                    onUpdateDraftCategory = onAiUpdateDraftCategory,
+                    onUpdateDraftDate = onAiUpdateDraftDate,
+                    onUpdateDraftNote = onAiUpdateDraftNote,
+                    onToggleDraftTag = onAiToggleDraftTag,
+                    onCreateTagForDraft = onAiCreateTagForDraft,
+                    onRemoveDraft = onAiRemoveDraft,
+                    onAdoptCategorySuggestion = onAiAdoptCategorySuggestion,
+                    onCommitDrafts = onAiCommitDrafts,
+                    onOpenAiModelSettings = onOpenAiModelSettings,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+        }
     }
 }
 

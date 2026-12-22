@@ -1,0 +1,739 @@
+package com.finspark.app.ui.ai
+
+import android.net.Uri
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.finspark.app.ai.client.AiClientResult
+import com.finspark.app.ai.client.OpenAiCompatibleClient
+import com.finspark.app.ai.image.ScreenshotProcessResult
+import com.finspark.app.ai.image.ScreenshotProcessor
+import com.finspark.app.ai.parser.AiParseResult
+import com.finspark.app.ai.parser.AiParsedRecordDraft
+import com.finspark.app.ai.parser.AiRecordParser
+import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.data.local.prefs.AiProfilesConfig
+import com.finspark.app.data.local.prefs.EncryptedSettingsStore
+import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.CreateCategoryResult
+import com.finspark.app.data.repository.NewTransactionDraft
+import com.finspark.app.data.repository.RestoreCategoryResult
+import com.finspark.app.data.repository.SaveBatchResult
+import com.finspark.app.data.repository.SaveTransactionResult
+import com.finspark.app.data.repository.TagMutationResult
+import com.finspark.app.data.repository.TagRepository
+import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.calculator.AmountInputReducer
+import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.Tag
+import com.finspark.app.domain.model.TransactionSource
+import com.finspark.app.domain.model.TransactionType
+import java.time.Clock
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class AiRecordInputMode {
+    TEXT,
+    IMAGE,
+}
+
+data class EditableAiDraft(
+    val draftKey: String,
+    val type: TransactionType,
+    val amountInput: String, // Pure decimal yuan string edited by user (parsed via BigDecimal -> Long cents)
+    val categoryId: Long,
+    val date: LocalDate,
+    val time: LocalTime? = null,
+    val note: String,
+    val selectedTagIds: Set<Long> = emptySet(),
+    val suggestedNewTagNames: List<String> = emptyList(),
+    val categorySuggestion: CategorySuggestion? = null,
+    val source: TransactionSource,
+    val rawContent: String?,
+) {
+    val parsedAmountCents: Long?
+        get() = AiRecordParser.parseAmountCentsStrict(amountInput)
+}
+
+data class AiRecordUiState(
+    val inputMode: AiRecordInputMode = AiRecordInputMode.TEXT,
+    val textInput: String = "",
+    val imageHintInput: String = "",
+    val selectedImageUri: Uri? = null,
+    val selectedImageThumbnail: ImageBitmap? = null,
+    val isLoadingThumbnail: Boolean = false,
+    val isParsing: Boolean = false,
+    val isCommitting: Boolean = false,
+    val drafts: List<EditableAiDraft> = emptyList(),
+    val activeExpenseCategories: List<Category> = emptyList(),
+    val activeIncomeCategories: List<Category> = emptyList(),
+    val allTags: List<Tag> = emptyList(),
+    val aiConfig: AiProfilesConfig = AiProfilesConfig(),
+    val errorMessage: String? = null,
+    val inlineNotice: String? = null,
+    val today: LocalDate = LocalDate.now(),
+) {
+    val hasTextProfile: Boolean get() = aiConfig.resolveTextProfile() != null
+    val hasVisionProfile: Boolean get() = aiConfig.resolveVisionProfile() != null
+    val textProfileName: String? get() = aiConfig.resolveTextProfile()?.name
+    val visionProfileName: String? get() = aiConfig.resolveVisionProfile()?.name
+    val hasDrafts: Boolean get() = drafts.isNotEmpty()
+    val allDraftsValid: Boolean
+        get() = drafts.isNotEmpty() && drafts.all { it.parsedAmountCents != null }
+}
+
+private data class AiRecordLocalState(
+    val inputMode: AiRecordInputMode = AiRecordInputMode.TEXT,
+    val textInput: String = "",
+    val imageHintInput: String = "",
+    val selectedImageUri: Uri? = null,
+    val selectedImageThumbnail: ImageBitmap? = null,
+    val isLoadingThumbnail: Boolean = false,
+    val isParsing: Boolean = false,
+    val isCommitting: Boolean = false,
+    val drafts: List<EditableAiDraft> = emptyList(),
+    val errorMessage: String? = null,
+    val inlineNotice: String? = null,
+)
+
+class AiRecordViewModel(
+    private val encryptedSettingsStore: EncryptedSettingsStore,
+    private val openAiCompatibleClient: OpenAiCompatibleClient,
+    private val screenshotProcessor: ScreenshotProcessor,
+    private val aiRecordParser: AiRecordParser,
+    private val categoryRepository: CategoryRepository,
+    private val tagRepository: TagRepository,
+    private val transactionRepository: TransactionRepository,
+    private val clock: Clock,
+    private val zoneId: ZoneId,
+) : ViewModel() {
+
+    private val localState = MutableStateFlow(AiRecordLocalState())
+    private var activeParseJob: Job? = null
+    private var parseSeq: Long = 0L
+    private var thumbnailJob: Job? = null
+
+    private val allExpenseCategoriesFlow: StateFlow<List<Category>> =
+        categoryRepository.observeAllByType(TransactionType.EXPENSE)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val allIncomeCategoriesFlow: StateFlow<List<Category>> =
+        categoryRepository.observeAllByType(TransactionType.INCOME)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val allTagsFlow: StateFlow<List<Tag>> =
+        tagRepository.observeAll()
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val aiProfilesFlow = encryptedSettingsStore.observeAiProfiles()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.finspark.app.data.local.prefs.AiProfilesState())
+
+    val uiState: StateFlow<AiRecordUiState> = combine(
+        localState,
+        allExpenseCategoriesFlow,
+        allIncomeCategoriesFlow,
+        allTagsFlow,
+        aiProfilesFlow,
+    ) { local, allExpenses, allIncomes, tags, profilesState ->
+        val activeExpenses = allExpenses.filter { !it.isArchived }
+        val activeIncomes = allIncomes.filter { !it.isArchived }
+        AiRecordUiState(
+            inputMode = local.inputMode,
+            textInput = local.textInput,
+            imageHintInput = local.imageHintInput,
+            selectedImageUri = local.selectedImageUri,
+            selectedImageThumbnail = local.selectedImageThumbnail,
+            isLoadingThumbnail = local.isLoadingThumbnail,
+            isParsing = local.isParsing,
+            isCommitting = local.isCommitting,
+            drafts = local.drafts,
+            activeExpenseCategories = activeExpenses,
+            activeIncomeCategories = activeIncomes,
+            allTags = tags,
+            aiConfig = profilesState.config,
+            errorMessage = local.errorMessage,
+            inlineNotice = local.inlineNotice,
+            today = currentLocalDate(),
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AiRecordUiState(today = currentLocalDate()),
+    )
+
+    private fun currentLocalDate(): LocalDate =
+        LedgerDateTimeHelper.epochMillisToLocalDate(clock.millis(), zoneId)
+
+    fun setInputMode(mode: AiRecordInputMode) {
+        localState.update {
+            if (it.inputMode == mode) it else it.copy(inputMode = mode, errorMessage = null)
+        }
+    }
+
+    fun updateTextInput(text: String) {
+        localState.update { it.copy(textInput = text.take(1000), errorMessage = null, inlineNotice = null) }
+    }
+
+    fun updateImageHint(text: String) {
+        localState.update { it.copy(imageHintInput = text.take(200), errorMessage = null) }
+    }
+
+    fun selectScreenshotUri(uri: Uri?) {
+        thumbnailJob?.cancel()
+        if (uri == null) {
+            localState.update {
+                it.copy(
+                    selectedImageUri = null,
+                    selectedImageThumbnail = null,
+                    isLoadingThumbnail = false,
+                    errorMessage = null,
+                )
+            }
+            return
+        }
+        localState.update {
+            it.copy(
+                inputMode = AiRecordInputMode.IMAGE,
+                selectedImageUri = uri,
+                selectedImageThumbnail = null,
+                isLoadingThumbnail = true,
+                errorMessage = null,
+                inlineNotice = null,
+            )
+        }
+        thumbnailJob = viewModelScope.launch {
+            val thumb = screenshotProcessor.decodeThumbnail(uri)
+            localState.update { state ->
+                if (state.selectedImageUri != uri) {
+                    state
+                } else {
+                    state.copy(selectedImageThumbnail = thumb, isLoadingThumbnail = false)
+                }
+            }
+        }
+    }
+
+    fun parseText() {
+        val rawText = localState.value.textInput.trim()
+        if (rawText.isEmpty()) {
+            localState.update { it.copy(errorMessage = "请先输入一句话账单描述，例如「午饭牛肉面 32，打车 18」") }
+            return
+        }
+        val profile = aiProfilesFlow.value.config.resolveTextProfile()
+        if (profile == null) {
+            localState.update { it.copy(errorMessage = "尚未配置 AI 模型，请先前往「设置 → AI 模型配置」添加") }
+            return
+        }
+
+        val mySeq = acquireParsingLock() ?: return
+
+        activeParseJob = viewModelScope.launch {
+            try {
+                val allExpenses = allExpenseCategoriesFlow.value
+                val allIncomes = allIncomeCategoriesFlow.value
+                val activeExpenses = allExpenses.filter { !it.isArchived }
+                val activeIncomes = allIncomes.filter { !it.isArchived }
+                val today = currentLocalDate()
+
+                val messages = aiRecordParser.buildTextMessages(
+                    userText = rawText,
+                    activeExpenseCategories = activeExpenses,
+                    activeIncomeCategories = activeIncomes,
+                    today = today,
+                )
+                when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
+                    is AiClientResult.Failure -> {
+                        if (parseSeq == mySeq) {
+                            localState.update { it.copy(isParsing = false, errorMessage = result.userMessage) }
+                        }
+                    }
+                    is AiClientResult.Success -> {
+                        if (parseSeq == mySeq) {
+                            handleParseResponse(
+                                content = result.content,
+                                source = TransactionSource.AI_TEXT,
+                                rawContent = rawText,
+                                allExpenses = allExpenses,
+                                allIncomes = allIncomes,
+                                today = today,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false) }
+                }
+                throw e
+            } finally {
+                if (parseSeq == mySeq) {
+                    activeParseJob = null
+                }
+            }
+        }
+    }
+
+    fun parseScreenshot() {
+        val uri = localState.value.selectedImageUri
+        if (uri == null) {
+            localState.update { it.copy(errorMessage = "请先从相册选择一张账单或支付截图") }
+            return
+        }
+        val profile = aiProfilesFlow.value.config.resolveVisionProfile()
+        if (profile == null) {
+            val hint = if (aiProfilesFlow.value.config.profiles.isEmpty()) {
+                "尚未配置 AI 模型，请先前往「设置 → AI 模型配置」添加支持识图的模型"
+            } else {
+                "当前默认模型未开启识图能力且未指定识图专用模型，请前往「设置 → AI 模型配置」调整"
+            }
+            localState.update { it.copy(errorMessage = hint) }
+            return
+        }
+
+        val mySeq = acquireParsingLock() ?: return
+
+        val optionalHint = localState.value.imageHintInput
+        activeParseJob = viewModelScope.launch {
+            try {
+                val processed = when (val proc = screenshotProcessor.processUri(uri)) {
+                    is ScreenshotProcessResult.Success -> proc.screenshot
+                    is ScreenshotProcessResult.Failure -> {
+                        if (parseSeq == mySeq) {
+                            localState.update { it.copy(isParsing = false, errorMessage = proc.userMessage) }
+                        }
+                        return@launch
+                    }
+                }
+
+                val allExpenses = allExpenseCategoriesFlow.value
+                val allIncomes = allIncomeCategoriesFlow.value
+                val activeExpenses = allExpenses.filter { !it.isArchived }
+                val activeIncomes = allIncomes.filter { !it.isArchived }
+                val today = currentLocalDate()
+
+                val messages = aiRecordParser.buildImageMessages(
+                    imageDataUri = processed.base64DataUri,
+                    optionalHint = optionalHint,
+                    activeExpenseCategories = activeExpenses,
+                    activeIncomeCategories = activeIncomes,
+                    today = today,
+                )
+                when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
+                    is AiClientResult.Failure -> {
+                        if (parseSeq == mySeq) {
+                            localState.update { it.copy(isParsing = false, errorMessage = result.userMessage) }
+                        }
+                    }
+                    is AiClientResult.Success -> {
+                        if (parseSeq == mySeq) {
+                            handleParseResponse(
+                                content = result.content,
+                                source = TransactionSource.AI_IMAGE,
+                                rawContent = null, // Contract: AI_IMAGE NEVER stores base64 in rawContent
+                                allExpenses = allExpenses,
+                                allIncomes = allIncomes,
+                                today = today,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false) }
+                }
+                throw e
+            } finally {
+                if (parseSeq == mySeq) {
+                    activeParseJob = null
+                }
+            }
+        }
+    }
+
+    fun cancelParsing() {
+        parseSeq++
+        activeParseJob?.cancel()
+        activeParseJob = null
+        localState.update { it.copy(isParsing = false, inlineNotice = "已取消本次 AI 解析") }
+    }
+
+    fun clearDrafts() {
+        localState.update { it.copy(drafts = emptyList(), errorMessage = null, inlineNotice = null) }
+    }
+
+    fun updateDraftType(draftKey: String, newType: TransactionType) {
+        val activePool = if (newType == TransactionType.INCOME) {
+            allIncomeCategoriesFlow.value.filter { !it.isArchived }
+        } else {
+            allExpenseCategoriesFlow.value.filter { !it.isArchived }
+        }
+        val fallbackCatId = activePool.firstOrNull()?.id ?: return
+
+        updateDraft(draftKey) { draft ->
+            if (draft.type == newType) {
+                draft
+            } else {
+                draft.copy(
+                    type = newType,
+                    categoryId = fallbackCatId,
+                    categorySuggestion = null, // Clear cross-type suggestion to prevent mismatch
+                )
+            }
+        }
+    }
+
+    fun updateDraftAmount(draftKey: String, rawAmount: String) {
+        // Allow digits and at most one decimal dot while typing
+        val filtered = buildString {
+            var seenDot = false
+            for (ch in rawAmount) {
+                if (ch.isDigit()) {
+                    append(ch)
+                } else if (ch == '.' && !seenDot) {
+                    seenDot = true
+                    append(ch)
+                }
+            }
+        }.take(12)
+        updateDraft(draftKey) { it.copy(amountInput = filtered) }
+    }
+
+    fun updateDraftCategory(draftKey: String, categoryId: Long) {
+        updateDraft(draftKey) { it.copy(categoryId = categoryId, categorySuggestion = null) }
+    }
+
+    fun updateDraftDate(draftKey: String, date: LocalDate) {
+        updateDraft(draftKey) { it.copy(date = date) }
+    }
+
+    fun updateDraftNote(draftKey: String, note: String) {
+        updateDraft(draftKey) { it.copy(note = note.take(120)) }
+    }
+
+    fun toggleDraftTag(draftKey: String, tagId: Long) {
+        updateDraft(draftKey) { draft ->
+            val next = if (tagId in draft.selectedTagIds) {
+                draft.selectedTagIds - tagId
+            } else {
+                draft.selectedTagIds + tagId
+            }
+            draft.copy(selectedTagIds = next)
+        }
+    }
+
+    fun createAndSelectTagForDraft(
+        draftKey: String,
+        rawTagName: String,
+        onError: (String) -> Unit,
+        onDone: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            when (val res = tagRepository.createTag(rawTagName)) {
+                is TagMutationResult.Success -> {
+                    updateDraft(draftKey) { it.copy(selectedTagIds = it.selectedTagIds + res.tag.id) }
+                    onDone()
+                }
+                is TagMutationResult.AlreadyExists -> {
+                    updateDraft(draftKey) { it.copy(selectedTagIds = it.selectedTagIds + res.existing.id) }
+                    onDone()
+                }
+                TagMutationResult.BlankName -> onError("标签名称不能为空")
+                TagMutationResult.NotFound -> onError("标签保存失败")
+            }
+        }
+    }
+
+    fun removeDraft(draftKey: String) {
+        localState.update { state ->
+            state.copy(
+                drafts = state.drafts.filterNot { it.draftKey == draftKey },
+                errorMessage = null,
+            )
+        }
+    }
+
+    /**
+     * Opt-in adoption of AI's suggested new category (or restoring a matching archived category).
+     * Backfills all drafts in the current batch matching BOTH `type` and the same suggestion.
+     */
+    fun adoptCategorySuggestion(draftKey: String) {
+        val targetDraft = localState.value.drafts.firstOrNull { it.draftKey == draftKey } ?: return
+        val suggestion = targetDraft.categorySuggestion ?: return
+        val draftType = targetDraft.type
+
+        viewModelScope.launch {
+            val resolvedCategoryId: Long? = when (suggestion) {
+                is CategorySuggestion.RestoreArchived -> {
+                    when (categoryRepository.restoreCategory(suggestion.category.id)) {
+                        RestoreCategoryResult.Success -> suggestion.category.id
+                        RestoreCategoryResult.NotFound -> null
+                    }
+                }
+                is CategorySuggestion.CreateNew -> {
+                    val iconKey = if (draftType == TransactionType.INCOME) "other_income" else "other_expense"
+                    when (
+                        val created = categoryRepository.createCategory(
+                            type = draftType,
+                            rawName = suggestion.suggestedName,
+                            iconKey = iconKey,
+                            colorArgb = CategoryRepository.DEFAULT_CATEGORY_COLOR_ARGB,
+                        )
+                    ) {
+                        is CreateCategoryResult.Success -> created.category.id
+                        is CreateCategoryResult.AlreadyExists -> created.existing.id
+                        is CreateCategoryResult.ArchivedConflict -> {
+                            categoryRepository.restoreCategory(created.existing.id)
+                            created.existing.id
+                        }
+                        CreateCategoryResult.BlankName -> null
+                    }
+                }
+            }
+
+            if (resolvedCategoryId == null) {
+                localState.update { it.copy(errorMessage = "采纳建议分类失败，请手动选择分类") }
+                return@launch
+            }
+
+            localState.update { state ->
+                val updatedDrafts = state.drafts.map { item ->
+                    if (item.type == draftType && item.categorySuggestion == suggestion) {
+                        item.copy(categoryId = resolvedCategoryId, categorySuggestion = null)
+                    } else {
+                        item
+                    }
+                }
+                val label = when (suggestion) {
+                    is CategorySuggestion.CreateNew -> "已新建并选用分类「${suggestion.suggestedName}」"
+                    is CategorySuggestion.RestoreArchived -> "已恢复并选用分类「${suggestion.category.name}」"
+                }
+                state.copy(drafts = updatedDrafts, inlineNotice = label, errorMessage = null)
+            }
+        }
+    }
+
+    /**
+     * Atomically commits all editable drafts into Room inside a single transaction.
+     * Never writes silently; invoked strictly on user tapping 「确认入账」.
+     */
+    fun commitAllDrafts(
+        onCommitted: (count: Int, latestMonth: YearMonth) -> Unit,
+    ) {
+        val currentDrafts = localState.value.drafts
+        if (currentDrafts.isEmpty()) return
+
+        // Validate every draft amount before acquiring commit lock
+        val validatedAmounts = mutableListOf<Long>()
+        currentDrafts.forEachIndexed { idx, draft ->
+            val cents = draft.parsedAmountCents
+            if (cents == null) {
+                localState.update {
+                    it.copy(errorMessage = "第 ${idx + 1} 笔草稿金额无效（需大于 ¥0.00 且最多两位小数）")
+                }
+                return
+            }
+            validatedAmounts.add(cents)
+        }
+
+        var acquired = false
+        localState.update { state ->
+            if (state.isCommitting || state.isParsing) {
+                state
+            } else {
+                acquired = true
+                state.copy(isCommitting = true, errorMessage = null)
+            }
+        }
+        if (!acquired) return
+
+        viewModelScope.launch {
+            try {
+                // Materialize any AI-suggested tags that don't exist yet
+                val existingTagsByLower = allTagsFlow.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
+                val batchDrafts = currentDrafts.mapIndexed { idx, draft ->
+                    val resolvedTags = draft.selectedTagIds.toMutableSet()
+                    for (tagName in draft.suggestedNewTagNames) {
+                        val lower = tagName.trim().lowercase()
+                        val existing = existingTagsByLower[lower]
+                        if (existing != null) {
+                            resolvedTags.add(existing.id)
+                        } else {
+                            when (val created = tagRepository.createTag(tagName)) {
+                                is TagMutationResult.Success -> {
+                                    existingTagsByLower[lower] = created.tag
+                                    resolvedTags.add(created.tag.id)
+                                }
+                                is TagMutationResult.AlreadyExists -> {
+                                    existingTagsByLower[lower] = created.existing
+                                    resolvedTags.add(created.existing.id)
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+
+                    val occurredAt = if (draft.time != null) {
+                        draft.date.atTime(draft.time).atZone(zoneId).toInstant().toEpochMilli()
+                    } else {
+                        LedgerDateTimeHelper.combineDateWithReferenceTime(
+                            date = draft.date,
+                            referenceInstant = clock.instant(),
+                            zoneId = zoneId,
+                        )
+                    }
+
+                    NewTransactionDraft(
+                        amountCents = validatedAmounts[idx],
+                        type = draft.type,
+                        categoryId = draft.categoryId,
+                        note = draft.note.trim().take(120),
+                        occurredAt = occurredAt,
+                        tagIds = resolvedTags,
+                        source = draft.source,
+                        rawContent = if (draft.source == TransactionSource.AI_IMAGE) null else draft.rawContent,
+                    )
+                }
+
+                when (val batchResult = transactionRepository.createTransactionsBatch(batchDrafts)) {
+                    is SaveBatchResult.Success -> {
+                        val latestOccurredAt = batchDrafts.maxOf { it.occurredAt }
+                        val latestMonth = LedgerDateTimeHelper.epochMillisToYearMonth(latestOccurredAt, zoneId)
+                        val committedCount = batchResult.transactionIds.size
+                        localState.update {
+                            it.copy(
+                                isCommitting = false,
+                                drafts = emptyList(),
+                                textInput = if (it.inputMode == AiRecordInputMode.TEXT) "" else it.textInput,
+                                selectedImageUri = if (it.inputMode == AiRecordInputMode.IMAGE) null else it.selectedImageUri,
+                                selectedImageThumbnail = if (it.inputMode == AiRecordInputMode.IMAGE) null else it.selectedImageThumbnail,
+                                imageHintInput = if (it.inputMode == AiRecordInputMode.IMAGE) "" else it.imageHintInput,
+                                errorMessage = null,
+                                inlineNotice = null,
+                            )
+                        }
+                        onCommitted(committedCount, latestMonth)
+                    }
+                    SaveBatchResult.EmptyBatch -> {
+                        localState.update { it.copy(isCommitting = false, errorMessage = "没有可入账的草稿") }
+                    }
+                    is SaveBatchResult.Failure -> {
+                        val reasonText = when (batchResult.reason) {
+                            SaveTransactionResult.InvalidAmount -> "金额无效"
+                            SaveTransactionResult.CategoryNotFound -> "所选分类不存在"
+                            SaveTransactionResult.CategoryTypeMismatch -> "分类与收支类型不匹配"
+                            SaveTransactionResult.CategoryArchived -> "所选分类已归档，请改选其他分类"
+                            SaveTransactionResult.DuplicateExternalId -> "存在重复流水标识"
+                            else -> "入账校验失败"
+                        }
+                        localState.update {
+                            it.copy(
+                                isCommitting = false,
+                                errorMessage = "第 ${batchResult.failedIndex + 1} 笔校验失败：$reasonText（整批已安全回滚）",
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                localState.update { it.copy(isCommitting = false) }
+                throw e
+            } catch (_: Throwable) {
+                localState.update { it.copy(isCommitting = false, errorMessage = "入账保存失败，请重试") }
+            }
+        }
+    }
+
+    private fun acquireParsingLock(): Long? {
+        var acquired = false
+        localState.update { state ->
+            if (state.isParsing || state.isCommitting) {
+                state
+            } else {
+                acquired = true
+                state.copy(isParsing = true, errorMessage = null, inlineNotice = null)
+            }
+        }
+        return if (acquired) ++parseSeq else null
+    }
+
+    private fun handleParseResponse(
+        content: String,
+        source: TransactionSource,
+        rawContent: String?,
+        allExpenses: List<Category>,
+        allIncomes: List<Category>,
+        today: LocalDate,
+    ) {
+        when (val parsed = aiRecordParser.parse(content, allExpenses, allIncomes, today)) {
+            is AiParseResult.Failure -> {
+                localState.update { it.copy(isParsing = false, errorMessage = parsed.userMessage) }
+            }
+            is AiParseResult.Success -> {
+                val existingTagsByLower = allTagsFlow.value.associateBy { it.name.trim().lowercase() }
+                val editable = parsed.drafts.map { draft ->
+                    toEditableDraft(draft, source, rawContent, existingTagsByLower)
+                }
+                localState.update {
+                    it.copy(
+                        isParsing = false,
+                        drafts = editable,
+                        errorMessage = null,
+                        inlineNotice = "已解析 ${editable.size} 笔草稿，请核对后点击确认入账",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun toEditableDraft(
+        parsed: AiParsedRecordDraft,
+        source: TransactionSource,
+        rawContent: String?,
+        existingTagsByLower: Map<String, Tag>,
+    ): EditableAiDraft {
+        val matchedIds = mutableSetOf<Long>()
+        val newNames = mutableListOf<String>()
+        for (tagName in parsed.suggestedTags) {
+            val found = existingTagsByLower[tagName.trim().lowercase()]
+            if (found != null) {
+                matchedIds.add(found.id)
+            } else {
+                newNames.add(tagName)
+            }
+        }
+        return EditableAiDraft(
+            draftKey = parsed.draftKey,
+            type = parsed.type,
+            amountInput = AmountInputReducer.fromCents(parsed.amountCents),
+            categoryId = parsed.categoryId,
+            date = parsed.date,
+            time = parsed.time,
+            note = parsed.note,
+            selectedTagIds = matchedIds,
+            suggestedNewTagNames = newNames,
+            categorySuggestion = parsed.categorySuggestion,
+            source = source,
+            rawContent = if (source == TransactionSource.AI_IMAGE) null else rawContent,
+        )
+    }
+
+    private fun updateDraft(draftKey: String, transform: (EditableAiDraft) -> EditableAiDraft) {
+        localState.update { state ->
+            state.copy(
+                drafts = state.drafts.map { if (it.draftKey == draftKey) transform(it) else it },
+                errorMessage = null,
+            )
+        }
+    }
+}
