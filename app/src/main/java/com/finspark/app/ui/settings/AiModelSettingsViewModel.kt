@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.finspark.app.ai.client.AiClientResult
 import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.OpenAiCompatibleClient
+import com.finspark.app.data.local.prefs.AiChatMemoryConfig
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiProfilesConfig
 import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
+import com.finspark.app.data.repository.AiRepository
 import java.time.Clock
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -96,6 +98,7 @@ data class ProfileTestStatus(
 
 data class AiModelSettingsUiState(
     val config: AiProfilesConfig = AiProfilesConfig(),
+    val chatMemoryConfig: AiChatMemoryConfig = AiChatMemoryConfig(),
     val showDecryptionResetNotice: Boolean = false,
     val editorForm: AiProfileFormState? = null,
     val profileTestStatuses: Map<String, ProfileTestStatus> = emptyMap(),
@@ -114,6 +117,7 @@ class AiModelSettingsViewModel(
     private val encryptedSettingsStore: EncryptedSettingsStore,
     private val openAiCompatibleClient: OpenAiCompatibleClient,
     private val clock: Clock,
+    private val aiRepository: AiRepository? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AiSettingsLocalState())
@@ -125,13 +129,17 @@ class AiModelSettingsViewModel(
     private val cardTestSeqs = mutableMapOf<String, Long>()
 
     private val profilesFlow = encryptedSettingsStore.observeAiProfiles()
+    private val chatMemoryConfigFlow = aiRepository?.observeChatMemoryConfig()
+        ?: encryptedSettingsStore.observeAiChatMemoryConfig()
 
     val uiState: StateFlow<AiModelSettingsUiState> = combine(
         profilesFlow,
+        chatMemoryConfigFlow,
         localState,
-    ) { storeState, local ->
+    ) { storeState, memCfg, local ->
         AiModelSettingsUiState(
             config = storeState.config,
+            chatMemoryConfig = memCfg,
             showDecryptionResetNotice = storeState.wasClearedDueToDecryptionFailure || storeState.isCorrupted,
             editorForm = local.editorForm,
             profileTestStatuses = local.profileTestStatuses,
@@ -156,6 +164,30 @@ class AiModelSettingsViewModel(
 
     fun clearFeedback() {
         localState.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    fun updateChatMemoryConfig(maxSavedMessages: Int, contextWindowMessages: Int) {
+        viewModelScope.launch {
+            val saved = if (aiRepository != null) {
+                aiRepository.updateChatMemoryConfig(
+                    maxSavedMessages = maxSavedMessages,
+                    contextWindowMessages = contextWindowMessages,
+                )
+            } else {
+                encryptedSettingsStore.saveAiChatMemoryConfig(
+                    AiChatMemoryConfig(
+                        maxSavedMessages = maxSavedMessages,
+                        contextWindowMessages = contextWindowMessages,
+                    ),
+                )
+            }
+            localState.update {
+                it.copy(
+                    statusMessage = "已更新对话记忆配置：保留 ${saved.maxSavedMessages} 条，携带上下文 ${saved.contextWindowMessages} 条",
+                    errorMessage = null,
+                )
+            }
+        }
     }
 
     fun openAddProfileDialog(preset: AiModelPreset = AiModelPreset.OPENAI) {

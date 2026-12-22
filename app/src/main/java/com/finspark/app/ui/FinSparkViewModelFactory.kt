@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.finspark.app.FinSparkApp
+import com.finspark.app.ui.ai.AiChatViewModel
+import com.finspark.app.ui.ai.AiInsightsViewModel
 import com.finspark.app.ui.ai.AiRecordViewModel
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordViewModel
@@ -66,6 +68,7 @@ object FinSparkViewModelFactory {
                 encryptedSettingsStore = container.encryptedSettingsStore,
                 openAiCompatibleClient = container.openAiCompatibleClient,
                 clock = container.clock,
+                aiRepository = container.aiRepository,
             )
         }
         initializer {
@@ -78,6 +81,31 @@ object FinSparkViewModelFactory {
                 categoryRepository = container.categoryRepository,
                 tagRepository = container.tagRepository,
                 transactionRepository = container.transactionRepository,
+                clock = container.clock,
+                zoneId = container.zoneId,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            AiChatViewModel(
+                aiRepository = container.aiRepository,
+                encryptedSettingsStore = container.encryptedSettingsStore,
+                openAiCompatibleClient = container.openAiCompatibleClient,
+                ledgerToolExecutor = container.ledgerToolExecutor,
+                aiMutationEngine = container.aiMutationEngine,
+                clock = container.clock,
+                zoneId = container.zoneId,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            AiInsightsViewModel(
+                transactionRepository = container.transactionRepository,
+                aiRepository = container.aiRepository,
+                encryptedSettingsStore = container.encryptedSettingsStore,
+                openAiCompatibleClient = container.openAiCompatibleClient,
+                spendingPatternAnalyzer = container.spendingPatternAnalyzer,
+                reportPromptBuilder = container.aiReportPromptBuilder,
                 clock = container.clock,
                 zoneId = container.zoneId,
             )
