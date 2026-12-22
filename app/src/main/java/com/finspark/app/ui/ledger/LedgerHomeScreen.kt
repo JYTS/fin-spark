@@ -168,7 +168,7 @@ private fun MonthHeaderBar(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "${stringResource(R.string.brand_cn_name)} · ${stringResource(R.string.app_name)}",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

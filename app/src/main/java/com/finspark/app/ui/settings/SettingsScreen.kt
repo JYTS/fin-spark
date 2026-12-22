@@ -132,7 +132,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "${stringResource(R.string.brand_cn_name)} · ${stringResource(R.string.app_name)}",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,

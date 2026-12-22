@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FinSpark</string>
-    <string name="brand_cn_name">溯流</string>
-    <string name="app_subtitle">溯流 · FinSpark 本地优先 AI 记账</string>
+    <string name="ai_hub_title">Spark AI</string>
+    <string name="app_subtitle">本地优先 AI 记账</string>
     <string name="tab_ledger">流水</string>
     <string name="tab_stats">统计</string>
     <string name="tab_ai">AI</string>

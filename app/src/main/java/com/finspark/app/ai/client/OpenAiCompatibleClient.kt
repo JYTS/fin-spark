@@ -685,7 +685,11 @@ class OpenAiCompatibleClient internal constructor(
             val fnObj = obj["function"] as? JsonObject ?: return@mapNotNull null
             val name = (fnObj["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
-            val args = (fnObj["arguments"] as? JsonPrimitive)?.contentOrNull ?: "{}"
+            val args = when (val rawArgs = fnObj["arguments"]) {
+                is JsonPrimitive -> rawArgs.contentOrNull?.trim()?.ifEmpty { "{}" } ?: "{}"
+                is JsonObject -> json.encodeToString(JsonObject.serializer(), rawArgs)
+                else -> "{}"
+            }
             AiToolCall(id = id, name = name, argumentsJson = args)
         }
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CancellationException
@@ -113,6 +114,30 @@ data class AiProfilesState(
     val isCorrupted: Boolean = false,
     val wasClearedDueToDecryptionFailure: Boolean = false,
 )
+
+data class AiChatMemoryConfig(
+    val maxSavedMessages: Int = DEFAULT_MAX_SAVED_MESSAGES,
+    val contextWindowMessages: Int = DEFAULT_CONTEXT_WINDOW_MESSAGES,
+) {
+    fun normalized(): AiChatMemoryConfig {
+        val clampedSaved = maxSavedMessages.coerceIn(MIN_SAVED_MESSAGES, MAX_SAVED_MESSAGES)
+        val maxContext = minOf(MAX_CONTEXT_WINDOW_MESSAGES, clampedSaved)
+        val clampedContext = contextWindowMessages.coerceIn(MIN_CONTEXT_WINDOW_MESSAGES, maxContext)
+        return AiChatMemoryConfig(
+            maxSavedMessages = clampedSaved,
+            contextWindowMessages = clampedContext,
+        )
+    }
+
+    companion object {
+        const val DEFAULT_MAX_SAVED_MESSAGES: Int = 20
+        const val DEFAULT_CONTEXT_WINDOW_MESSAGES: Int = 10
+        const val MIN_SAVED_MESSAGES: Int = 4
+        const val MAX_SAVED_MESSAGES: Int = 100
+        const val MIN_CONTEXT_WINDOW_MESSAGES: Int = 0
+        const val MAX_CONTEXT_WINDOW_MESSAGES: Int = 50
+    }
+}
 
 /**
  * Encrypted local configuration store using Jetpack DataStore + Google Tink AES256_GCM.
@@ -405,6 +430,34 @@ class EncryptedSettingsStore(
         aiClearedNoticeFlow.value = false
     }
 
+    // region AI Chat Memory Config (non-sensitive preferences)
+
+    fun observeAiChatMemoryConfig(): Flow<AiChatMemoryConfig> =
+        dataStore.data.map { prefs -> decodeAiChatMemoryConfig(prefs) }
+
+    suspend fun getAiChatMemoryConfig(): AiChatMemoryConfig =
+        observeAiChatMemoryConfig().first()
+
+    suspend fun saveAiChatMemoryConfig(config: AiChatMemoryConfig): AiChatMemoryConfig {
+        val normalized = config.normalized()
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_CHAT_MAX_SAVED] = normalized.maxSavedMessages
+            prefs[KEY_AI_CHAT_CONTEXT_WINDOW] = normalized.contextWindowMessages
+        }
+        return normalized
+    }
+
+    private fun decodeAiChatMemoryConfig(prefs: Preferences): AiChatMemoryConfig {
+        val saved = prefs[KEY_AI_CHAT_MAX_SAVED] ?: AiChatMemoryConfig.DEFAULT_MAX_SAVED_MESSAGES
+        val window = prefs[KEY_AI_CHAT_CONTEXT_WINDOW] ?: AiChatMemoryConfig.DEFAULT_CONTEXT_WINDOW_MESSAGES
+        return AiChatMemoryConfig(
+            maxSavedMessages = saved,
+            contextWindowMessages = window,
+        ).normalized()
+    }
+
+    // endregion
+
     private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
         val list = config.profiles
         if (list.isEmpty()) return AiProfilesConfig()
@@ -458,6 +511,8 @@ class EncryptedSettingsStore(
         const val DATASTORE_NAME: String = "finspark_encrypted_settings"
         internal val KEY_WEBDAV_CONFIG_ENC = stringPreferencesKey("webdav_config_enc_v1")
         internal val KEY_AI_PROFILES_ENC = stringPreferencesKey("ai_profiles_enc_v1")
+        internal val KEY_AI_CHAT_MAX_SAVED = intPreferencesKey("ai_chat_max_saved_v1")
+        internal val KEY_AI_CHAT_CONTEXT_WINDOW = intPreferencesKey("ai_chat_context_window_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
         private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }

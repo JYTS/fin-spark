@@ -40,6 +40,12 @@ interface CategoryDao {
     )
     fun observeAllWithUsageByType(type: String): Flow<List<CategoryWithUsageTuple>>
 
+    @Query("SELECT * FROM categories ORDER BY type ASC, isArchived ASC, sortOrder ASC, id ASC")
+    suspend fun getAllOnce(): List<CategoryEntity>
+
+    @Query("SELECT * FROM categories WHERE type = :type ORDER BY isArchived ASC, sortOrder ASC, id ASC")
+    suspend fun getByTypeOnce(type: String): List<CategoryEntity>
+
     @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): CategoryEntity?
 
@@ -70,17 +76,33 @@ interface TagDao {
     @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE ASC, id ASC")
     fun observeAll(): Flow<List<TagEntity>>
 
+    @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE ASC, id ASC")
+    suspend fun getAllOnce(): List<TagEntity>
+
     @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): TagEntity?
 
     @Query("SELECT * FROM tags WHERE name = :name LIMIT 1")
     suspend fun getByName(name: String): TagEntity?
 
+    @Query(
+        """
+        SELECT * FROM tags
+        WHERE LOWER(name) = LOWER(:name)
+        ORDER BY CASE WHEN name = :name THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+        """,
+    )
+    suspend fun getByNameIgnoreCase(name: String): TagEntity?
+
     @Query("SELECT id FROM tags WHERE id IN (:ids)")
     suspend fun getExistingIds(ids: List<Long>): List<Long>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: TagEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertWithExplicitId(entity: TagEntity): Long
 
     @Query("UPDATE tags SET name = :name WHERE id = :id")
     suspend fun updateName(id: Long, name: String): Int
@@ -105,17 +127,40 @@ interface TransactionDao {
     ): Flow<List<TransactionWithDetails>>
 
     @Transaction
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE occurredAt >= :startInclusive AND occurredAt < :endExclusive
+        ORDER BY occurredAt DESC, id DESC
+        """,
+    )
+    suspend fun getByOccurredAtRangeOnce(
+        startInclusive: Long,
+        endExclusive: Long,
+    ): List<TransactionWithDetails>
+
+    @Transaction
+    @Query("SELECT * FROM transactions WHERE id IN (:ids)")
+    suspend fun getWithDetailsByIds(ids: List<Long>): List<TransactionWithDetails>
+
+    @Transaction
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getWithDetailsById(id: Long): TransactionWithDetails?
 
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getEntityById(id: Long): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE externalId = :externalId LIMIT 1")
+    suspend fun getEntityByExternalId(externalId: String): TransactionEntity?
+
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
     suspend fun countByCategoryId(categoryId: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: TransactionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertWithExplicitId(entity: TransactionEntity): Long
 
     @Update
     suspend fun update(entity: TransactionEntity): Int
@@ -128,4 +173,93 @@ interface TransactionDao {
 
     @Query("DELETE FROM transaction_tags WHERE transactionId = :transactionId")
     suspend fun deleteTransactionTags(transactionId: Long)
+
+    @Query("DELETE FROM transaction_tags WHERE tagId = :tagId AND transactionId IN (:transactionIds)")
+    suspend fun deleteTransactionTagForTransactions(
+        transactionIds: List<Long>,
+        tagId: Long,
+    )
+
+    @Query("SELECT transactionId FROM transaction_tags WHERE tagId = :tagId ORDER BY transactionId ASC")
+    suspend fun getTransactionIdsByTagId(tagId: Long): List<Long>
+
+    @Query("SELECT tagId FROM transaction_tags WHERE transactionId = :transactionId ORDER BY tagId ASC")
+    suspend fun getTagIdsByTransactionId(transactionId: Long): List<Long>
+}
+
+@Dao
+interface AiChatDao {
+    @Query(
+        """
+        SELECT * FROM ai_chat_messages
+        WHERE sessionId = :sessionId
+        ORDER BY createdAt ASC, id ASC
+        """,
+    )
+    fun observeSessionMessages(sessionId: String): Flow<List<AiChatMessageEntity>>
+
+    @Query(
+        """
+        SELECT * FROM ai_chat_messages
+        WHERE sessionId = :sessionId
+        ORDER BY createdAt DESC, id DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentMessagesDesc(sessionId: String, limit: Int): List<AiChatMessageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(entity: AiChatMessageEntity): Long
+
+    @Query(
+        """
+        DELETE FROM ai_chat_messages
+        WHERE sessionId = :sessionId
+          AND id NOT IN (
+              SELECT id FROM ai_chat_messages
+              WHERE sessionId = :sessionId
+              ORDER BY createdAt DESC, id DESC
+              LIMIT :keepCount
+          )
+        """,
+    )
+    suspend fun deleteOlderThanLatest(sessionId: String, keepCount: Int): Int
+
+    @Query("DELETE FROM ai_chat_messages WHERE sessionId = :sessionId")
+    suspend fun clearSession(sessionId: String): Int
+}
+
+@Dao
+interface AiReportDao {
+    @Query(
+        """
+        SELECT * FROM ai_reports
+        WHERE reportType = :reportType AND periodStart = :periodStart AND periodEnd = :periodEnd
+        LIMIT 1
+        """,
+    )
+    fun observeReport(
+        reportType: String,
+        periodStart: Long,
+        periodEnd: Long,
+    ): Flow<AiReportEntity?>
+
+    @Query(
+        """
+        SELECT * FROM ai_reports
+        WHERE reportType = :reportType AND periodStart = :periodStart AND periodEnd = :periodEnd
+        LIMIT 1
+        """,
+    )
+    suspend fun getReport(
+        reportType: String,
+        periodStart: Long,
+        periodEnd: Long,
+    ): AiReportEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(entity: AiReportEntity): Long
+
+    @Update
+    suspend fun update(entity: AiReportEntity): Int
 }

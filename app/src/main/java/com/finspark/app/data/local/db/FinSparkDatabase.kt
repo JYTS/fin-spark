@@ -22,6 +22,8 @@ abstract class FinSparkDatabase : RoomDatabase() {
     abstract fun tagDao(): TagDao
     abstract fun transactionDao(): TransactionDao
     abstract fun backupDao(): BackupDao
+    abstract fun aiChatDao(): AiChatDao
+    abstract fun aiReportDao(): AiReportDao
 
     companion object {
         const val DATABASE_NAME: String = "finspark.db"
