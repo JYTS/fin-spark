@@ -9,9 +9,9 @@
 ## 1. 当前快照
 
 - **当前阶段**：Phase 1 — **M2 已完成实现、单测与复审收口**，待确认后进入 **M3**
-- **当前状态**：Tink (`AES256_GCM` + Android Keystore) + DataStore 加密配置底座、JSON 全量导出/事务恢复、UTF-8 BOM CSV 导出、HTTPS WebDAV 快照同步（`MKCOL`/`PUT`/`PROPFIND`+`XmlPullParser`/`GET` + 空库拦截）、Stats 统计页（Vico `3.0.3` 趋势折线图 + Compose 分类水平占比条 + 点击下钻编辑）均已完成
+- **当前状态**：Tink (`AES256_GCM` + Android Keystore) + DataStore 加密配置底座、JSON 全量导出/事务恢复、UTF-8 BOM CSV 导出、HTTPS WebDAV 快照同步（`MKCOL`/`PUT`/`PROPFIND`+`XmlPullParser`/`GET` + 空库拦截）、Stats 统计页 v2（按周每日/按月自然周/按年每月 + 支出/收入/对比三段切换 + 顶部分类多选胶囊与展开面板 + 柔和矿物色阶带动态纵坐标柱状图 + 多选堆叠彩柱 + 选柱/选分类内联流水明细 + 一键横屏全屏）均已完成
 - **当前分支**：`main`（M0 `312a61e`、M1 + 直达日历优化 `05698fb` 已推送 `origin/main`；M2-A `ea07a39`/`7b5f797`、M2-B `23f2cf5`/`a593b8f`、M2-C `f266474`/`797635a` 及模拟器实测 Vico 视口自适应修复已闭环）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **36/36**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **37/37**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk`）
 
 ---
 
@@ -46,3 +46,4 @@
 | 2026-12-22 | 品牌与桌面命名 | 桌面启动名（`app_name`）固定为英文 `FinSpark`；应用内与文档中文名弃用「灵账」，统一改为 `溯流`。 |
 | 2026-12-22 | 日期选择交互简化 | 经 M1 实机验收反馈，移除「今天/昨天/日历」中转弹窗，改为点击日期胶囊一步直达系统日历 `DatePickerDialog`（`05698fb`）。 |
 | 2026-12-22 | Vico 版本对齐 `compileSdk 36.1` | 实测 `vico:compose-m3:3.4.0` 及其传递的 Compose `1.12.1` 强制要求 `compileSdk 37`，故锁定兼容 `compileSdk 36.1` 的 **`vico:compose-m3:3.0.3`**，配合 `tink-android:1.24.0`、`datastore-preferences:1.3.0`、`okhttp:4.12.0` 全通。 |
+| 2026-12-22 | 统计分析页 v2 交互升级 | 按用户验收反馈升级为：按周（直接写日期）/按月（ISO 自然周段）/按年（12月）；`支出/收入/对比` 可选三段切换（对比高对比绿收暖橙支 + 选柱联动总览）；顶部分类多选胶囊与展开面板；底部无抽屉智能切换内联明细；原生 Compose `StatsBarChart` 支持动态 `Long` 纵坐标、分档渐变、多选堆叠彩柱及真实横屏全屏。C9 自定义日期范围留待后续迭代。 |

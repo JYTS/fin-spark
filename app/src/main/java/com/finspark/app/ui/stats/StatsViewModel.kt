@@ -2,14 +2,17 @@ package com.finspark.app.ui.stats
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.TransactionRepository
-import com.finspark.app.domain.calculator.CategoryBreakdownItem
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsReport
+import com.finspark.app.domain.calculator.StatsViewMode
+import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.TransactionType
 import java.time.Clock
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,46 +28,57 @@ import kotlinx.coroutines.flow.update
 
 data class StatsUiState(
     val report: StatsReport,
-    val drillDownCategory: CategoryBreakdownItem? = null,
+    val commonCategories: List<Category> = emptyList(),
+    val allCategories: List<Category> = emptyList(),
     val isLoaded: Boolean = false,
 )
 
 private data class StatsQueryKey(
     val mode: StatsPeriodMode,
+    val selectedWeekStart: LocalDate,
     val selectedMonth: YearMonth,
     val selectedYear: Int,
 )
 
 private data class StatsControlState(
     val mode: StatsPeriodMode = StatsPeriodMode.MONTH,
+    val viewMode: StatsViewMode = StatsViewMode.EXPENSE,
+    val selectedWeekStart: LocalDate,
     val selectedMonth: YearMonth,
     val selectedYear: Int,
-    val selectedType: TransactionType = TransactionType.EXPENSE,
-    val drillDownCategoryId: Long? = null,
+    val selectedCategoryIds: Set<Long> = emptySet(),
+    val selectedBucketIndex: Int? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatsViewModel(
     private val transactionRepository: TransactionRepository,
-    clock: Clock,
+    private val categoryRepository: CategoryRepository,
+    private val clock: Clock,
     private val zoneId: ZoneId,
 ) : ViewModel() {
 
-    private val initialMonth = LedgerDateTimeHelper.epochMillisToYearMonth(clock.millis(), zoneId)
+    private val initialToday: LocalDate = LedgerDateTimeHelper.epochMillisToLocalDate(clock.millis(), zoneId)
+    private val initialWeekStart: LocalDate = StatsPeriodCalculator.weekStartMonday(initialToday)
+    private val initialMonth: YearMonth = YearMonth.from(initialToday)
 
     private val controlState = MutableStateFlow(
         StatsControlState(
+            mode = StatsPeriodMode.MONTH,
+            viewMode = StatsViewMode.EXPENSE,
+            selectedWeekStart = initialWeekStart,
             selectedMonth = initialMonth,
-            selectedYear = initialMonth.year,
+            selectedYear = initialToday.year,
         ),
     )
 
     private val transactionsFlow = controlState
-        .map { StatsQueryKey(it.mode, it.selectedMonth, it.selectedYear) }
+        .map { StatsQueryKey(it.mode, it.selectedWeekStart, it.selectedMonth, it.selectedYear) }
         .distinctUntilChanged()
         .flatMapLatest { key ->
-            val (start, endExclusive) = StatsPeriodCalculator.periodRangeMillis(
+            val (start, endExclusive) = StatsPeriodCalculator.combinedQueryRangeMillis(
                 mode = key.mode,
+                selectedWeekStart = key.selectedWeekStart,
                 selectedMonth = key.selectedMonth,
                 selectedYear = key.selectedYear,
                 zoneId = zoneId,
@@ -72,24 +86,65 @@ class StatsViewModel(
             transactionRepository.observeByRange(start, endExclusive)
         }
 
+    private val expenseCategoriesFlow = categoryRepository.observeAllByType(TransactionType.EXPENSE)
+    private val incomeCategoriesFlow = categoryRepository.observeAllByType(TransactionType.INCOME)
+
     val uiState: StateFlow<StatsUiState> = combine(
         controlState,
         transactionsFlow,
-    ) { control, txs ->
+        expenseCategoriesFlow,
+        incomeCategoriesFlow,
+    ) { control, txs, expenseCats, incomeCats ->
+        val today = LedgerDateTimeHelper.epochMillisToLocalDate(clock.millis(), zoneId)
+        val typeCats = if (control.viewMode == StatsViewMode.INCOME) incomeCats else expenseCats
+        val validCatIds = typeCats.mapTo(HashSet()) { it.id }
+        val sanitizedSelectedIds = if (control.viewMode == StatsViewMode.COMPARE) {
+            emptySet()
+        } else {
+            control.selectedCategoryIds.filterTo(LinkedHashSet()) { it in validCatIds }
+        }
+
         val report = StatsPeriodCalculator.buildStatsReport(
             mode = control.mode,
+            viewMode = control.viewMode,
+            selectedWeekStart = control.selectedWeekStart,
             selectedMonth = control.selectedMonth,
             selectedYear = control.selectedYear,
-            type = control.selectedType,
+            selectedCategoryIds = sanitizedSelectedIds,
+            selectedBucketIndex = control.selectedBucketIndex,
             transactions = txs,
             zoneId = zoneId,
+            today = today,
+            categoryNameById = typeCats.associate { it.id to it.name },
         )
-        val drillDown = control.drillDownCategoryId?.let { targetId ->
-            report.categoryBreakdown.firstOrNull { it.category.id == targetId }
+
+        // All selectable categories: active categories + any archived category present in this period's transactions
+        val periodCategoryIds = report.categoryBreakdown.mapTo(HashSet()) { it.category.id }
+        val selectableCategories = typeCats
+            .filter { !it.isArchived || it.id in periodCategoryIds || it.id in sanitizedSelectedIds }
+            .sortedWith(compareBy<Category> { it.isArchived }.thenBy { it.sortOrder }.thenBy { it.id })
+
+        // Common strip categories: top used in period first, topped up to 4 from active sortOrder,
+        // plus any actively selected category outside the top 4 so users always see their active chips.
+        val commonOrdered = LinkedHashMap<Long, Category>()
+        for (item in report.categoryBreakdown) {
+            if (commonOrdered.size >= COMMON_STRIP_COUNT) break
+            commonOrdered[item.category.id] = item.category
         }
+        for (cat in selectableCategories) {
+            if (commonOrdered.size >= COMMON_STRIP_COUNT) break
+            if (!cat.isArchived) commonOrdered.putIfAbsent(cat.id, cat)
+        }
+        for (cat in selectableCategories) {
+            if (cat.id in sanitizedSelectedIds) {
+                commonOrdered.putIfAbsent(cat.id, cat)
+            }
+        }
+
         StatsUiState(
             report = report,
-            drillDownCategory = drillDown,
+            commonCategories = commonOrdered.values.toList(),
+            allCategories = selectableCategories,
             isLoaded = true,
         )
     }.stateIn(
@@ -98,11 +153,15 @@ class StatsViewModel(
         initialValue = StatsUiState(
             report = StatsPeriodCalculator.buildStatsReport(
                 mode = StatsPeriodMode.MONTH,
+                viewMode = StatsViewMode.EXPENSE,
+                selectedWeekStart = initialWeekStart,
                 selectedMonth = initialMonth,
-                selectedYear = initialMonth.year,
-                type = TransactionType.EXPENSE,
+                selectedYear = initialToday.year,
+                selectedCategoryIds = emptySet(),
+                selectedBucketIndex = null,
                 transactions = emptyList(),
                 zoneId = zoneId,
+                today = initialToday,
             ),
             isLoaded = false,
         ),
@@ -113,30 +172,70 @@ class StatsViewModel(
             if (state.mode == mode) {
                 state
             } else {
-                val syncedYear = if (mode == StatsPeriodMode.YEAR) state.selectedMonth.year else state.selectedYear
+                val syncedYear = when (mode) {
+                    StatsPeriodMode.YEAR -> when (state.mode) {
+                        StatsPeriodMode.WEEK -> state.selectedWeekStart.year
+                        StatsPeriodMode.MONTH -> state.selectedMonth.year
+                        StatsPeriodMode.YEAR -> state.selectedYear
+                    }
+                    else -> state.selectedYear
+                }
+                val syncedMonth = when {
+                    mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.WEEK ->
+                        YearMonth.from(state.selectedWeekStart)
+                    mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.YEAR &&
+                        state.selectedMonth.year != state.selectedYear ->
+                        YearMonth.of(state.selectedYear, state.selectedMonth.monthValue)
+                    else -> state.selectedMonth
+                }
                 state.copy(
                     mode = mode,
+                    selectedMonth = syncedMonth,
                     selectedYear = syncedYear,
-                    drillDownCategoryId = null,
+                    selectedBucketIndex = null,
                 )
             }
         }
     }
 
-    fun selectType(type: TransactionType) {
-        controlState.update {
-            if (it.selectedType == type) it else it.copy(selectedType = type, drillDownCategoryId = null)
+    fun selectViewMode(viewMode: StatsViewMode) {
+        controlState.update { state ->
+            if (state.viewMode == viewMode) {
+                state
+            } else {
+                state.copy(
+                    viewMode = viewMode,
+                    selectedCategoryIds = emptySet(),
+                    selectedBucketIndex = null,
+                )
+            }
         }
     }
 
     fun previousPeriod() {
         controlState.update { state ->
             when (state.mode) {
+                StatsPeriodMode.WEEK -> {
+                    val prevWeek = state.selectedWeekStart.minusWeeks(1)
+                    state.copy(
+                        selectedWeekStart = prevWeek,
+                        selectedMonth = YearMonth.from(prevWeek),
+                        selectedYear = prevWeek.year,
+                        selectedBucketIndex = null,
+                    )
+                }
                 StatsPeriodMode.MONTH -> {
                     val prev = state.selectedMonth.minusMonths(1)
-                    state.copy(selectedMonth = prev, selectedYear = prev.year, drillDownCategoryId = null)
+                    state.copy(
+                        selectedMonth = prev,
+                        selectedYear = prev.year,
+                        selectedBucketIndex = null,
+                    )
                 }
-                StatsPeriodMode.YEAR -> state.copy(selectedYear = state.selectedYear - 1, drillDownCategoryId = null)
+                StatsPeriodMode.YEAR -> state.copy(
+                    selectedYear = state.selectedYear - 1,
+                    selectedBucketIndex = null,
+                )
             }
         }
     }
@@ -144,20 +243,69 @@ class StatsViewModel(
     fun nextPeriod() {
         controlState.update { state ->
             when (state.mode) {
+                StatsPeriodMode.WEEK -> {
+                    val nextWeek = state.selectedWeekStart.plusWeeks(1)
+                    state.copy(
+                        selectedWeekStart = nextWeek,
+                        selectedMonth = YearMonth.from(nextWeek),
+                        selectedYear = nextWeek.year,
+                        selectedBucketIndex = null,
+                    )
+                }
                 StatsPeriodMode.MONTH -> {
                     val next = state.selectedMonth.plusMonths(1)
-                    state.copy(selectedMonth = next, selectedYear = next.year, drillDownCategoryId = null)
+                    state.copy(
+                        selectedMonth = next,
+                        selectedYear = next.year,
+                        selectedBucketIndex = null,
+                    )
                 }
-                StatsPeriodMode.YEAR -> state.copy(selectedYear = state.selectedYear + 1, drillDownCategoryId = null)
+                StatsPeriodMode.YEAR -> state.copy(
+                    selectedYear = state.selectedYear + 1,
+                    selectedBucketIndex = null,
+                )
             }
         }
     }
 
-    fun openCategoryDrillDown(categoryId: Long) {
-        controlState.update { it.copy(drillDownCategoryId = categoryId) }
+    fun toggleCategoryFilter(categoryId: Long) {
+        controlState.update { state ->
+            if (state.viewMode == StatsViewMode.COMPARE) return@update state
+            val updated = if (categoryId in state.selectedCategoryIds) {
+                state.selectedCategoryIds - categoryId
+            } else {
+                state.selectedCategoryIds + categoryId
+            }
+            state.copy(selectedCategoryIds = updated)
+        }
     }
 
-    fun closeCategoryDrillDown() {
-        controlState.update { it.copy(drillDownCategoryId = null) }
+    fun selectSingleCategory(categoryId: Long) {
+        controlState.update { state ->
+            if (state.viewMode == StatsViewMode.COMPARE) return@update state
+            state.copy(
+                selectedCategoryIds = setOf(categoryId),
+                selectedBucketIndex = null,
+            )
+        }
+    }
+
+    fun clearCategoryFilters() {
+        controlState.update { it.copy(selectedCategoryIds = emptySet()) }
+    }
+
+    fun toggleBucketSelection(bucketIndex: Int) {
+        controlState.update { state ->
+            val next = if (state.selectedBucketIndex == bucketIndex) null else bucketIndex
+            state.copy(selectedBucketIndex = next)
+        }
+    }
+
+    fun clearBucketSelection() {
+        controlState.update { it.copy(selectedBucketIndex = null) }
+    }
+
+    companion object {
+        private const val COMMON_STRIP_COUNT = 4
     }
 }

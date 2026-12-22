@@ -42,6 +42,7 @@ object FinSparkViewModelFactory {
             val container = (this[APPLICATION_KEY] as FinSparkApp).container
             StatsViewModel(
                 transactionRepository = container.transactionRepository,
+                categoryRepository = container.categoryRepository,
                 clock = container.clock,
                 zoneId = container.zoneId,
             )

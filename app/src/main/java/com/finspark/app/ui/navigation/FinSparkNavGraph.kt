@@ -185,11 +185,14 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                     uiState = statsState,
                     zoneId = app.container.zoneId,
                     onSelectMode = statsViewModel::selectMode,
-                    onSelectType = statsViewModel::selectType,
+                    onSelectViewMode = statsViewModel::selectViewMode,
                     onPreviousPeriod = statsViewModel::previousPeriod,
                     onNextPeriod = statsViewModel::nextPeriod,
-                    onCategoryClick = statsViewModel::openCategoryDrillDown,
-                    onDismissDrillDown = statsViewModel::closeCategoryDrillDown,
+                    onToggleCategoryFilter = statsViewModel::toggleCategoryFilter,
+                    onSelectSingleCategory = statsViewModel::selectSingleCategory,
+                    onClearCategoryFilters = statsViewModel::clearCategoryFilters,
+                    onToggleBucket = statsViewModel::toggleBucketSelection,
+                    onClearBucket = statsViewModel::clearBucketSelection,
                     onTransactionClick = { tx ->
                         quickRecordViewModel.openForEdit(tx)
                         showQuickRecordSheet = true

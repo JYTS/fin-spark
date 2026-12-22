@@ -6,9 +6,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.PrepopulateCallback
 import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.SaveTransactionResult
 import com.finspark.app.data.repository.TransactionRepository
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
+import com.finspark.app.domain.calculator.StatsViewMode
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerTransaction
 import com.finspark.app.domain.model.TransactionSource
@@ -29,8 +31,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +47,8 @@ class StatsCalculatorAndViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private val zone = ZoneId.of("Asia/Shanghai")
+    // 2026-12-22 is Tuesday (ISO week starts Mon 2026-12-21, ends Sun 2026-12-27)
+    private val fixedToday = LocalDate.of(2026, 12, 22)
     private val fixedClock = Clock.fixed(Instant.parse("2026-12-22T04:00:00Z"), zone)
 
     private lateinit var database: FinSparkDatabase
@@ -71,153 +76,208 @@ class StatsCalculatorAndViewModelTest {
     }
 
     @Test
-    fun calculator_buildsDenseMonthAndYearBucketsAndFiltersOutOfRange() {
+    fun calculator_buildsWeekDailyMonthNaturalWeeksAndYearMonthlyBuckets() {
         val food = Category(1L, "餐饮", TransactionType.EXPENSE, "food", 0xFF0F766E, 1, false)
-        val shop = Category(2L, "购物", TransactionType.EXPENSE, "shopping", 0xFF0284C7, 2, false)
+        val shop = Category(2L, "购物", TransactionType.EXPENSE, "shopping", 0xFF3B82A6, 2, false)
         val salary = Category(10L, "工资", TransactionType.INCOME, "salary", 0xFF059669, 1, false)
 
+        // Leap year Feb 2024: 1-4, 5-11, 12-18, 19-25, 26-29 (5 natural ISO weeks)
         val feb29 = LocalDate.of(2024, 2, 29).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val mar1 = LocalDate.of(2024, 3, 1).atTime(0, 0).atZone(zone).toInstant().toEpochMilli()
+        val jan15 = LocalDate.of(2024, 1, 15).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
         val txs = listOf(
             sampleTx(1L, 3_000L, TransactionType.EXPENSE, food, feb29),
             sampleTx(2L, 7_000L, TransactionType.EXPENSE, shop, feb29),
             sampleTx(3L, 50_000L, TransactionType.INCOME, salary, feb29),
+            // Previous month (Jan 2024) for MoM comparison: 8_000 vs 10_000 -> +25.0%
+            sampleTx(4L, 8_000L, TransactionType.EXPENSE, food, jan15),
             // Exact next-month boundary must be excluded from Feb 2024
-            sampleTx(4L, 9_999L, TransactionType.EXPENSE, food, mar1),
+            sampleTx(5L, 9_999L, TransactionType.EXPENSE, food, mar1),
         )
 
         val febReport = StatsPeriodCalculator.buildStatsReport(
             mode = StatsPeriodMode.MONTH,
+            viewMode = StatsViewMode.EXPENSE,
+            selectedWeekStart = LocalDate.of(2024, 2, 26),
             selectedMonth = YearMonth.of(2024, 2),
             selectedYear = 2024,
-            type = TransactionType.EXPENSE,
+            selectedCategoryIds = emptySet(),
+            selectedBucketIndex = null,
             transactions = txs,
             zoneId = zone,
+            today = fixedToday,
         )
-        assertEquals(29, febReport.trendPoints.size)
+        assertEquals(
+            listOf("1-4日", "5-11日", "12-18日", "19-25日", "26-29日"),
+            febReport.trendPoints.map { it.shortLabel },
+        )
         assertEquals(10_000L, febReport.totalExpenseCents)
         assertEquals(50_000L, febReport.totalIncomeCents)
         assertEquals(40_000L, febReport.balanceCents)
-        assertEquals(10_000L, febReport.trendPoints[28].amountCents)
-        assertEquals(2, febReport.categoryBreakdown.size)
-        assertEquals(shop.id, febReport.categoryBreakdown[0].category.id)
+        assertEquals(10_000L, febReport.trendPoints[4].activeAmountCents)
+        // MoM: (10000 - 8000) / 8000 = +25.0% -> +250 permille
+        assertEquals(250, febReport.overview.momDeltaPermille)
+        // Elapsed days for historical Feb 2024 = 29; daily avg = round(10000 / 29) = 345 cents
+        assertEquals(29, febReport.overview.elapsedDays)
+        assertEquals(345L, febReport.overview.dailyAverageCents)
+        assertFalse(febReport.showInlineDetails)
+        assertEquals(listOf(shop.id, food.id), febReport.categoryBreakdown.map { it.category.id })
         assertEquals(700, febReport.categoryBreakdown[0].sharePermille)
         assertEquals("70.0%", StatsPeriodCalculator.formatSharePermille(febReport.categoryBreakdown[0].sharePermille))
-        assertEquals(300, febReport.categoryBreakdown[1].sharePermille)
 
-        val yearReport = StatsPeriodCalculator.buildStatsReport(
-            mode = StatsPeriodMode.YEAR,
-            selectedMonth = YearMonth.of(2024, 2),
-            selectedYear = 2024,
-            type = TransactionType.EXPENSE,
-            transactions = txs,
-            zoneId = zone,
-        )
-        assertEquals(12, yearReport.trendPoints.size)
-        assertEquals(19_999L, yearReport.totalExpenseCents)
-        assertEquals(10_000L, yearReport.trendPoints[1].amountCents) // Feb
-        assertEquals(9_999L, yearReport.trendPoints[2].amountCents) // Mar
-
-        // Empty period edge case
-        val emptyReport = StatsPeriodCalculator.buildStatsReport(
-            mode = StatsPeriodMode.MONTH,
-            selectedMonth = YearMonth.of(2024, 6),
-            selectedYear = 2024,
-            type = TransactionType.EXPENSE,
-            transactions = txs,
-            zoneId = zone,
-        )
-        assertEquals(0L, emptyReport.activeTotalCents)
-        assertNull(emptyReport.peakBucket)
-        assertEquals(0, emptyReport.categoryBreakdown.size)
-
-        // Category breakdown tie-breaking: equal amountCents orders by sortOrder ASC, then id ASC
-        val tieReport = StatsPeriodCalculator.buildStatsReport(
-            mode = StatsPeriodMode.MONTH,
-            selectedMonth = YearMonth.of(2024, 2),
-            selectedYear = 2024,
-            type = TransactionType.EXPENSE,
+        // WEEK mode: 7 pure-date Monday-Sunday buckets (2026-12-21..2026-12-27)
+        val dec21 = LocalDate.of(2026, 12, 21).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec22 = LocalDate.of(2026, 12, 22).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec15 = LocalDate.of(2026, 12, 15).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val weekReport = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.WEEK,
+            viewMode = StatsViewMode.EXPENSE,
+            selectedWeekStart = fixedToday,
+            selectedMonth = YearMonth.of(2026, 12),
+            selectedYear = 2026,
+            selectedCategoryIds = emptySet(),
+            selectedBucketIndex = null,
             transactions = listOf(
-                sampleTx(10L, 5_000L, TransactionType.EXPENSE, shop, feb29), // sortOrder = 2
-                sampleTx(11L, 5_000L, TransactionType.EXPENSE, food, feb29), // sortOrder = 1
+                sampleTx(10L, 4_000L, TransactionType.EXPENSE, food, dec21),
+                sampleTx(11L, 2_000L, TransactionType.EXPENSE, shop, dec22),
+                sampleTx(12L, 3_000L, TransactionType.EXPENSE, food, dec15), // previous week
             ),
             zoneId = zone,
+            today = fixedToday,
         )
-        assertEquals(listOf(food.id, shop.id), tieReport.categoryBreakdown.map { it.category.id })
-        assertEquals(listOf(500, 500), tieReport.categoryBreakdown.map { it.sharePermille })
+        assertEquals(
+            listOf("12/21", "12/22", "12/23", "12/24", "12/25", "12/26", "12/27"),
+            weekReport.trendPoints.map { it.shortLabel },
+        )
+        assertEquals(4_000L, weekReport.trendPoints[0].activeAmountCents)
+        assertEquals(2_000L, weekReport.trendPoints[1].activeAmountCents)
+        // Ongoing week Mon+Tue = 2 elapsed days; 6000 / 2 = 3000 cents daily avg
+        assertEquals(2, weekReport.overview.elapsedDays)
+        assertEquals(3_000L, weekReport.overview.dailyAverageCents)
+        // WoW: (6000 - 3000) / 3000 = +100.0% -> 1000 permille
+        assertEquals(1000, weekReport.overview.momDeltaPermille)
+
+        // YEAR mode + COMPARE dual-bar with focused month (Feb) updates overview to Feb balance
+        val yearCompareFeb = StatsPeriodCalculator.buildStatsReport(
+            mode = StatsPeriodMode.YEAR,
+            viewMode = StatsViewMode.COMPARE,
+            selectedWeekStart = LocalDate.of(2024, 2, 26),
+            selectedMonth = YearMonth.of(2024, 2),
+            selectedYear = 2024,
+            selectedCategoryIds = emptySet(),
+            selectedBucketIndex = 1, // Feb
+            transactions = txs,
+            zoneId = zone,
+            today = fixedToday,
+        )
+        assertEquals(12, yearCompareFeb.trendPoints.size)
+        assertTrue(yearCompareFeb.overview.isBucketFocused)
+        assertEquals("2024年2月 · 收支详情", yearCompareFeb.overview.title)
+        assertEquals(50_000L, yearCompareFeb.overview.incomeCents)
+        assertEquals(10_000L, yearCompareFeb.overview.expenseCents)
+        assertEquals(40_000L, yearCompareFeb.overview.balanceCents)
+        assertEquals(800, yearCompareFeb.overview.savingsRatePermille) // 80.0%
+        assertEquals(250, yearCompareFeb.overview.momDeltaPermille) // Feb exp 10000 vs Jan exp 8000
+        assertEquals(3, yearCompareFeb.detailTransactions.size) // 2 expense + 1 income in Feb
     }
 
     @Test
-    fun statsViewModel_switchesPeriodTypeAndDrillsDownIntoCategory() = runTest(testDispatcher) {
-        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first()
+    fun axisScaleCalculator_producesCleanLongTicks() {
+        val zeroScale = StatsPeriodCalculator.computeAxisScale(0L)
+        assertEquals(10_000L, zeroScale.maxCents)
+        assertEquals(5, zeroScale.ticksCents.size)
+
+        val smallScale = StatsPeriodCalculator.computeAxisScale(6_600L) // ¥66
+        assertEquals(8_000L, smallScale.maxCents)
+        assertEquals(listOf(0L, 2_000L, 4_000L, 6_000L, 8_000L), smallScale.ticksCents)
+        assertEquals("¥80", StatsPeriodCalculator.formatCompactAxisCents(smallScale.maxCents))
+
+        val largeScale = StatsPeriodCalculator.computeAxisScale(1_580_000L) // ¥15,800
+        assertEquals(2_000_000L, largeScale.maxCents)
+        assertEquals("¥2w", StatsPeriodCalculator.formatCompactAxisCents(largeScale.maxCents))
+    }
+
+    @Test
+    fun statsViewModel_supportsMultiSelectCategoriesBucketFocusCompareAndLiveDeletion() = runTest(testDispatcher) {
+        val expenseCats = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first()
+        val food = expenseCats[0]
+        val transit = expenseCats[1]
         val salary = categoryRepo.observeActiveByType(TransactionType.INCOME).first().first()
-        val dec10 = LocalDate.of(2026, 12, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val dec21 = LocalDate.of(2026, 12, 21).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec22 = LocalDate.of(2026, 12, 22).atTime(14, 0).atZone(zone).toInstant().toEpochMilli()
         val nov10 = LocalDate.of(2026, 11, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
-        val decTxId = (
-            txRepo.createTransaction(4_500L, TransactionType.EXPENSE, food.id, "火锅", dec10) as
-                com.finspark.app.data.repository.SaveTransactionResult.Success
+        val foodTxId = (
+            txRepo.createTransaction(4_800L, TransactionType.EXPENSE, food.id, "轻食", dec22) as
+                SaveTransactionResult.Success
             ).transactionId
-        txRepo.createTransaction(100_000L, TransactionType.INCOME, salary.id, "工资", dec10)
-        txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "上月面条", nov10)
+        txRepo.createTransaction(1_800L, TransactionType.EXPENSE, transit.id, "地铁", dec21)
+        txRepo.createTransaction(1_200_000L, TransactionType.INCOME, salary.id, "工资", dec21)
+        txRepo.createTransaction(2_400L, TransactionType.EXPENSE, food.id, "上月面条", nov10)
 
-        val vm = StatsViewModel(txRepo, fixedClock, zone)
+        val vm = StatsViewModel(txRepo, categoryRepo, fixedClock, zone)
         val collector = backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
-        assertEquals(4_500L, vm.uiState.value.report.totalExpenseCents)
-        assertEquals(1, vm.uiState.value.report.categoryBreakdown.size)
+        // Default MONTH + EXPENSE + ALL: breakdown visible, inline details off
+        assertEquals(6_600L, vm.uiState.value.report.totalExpenseCents)
+        assertFalse(vm.uiState.value.report.showInlineDetails)
+        assertEquals(2, vm.uiState.value.report.categoryBreakdown.size)
+        assertTrue(vm.uiState.value.commonCategories.size >= 2)
 
-        vm.openCategoryDrillDown(food.id)
+        // Single-selecting a category switches bottom section directly to inline details
+        vm.selectSingleCategory(food.id)
         advanceUntilIdle()
-        assertNotNull(vm.uiState.value.drillDownCategory)
-        assertEquals(listOf("火锅"), vm.uiState.value.drillDownCategory!!.transactions.map { it.note })
+        assertTrue(vm.uiState.value.report.showInlineDetails)
+        assertFalse(vm.uiState.value.report.isStackedCategories)
+        assertEquals(4_800L, vm.uiState.value.report.activeTotalCents)
+        assertEquals(listOf("轻食"), vm.uiState.value.report.detailTransactions.map { it.note })
+        // Food MoM: 4800 vs Nov 2400 -> +100.0%
+        assertEquals(1000, vm.uiState.value.report.overview.momDeltaPermille)
 
-        vm.closeCategoryDrillDown()
+        // Multi-selecting a 2nd category activates stacked category bar mode
+        vm.toggleCategoryFilter(transit.id)
         advanceUntilIdle()
-        assertNull(vm.uiState.value.drillDownCategory)
+        assertTrue(vm.uiState.value.report.isStackedCategories)
+        assertEquals(6_600L, vm.uiState.value.report.activeTotalCents)
+        assertEquals(2, vm.uiState.value.report.detailTransactions.size)
 
-        // Month stepping forward (Dec 2026 -> Jan 2027) and backward (Jan 2027 -> Dec 2026 -> Nov 2026)
-        vm.nextPeriod()
+        // Switching to WEEK and tapping day bucket 1 (Dec 22) focuses overview + inline details to Dec 22
+        vm.selectMode(StatsPeriodMode.WEEK)
+        vm.clearCategoryFilters()
+        vm.toggleBucketSelection(1) // 12/22
         advanceUntilIdle()
-        assertEquals(YearMonth.of(2027, 1), vm.uiState.value.report.selectedMonth)
-        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
+        assertTrue(vm.uiState.value.report.showInlineDetails)
+        assertTrue(vm.uiState.value.report.overview.isBucketFocused)
+        assertEquals(4_800L, vm.uiState.value.report.overview.primaryAmountCents)
+        assertEquals(listOf("轻食"), vm.uiState.value.report.detailTransactions.map { it.note })
 
-        vm.previousPeriod()
-        vm.previousPeriod()
+        // Tapping the same bucket again toggles it off back to whole week breakdown
+        vm.toggleBucketSelection(1)
         advanceUntilIdle()
-        assertEquals(YearMonth.of(2026, 11), vm.uiState.value.report.selectedMonth)
-        assertEquals(2_000L, vm.uiState.value.report.totalExpenseCents)
-        vm.nextPeriod()
-        advanceUntilIdle()
+        assertNull(vm.uiState.value.report.selectedBucketIndex)
+        assertFalse(vm.uiState.value.report.showInlineDetails)
 
-        // Live Room deletion while drilldown is open resolves drillDownCategory to null
-        vm.openCategoryDrillDown(food.id)
-        advanceUntilIdle()
-        assertNotNull(vm.uiState.value.drillDownCategory)
-        txRepo.deleteTransaction(decTxId)
-        advanceUntilIdle()
-        assertNull(vm.uiState.value.drillDownCategory)
-        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
-
-        // Switching to YEAR aggregates remaining Nov expense and supports year stepping
+        // Optional COMPARE mode in YEAR keeps INCOME usable and focuses individual months
         vm.selectMode(StatsPeriodMode.YEAR)
+        vm.selectViewMode(StatsViewMode.INCOME)
         advanceUntilIdle()
-        assertEquals(2026, vm.uiState.value.report.selectedYear)
-        assertEquals(2_000L, vm.uiState.value.report.totalExpenseCents)
+        assertEquals(1_200_000L, vm.uiState.value.report.activeTotalCents)
 
-        vm.previousPeriod()
+        vm.selectViewMode(StatsViewMode.COMPARE)
+        vm.toggleBucketSelection(11) // Dec
         advanceUntilIdle()
-        assertEquals(2025, vm.uiState.value.report.selectedYear)
-        assertEquals(0L, vm.uiState.value.report.totalExpenseCents)
-        vm.nextPeriod()
-        advanceUntilIdle()
+        assertEquals("2026年12月 · 收支详情", vm.uiState.value.report.overview.title)
+        assertEquals(1_200_000L, vm.uiState.value.report.overview.incomeCents)
+        assertEquals(6_600L, vm.uiState.value.report.overview.expenseCents)
+        assertEquals(3, vm.uiState.value.report.detailTransactions.size)
 
-        // Switching to INCOME shows salary
-        vm.selectType(TransactionType.INCOME)
+        // Live Room deletion immediately reflects in focused inline details
+        txRepo.deleteTransaction(foodTxId)
         advanceUntilIdle()
-        assertEquals(100_000L, vm.uiState.value.report.activeTotalCents)
-        assertEquals(salary.id, vm.uiState.value.report.categoryBreakdown.single().category.id)
+        assertEquals(1_800L, vm.uiState.value.report.overview.expenseCents)
+        assertEquals(2, vm.uiState.value.report.detailTransactions.size)
 
         collector.cancel()
     }

@@ -1,105 +1,123 @@
 package com.finspark.app.ui.stats
 
-import android.content.res.Configuration
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.finspark.app.domain.calculator.CategoryBreakdownItem
+import com.finspark.app.domain.calculator.StatsOverviewSummary
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsReport
-import com.finspark.app.domain.calculator.TrendBucketPoint
+import com.finspark.app.domain.calculator.StatsViewMode
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.LedgerTransaction
-import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
-import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.tabularNums
-import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
-import com.patrykandpatrick.vico.compose.cartesian.Zoom
-import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
-import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
-import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
-import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
-import com.patrykandpatrick.vico.compose.cartesian.data.lineSeries
-import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
-import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
-import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
-import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
-import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
-import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 import java.time.Instant
-import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
 
-private val DRILLDOWN_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+private val INLINE_DETAIL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(
     uiState: StatsUiState,
     zoneId: ZoneId,
     onSelectMode: (StatsPeriodMode) -> Unit,
-    onSelectType: (TransactionType) -> Unit,
+    onSelectViewMode: (StatsViewMode) -> Unit,
     onPreviousPeriod: () -> Unit,
     onNextPeriod: () -> Unit,
-    onCategoryClick: (Long) -> Unit,
-    onDismissDrillDown: () -> Unit,
+    onToggleCategoryFilter: (Long) -> Unit,
+    onSelectSingleCategory: (Long) -> Unit,
+    onClearCategoryFilters: () -> Unit,
+    onToggleBucket: (Int) -> Unit,
+    onClearBucket: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val report = uiState.report
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val categoryById = remember(uiState.allCategories, report.categoryBreakdown) {
+        buildMap {
+            uiState.allCategories.forEach { put(it.id, it) }
+            report.categoryBreakdown.forEach { put(it.category.id, it.category) }
+        }
+    }
+
+    var isCategoryPickerExpanded by rememberSaveable { mutableStateOf(false) }
+    var isFullscreenChart by rememberSaveable { mutableStateOf(false) }
+
+    // Automatically collapse picker when entering compare mode
+    if (report.viewMode == StatsViewMode.COMPARE && isCategoryPickerExpanded) {
+        isCategoryPickerExpanded = false
+    }
 
     Column(
         modifier = modifier
@@ -107,7 +125,7 @@ fun StatsScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        // Top Header + Mode switch
+        // Top Header + Period Mode (按周 / 按月 / 按年)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -126,16 +144,16 @@ fun StatsScreen(
             )
         }
 
-        // Period switcher + Expense/Income toggle
+        // Period switcher + Optional 3-way View Mode (支出 / 收入 / 对比)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPreviousPeriod) {
+                IconButton(onClick = onPreviousPeriod, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.ChevronLeft,
                         contentDescription = "上一周期",
@@ -143,15 +161,13 @@ fun StatsScreen(
                     )
                 }
                 Text(
-                    text = when (report.mode) {
-                        StatsPeriodMode.MONTH -> "${report.selectedMonth.year}年${report.selectedMonth.monthValue}月"
-                        StatsPeriodMode.YEAR -> "${report.selectedYear}年"
-                    },
-                    style = MaterialTheme.typography.titleMedium.tabularNums(),
+                    text = report.periodLabel,
+                    style = MaterialTheme.typography.titleSmall.tabularNums(),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
                 )
-                IconButton(onClick = onNextPeriod) {
+                IconButton(onClick = onNextPeriod, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = "下一周期",
@@ -159,52 +175,105 @@ fun StatsScreen(
                     )
                 }
             }
-            StatsTypeToggle(
-                selected = report.type,
-                onSelect = onSelectType,
+            StatsViewModeToggle(
+                selected = report.viewMode,
+                onSelect = onSelectViewMode,
             )
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Top Multi-Select Category Chips + Expandable All-Categories Panel
+            if (report.viewMode != StatsViewMode.COMPARE && uiState.allCategories.isNotEmpty()) {
+                item(key = "category_filter_strip") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CategoryFilterStrip(
+                            commonCategories = uiState.commonCategories,
+                            allCount = uiState.allCategories.size,
+                            selectedIds = report.selectedCategoryIds,
+                            isExpanded = isCategoryPickerExpanded,
+                            isDark = isDark,
+                            onClearAll = {
+                                onClearCategoryFilters()
+                                isCategoryPickerExpanded = false
+                            },
+                            onToggleCategory = onToggleCategoryFilter,
+                            onToggleExpand = { isCategoryPickerExpanded = !isCategoryPickerExpanded },
+                        )
+                        AnimatedVisibility(visible = isCategoryPickerExpanded) {
+                            AllCategoriesMultiSelectPanel(
+                                categories = uiState.allCategories,
+                                selectedIds = report.selectedCategoryIds,
+                                isDark = isDark,
+                                onToggleCategory = onToggleCategoryFilter,
+                                onClearAll = onClearCategoryFilters,
+                                onCollapse = { isCategoryPickerExpanded = false },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Overview Card (A2 Daily Avg + Count, A3 MoM/WoW/YoY, Focus-Bucket Sync)
             item(key = "stats_overview") {
-                StatsOverviewCard(report = report)
-            }
-
-            item(key = "trend_chart") {
-                TrendChartCard(report = report, isLoaded = uiState.isLoaded)
-            }
-
-            item(key = "category_breakdown") {
-                CategoryBreakdownCard(
+                StatsOverviewCard(
                     report = report,
-                    isLoaded = uiState.isLoaded,
-                    onCategoryClick = onCategoryClick,
+                    isDark = isDark,
+                    onClearBucket = onClearBucket,
                 )
+            }
+
+            // Layered Bar Chart Card with Dynamic Y-Axis & Fullscreen Landscape Button
+            item(key = "bar_chart") {
+                BarChartCard(
+                    report = report,
+                    categoryById = categoryById,
+                    isLoaded = uiState.isLoaded,
+                    isDark = isDark,
+                    onSelectBucket = onToggleBucket,
+                    onOpenFullscreen = { isFullscreenChart = true },
+                )
+            }
+
+            // Smart Bottom Card: Category Breakdown (default) OR Inline Transaction Details (no drawer)
+            item(key = "bottom_smart_section") {
+                if (!report.showInlineDetails) {
+                    CategoryBreakdownCard(
+                        report = report,
+                        isLoaded = uiState.isLoaded,
+                        isDark = isDark,
+                        onCategoryClick = onSelectSingleCategory,
+                    )
+                } else {
+                    InlineDetailsCard(
+                        report = report,
+                        categoryById = categoryById,
+                        zoneId = zoneId,
+                        isDark = isDark,
+                        onClearBucket = onClearBucket,
+                        onClearCategories = onClearCategoryFilters,
+                        onTransactionClick = onTransactionClick,
+                    )
+                }
             }
         }
     }
 
-    uiState.drillDownCategory?.let { breakdown ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = onDismissDrillDown,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentWindowInsets = { WindowInsets(0) },
-        ) {
-            CategoryDrillDownSheetContent(
-                breakdown = breakdown,
-                zoneId = zoneId,
-                onTransactionClick = { tx ->
-                    onDismissDrillDown()
-                    onTransactionClick(tx)
-                },
-            )
-        }
+    if (isFullscreenChart) {
+        StatsFullscreenChartDialog(
+            report = report,
+            categoryById = categoryById,
+            isDark = isDark,
+            onSelectMode = onSelectMode,
+            onSelectViewMode = onSelectViewMode,
+            onPreviousPeriod = onPreviousPeriod,
+            onNextPeriod = onNextPeriod,
+            onSelectBucket = onToggleBucket,
+            onDismiss = { isFullscreenChart = false },
+        )
     }
 }
 
@@ -218,6 +287,11 @@ private fun PeriodModeToggle(
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(modifier = Modifier.padding(3.dp)) {
+            SegmentedPill(
+                label = "按周",
+                selected = mode == StatsPeriodMode.WEEK,
+                onClick = { onSelect(StatsPeriodMode.WEEK) },
+            )
             SegmentedPill(
                 label = "按月",
                 selected = mode == StatsPeriodMode.MONTH,
@@ -233,9 +307,9 @@ private fun PeriodModeToggle(
 }
 
 @Composable
-private fun StatsTypeToggle(
-    selected: TransactionType,
-    onSelect: (TransactionType) -> Unit,
+private fun StatsViewModeToggle(
+    selected: StatsViewMode,
+    onSelect: (StatsViewMode) -> Unit,
 ) {
     Surface(
         shape = CircleShape,
@@ -244,14 +318,23 @@ private fun StatsTypeToggle(
         Row(modifier = Modifier.padding(3.dp)) {
             SegmentedPill(
                 label = "支出",
-                selected = selected == TransactionType.EXPENSE,
-                onClick = { onSelect(TransactionType.EXPENSE) },
+                selected = selected == StatsViewMode.EXPENSE,
+                horizontalPadding = 11.dp,
+                onClick = { onSelect(StatsViewMode.EXPENSE) },
             )
             SegmentedPill(
                 label = "收入",
-                selected = selected == TransactionType.INCOME,
+                selected = selected == StatsViewMode.INCOME,
                 activeTextColor = FinSparkDesign.colors.income,
-                onClick = { onSelect(TransactionType.INCOME) },
+                horizontalPadding = 11.dp,
+                onClick = { onSelect(StatsViewMode.INCOME) },
+            )
+            SegmentedPill(
+                label = "对比",
+                selected = selected == StatsViewMode.COMPARE,
+                activeTextColor = MaterialTheme.colorScheme.primary,
+                horizontalPadding = 11.dp,
+                onClick = { onSelect(StatsViewMode.COMPARE) },
             )
         }
     }
@@ -262,6 +345,7 @@ private fun SegmentedPill(
     label: String,
     selected: Boolean,
     activeTextColor: Color = MaterialTheme.colorScheme.onSurface,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -276,74 +360,119 @@ private fun SegmentedPill(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) activeTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 6.dp),
         )
     }
 }
 
 @Composable
-private fun StatsOverviewCard(report: StatsReport) {
-    val isIncome = report.type == TransactionType.INCOME
-    val periodLabel = if (report.mode == StatsPeriodMode.MONTH) "本月" else "本年"
-
-    Surface(
-        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+private fun CategoryFilterStrip(
+    commonCategories: List<Category>,
+    allCount: Int,
+    selectedIds: Set<Long>,
+    isExpanded: Boolean,
+    isDark: Boolean,
+    onClearAll: () -> Unit,
+    onToggleCategory: (Long) -> Unit,
+    onToggleExpand: () -> Unit,
+) {
+    val showExpandButton = allCount > commonCategories.size || selectedIds.isNotEmpty() || isExpanded
+    Row(
         modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                text = if (isIncome) "${periodLabel}总收入" else "${periodLabel}总支出",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = if (isIncome) {
-                    "+${LedgerCurrency.formatCentsGrouped(report.totalIncomeCents)}"
-                } else {
-                    LedgerCurrency.formatCentsGrouped(report.totalExpenseCents)
-                },
-                style = MaterialTheme.typography.headlineLarge.tabularNums(),
-                color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(
-                thickness = FinSparkDesign.BorderWidth,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val allSelected = selectedIds.isEmpty()
+            Surface(
+                shape = CircleShape,
+                color = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    FinSparkDesign.BorderWidth,
+                    if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onClearAll),
             ) {
-                Column {
-                    Text(
-                        text = if (isIncome) "${periodLabel}支出" else "${periodLabel}收入",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = if (isIncome) {
-                            LedgerCurrency.formatCentsGrouped(report.totalExpenseCents)
-                        } else {
-                            "+${LedgerCurrency.formatCentsGrouped(report.totalIncomeCents)}"
-                        },
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        color = if (isIncome) FinSparkDesign.colors.expense else FinSparkDesign.colors.income,
-                    )
+                Text(
+                    text = "全部",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (allSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+
+            commonCategories.forEach { cat ->
+                val isSelected = cat.id in selectedIds
+                val chipAccent = StatsChartPalette.categoryColor(cat, isDark)
+                val selectedContentColor = if (chipAccent.luminance() > 0.55f) Color(0xFF0E1514) else Color.White
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) chipAccent else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        FinSparkDesign.BorderWidth,
+                        if (isSelected) chipAccent else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onToggleCategory(cat.id) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = CategoryIconMapper.iconFor(cat.iconKey),
+                            contentDescription = null,
+                            tint = if (isSelected) selectedContentColor else chipAccent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = cat.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) selectedContentColor else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                Column(horizontalAlignment = Alignment.End) {
+            }
+        }
+
+        if (showExpandButton) {
+            Surface(
+                shape = CircleShape,
+                color = if (isExpanded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleExpand),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = "${periodLabel}结余",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = if (selectedIds.isNotEmpty()) "已选(${selectedIds.size})" else "展开",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    Text(
-                        text = LedgerCurrency.formatCentsGrouped(report.balanceCents),
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (isExpanded) "收起分类列表" else "展开全部分类",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -351,14 +480,444 @@ private fun StatsOverviewCard(report: StatsReport) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TrendChartCard(
-    report: StatsReport,
-    isLoaded: Boolean,
+private fun AllCategoriesMultiSelectPanel(
+    categories: List<Category>,
+    selectedIds: Set<Long>,
+    isDark: Boolean,
+    onToggleCategory: (Long) -> Unit,
+    onClearAll: () -> Unit,
+    onCollapse: () -> Unit,
 ) {
-    val isIncome = report.type == TransactionType.INCOME
-    val lineColor = if (isIncome) FinSparkDesign.colors.income else MaterialTheme.colorScheme.primary
-    val hasData = report.activeTotalCents > 0L && report.trendPoints.isNotEmpty()
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "选择分类（支持多选）",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selectedIds.isNotEmpty()) {
+                        Text(
+                            text = "重置全部",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable(onClick = onClearAll),
+                        )
+                    }
+                    Text(
+                        text = "收起",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onCollapse),
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                categories.forEach { cat ->
+                    val isSelected = cat.id in selectedIds
+                    val accent = StatsChartPalette.categoryColor(cat, isDark)
+                    val selectedFg = if (accent.luminance() > 0.55f) Color(0xFF0E1514) else Color.White
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isSelected) accent else MaterialTheme.colorScheme.background,
+                        border = BorderStroke(
+                            FinSparkDesign.BorderWidth,
+                            if (isSelected) accent else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onToggleCategory(cat.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = CategoryIconMapper.iconFor(cat.iconKey),
+                                contentDescription = null,
+                                tint = if (isSelected) selectedFg else accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = cat.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) selectedFg else MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = selectedFg,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatsOverviewCard(
+    report: StatsReport,
+    isDark: Boolean,
+    onClearBucket: () -> Unit,
+) {
+    val overview: StatsOverviewSummary = report.overview
+    val isCompare = report.viewMode == StatsViewMode.COMPARE
+    val isIncome = report.viewMode == StatsViewMode.INCOME
+    val borderColor = if (overview.isBucketFocused) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (overview.isBucketFocused) 1.25.dp else FinSparkDesign.BorderWidth, borderColor),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = overview.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (overview.isBucketFocused) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (overview.isBucketFocused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isCompare && overview.savingsRatePermille != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                text = "结余率 ${StatsPeriodCalculator.formatSignedDeltaPermille(overview.savingsRatePermille).removePrefix("+")}",
+                                style = MaterialTheme.typography.labelSmall.tabularNums().copy(fontSize = 10.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (overview.isBucketFocused) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearBucket),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "查看整期",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "恢复查看整期",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isCompare) {
+                // Compare mode primary metric: Balance + Expense MoM pill + Dual Income/Expense Sub-cards
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = if (overview.isBucketFocused) "当期结余" else "周期结余",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val balText = if (overview.balanceCents > 0L) {
+                            "+${LedgerCurrency.formatCentsGrouped(overview.balanceCents)}"
+                        } else {
+                            LedgerCurrency.formatCentsGrouped(overview.balanceCents)
+                        }
+                        Text(
+                            text = balText,
+                            style = MaterialTheme.typography.headlineLarge.tabularNums(),
+                            color = if (overview.balanceCents < 0L) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                    overview.momDeltaPermille?.let { delta ->
+                        MomDeltaBadge(
+                            label = overview.momLabel,
+                            deltaPermille = delta,
+                            isPositiveGood = false, // compares expense
+                            isDark = isDark,
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CompareMetricSubCard(
+                        label = if (overview.isBucketFocused) "当期收入" else "周期总收入",
+                        amountText = "+${LedgerCurrency.formatCentsGrouped(overview.incomeCents)}",
+                        dotColor = StatsChartPalette.compareIncomeSolid(isDark),
+                        amountColor = StatsChartPalette.compareIncomeSolid(isDark),
+                        modifier = Modifier.weight(1f),
+                    )
+                    CompareMetricSubCard(
+                        label = if (overview.isBucketFocused) "当期支出" else "周期总支出",
+                        amountText = "-${LedgerCurrency.formatCentsGrouped(overview.expenseCents)}",
+                        dotColor = StatsChartPalette.compareExpenseSolid(isDark),
+                        amountColor = StatsChartPalette.compareExpenseSolid(isDark),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            } else {
+                // Single mode (EXPENSE / INCOME)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = if (isIncome) {
+                            "+${LedgerCurrency.formatCentsGrouped(overview.primaryAmountCents)}"
+                        } else {
+                            LedgerCurrency.formatCentsGrouped(overview.primaryAmountCents)
+                        },
+                        style = MaterialTheme.typography.headlineLarge.tabularNums(),
+                        color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
+                    )
+                    overview.momDeltaPermille?.let { delta ->
+                        MomDeltaBadge(
+                            label = overview.momLabel,
+                            deltaPermille = delta,
+                            isPositiveGood = isIncome,
+                            isDark = isDark,
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "日均 ${LedgerCurrency.formatCentsGrouped(overview.dailyAverageCents)}",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "共 ${overview.transactionCount} 笔",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (overview.shareOfTypePermille != null) {
+                        Text(
+                            text = "占总${if (isIncome) "收入" else "支出"} ${StatsPeriodCalculator.formatSharePermille(overview.shareOfTypePermille)}",
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        val counterText = if (isIncome) {
+                            "支出 ${LedgerCurrency.formatCentsGrouped(overview.expenseCents)}"
+                        } else {
+                            "收入 +${LedgerCurrency.formatCentsGrouped(overview.incomeCents)}"
+                        }
+                        Text(
+                            text = counterText,
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            color = if (isIncome) FinSparkDesign.colors.expense else FinSparkDesign.colors.income,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompareMetricSubCard(
+    label: String,
+    amountText: String,
+    dotColor: Color,
+    amountColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+        color = MaterialTheme.colorScheme.background,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(dotColor),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = amountText,
+                style = MaterialTheme.typography.titleSmall.tabularNums(),
+                fontWeight = FontWeight.Bold,
+                color = amountColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MomDeltaBadge(
+    label: String,
+    deltaPermille: Int,
+    isPositiveGood: Boolean,
+    isDark: Boolean,
+) {
+    val isGood = if (isPositiveGood) deltaPermille >= 0 else deltaPermille <= 0
+    val bgColor = when {
+        deltaPermille == 0 -> MaterialTheme.colorScheme.surfaceVariant
+        isGood -> if (isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
+        else -> if (isDark) Color(0xFF4C1D1B) else Color(0xFFFEE2E2)
+    }
+    val fgColor = when {
+        deltaPermille == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+        isGood -> if (isDark) Color(0xFF34D399) else Color(0xFF059669)
+        else -> if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = bgColor,
+    ) {
+        Text(
+            text = "$label ${StatsPeriodCalculator.formatSignedDeltaPermille(deltaPermille)}",
+            style = MaterialTheme.typography.labelSmall.tabularNums(),
+            fontWeight = FontWeight.SemiBold,
+            color = fgColor,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun BarChartCard(
+    report: StatsReport,
+    categoryById: Map<Long, Category>,
+    isLoaded: Boolean,
+    isDark: Boolean,
+    onSelectBucket: (Int) -> Unit,
+    onOpenFullscreen: () -> Unit,
+) {
+    val isCompare = report.viewMode == StatsViewMode.COMPARE
+    val isIncome = report.viewMode == StatsViewMode.INCOME
+    val hasChartData = if (isCompare) {
+        report.totalExpenseCents > 0L || report.totalIncomeCents > 0L
+    } else {
+        report.activeTotalCents > 0L
+    }
+
+    val scopeLabel = when (report.mode) {
+        StatsPeriodMode.WEEK -> "每日"
+        StatsPeriodMode.MONTH -> "每周"
+        StatsPeriodMode.YEAR -> "月度"
+    }
+    val chartTitle = when {
+        isCompare -> "${scopeLabel}收支对比"
+        report.selectedCategoryIds.size == 1 -> {
+            val catName = categoryById[report.selectedCategoryIds.first()]?.name
+            if (catName != null) "$scopeLabel$catName" else "$scopeLabel${if (isIncome) "收入" else "支出"}"
+        }
+        report.selectedCategoryIds.size > 1 -> "${scopeLabel}多分类对比"
+        else -> "$scopeLabel${if (isIncome) "收入" else "支出"}"
+    }
 
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.CardCorner),
@@ -376,36 +935,30 @@ private fun TrendChartCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (report.mode == StatsPeriodMode.MONTH) "每日趋势" else "月度趋势",
+                    text = chartTitle,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                report.peakBucket?.let { peak ->
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = "峰值 ${peak.label} ${LedgerCurrency.formatCentsGrouped(peak.amountCents)}",
-                            style = MaterialTheme.typography.labelSmall.tabularNums(),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+
+                ChartHeaderLegend(
+                    report = report,
+                    categoryById = categoryById,
+                    isDark = isDark,
+                )
             }
 
             if (!isLoaded) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(150.dp),
+                        .height(180.dp),
                 )
-            } else if (!hasData) {
+            } else if (!hasChartData) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(150.dp),
+                        .height(170.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
@@ -419,90 +972,171 @@ private fun TrendChartCard(
                             modifier = Modifier.size(28.dp),
                         )
                         Text(
-                            text = "当前周期暂无趋势数据",
+                            text = "当前条件下暂无柱状图数据",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             } else {
-                VicoTrendLineChart(
-                    points = report.trendPoints,
-                    lineColor = lineColor,
-                    mode = report.mode,
+                StatsBarChart(
+                    report = report,
+                    categoryById = categoryById,
+                    onSelectBucket = onSelectBucket,
+                    isLandscape = false,
                 )
+
+                // Footer row: tap hint + Bottom-right Fullscreen Landscape button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val focusedBucket = report.selectedBucketIndex?.let { report.trendPoints.getOrNull(it) }
+                    Text(
+                        text = if (focusedBucket != null) {
+                            "已选中 ${focusedBucket.fullLabel}（再点取消）"
+                        } else {
+                            "点击柱子联动上方总览与下方明细"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onOpenFullscreen),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = "横屏全屏查看图表",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "横屏全屏",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChartHeaderLegend(
+    report: StatsReport,
+    categoryById: Map<Long, Category>,
+    isDark: Boolean,
+) {
+    when {
+        report.viewMode == StatsViewMode.COMPARE -> {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LegendChip(color = StatsChartPalette.compareIncomeSolid(isDark), label = "收入")
+                LegendChip(color = StatsChartPalette.compareExpenseSolid(isDark), label = "支出")
+            }
+        }
+        report.isStackedCategories -> {
+            val selectedCats = report.selectedCategoryIds
+                .mapNotNull { categoryById[it] }
+                .sortedWith(compareBy<Category> { it.sortOrder }.thenBy { it.id })
+                .take(4)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                selectedCats.forEach { cat ->
+                    LegendChip(color = StatsChartPalette.categoryColor(cat, isDark), label = cat.name)
+                }
+            }
+        }
+        else -> {
+            report.peakBucket?.let { peak ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (report.viewMode == StatsViewMode.EXPENSE) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(StatsChartPalette.tierHighDot(isDark)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(StatsChartPalette.tierMidDot(isDark)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(StatsChartPalette.tierLowDot(isDark)),
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = "峰值 ${peak.shortLabel} ${StatsPeriodCalculator.formatCompactAxisCents(peak.activeAmountCents)}",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun VicoTrendLineChart(
-    points: List<TrendBucketPoint>,
-    lineColor: Color,
-    mode: StatsPeriodMode,
+private fun LegendChip(
+    color: Color,
+    label: String,
 ) {
-    val modelProducer = remember { CartesianChartModelProducer() }
-    val xValues = remember(points) { points.map { it.index } }
-    // Convert pure Long cents to yuan strictly at chart rendering boundary
-    val yValues = remember(points) { points.map { it.amountCents / 100.0 } }
-
-    LaunchedEffect(xValues, yValues) {
-        modelProducer.runTransaction {
-            lineSeries {
-                series(x = xValues, y = yValues)
-            }
-        }
-    }
-
-    val startFormatter = remember {
-        CartesianValueFormatter { _, value, _ ->
-            formatCompactYuanAxis(value)
-        }
-    }
-    val bottomFormatter = remember(mode) {
-        CartesianValueFormatter { _, value, _ ->
-            val idx = value.roundToInt()
-            if (mode == StatsPeriodMode.MONTH) "${idx}日" else "${idx}月"
-        }
-    }
-
-    val bottomItemPlacer = remember(mode) {
-        HorizontalAxis.ItemPlacer.aligned(
-            spacing = { if (mode == StatsPeriodMode.MONTH) 5 else 2 },
-            addExtremeLabelPadding = true,
-        )
-    }
-    val scrollState = rememberVicoScrollState(scrollEnabled = false)
-    val zoomState = rememberVicoZoomState(
-        zoomEnabled = false,
-        initialZoom = Zoom.Content,
-        minZoom = Zoom.Content,
-        maxZoom = Zoom.Content,
-    )
-
-    val vicoTheme = rememberM3VicoTheme(
-        lineCartesianLayerColors = listOf(lineColor),
-        textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        lineColor = MaterialTheme.colorScheme.outlineVariant,
-    )
-
-    ProvideVicoTheme(vicoTheme) {
-        CartesianChartHost(
-            chart = rememberCartesianChart(
-                rememberLineCartesianLayer(),
-                startAxis = VerticalAxis.rememberStart(valueFormatter = startFormatter),
-                bottomAxis = HorizontalAxis.rememberBottom(
-                    valueFormatter = bottomFormatter,
-                    itemPlacer = bottomItemPlacer,
-                ),
-            ),
-            modelProducer = modelProducer,
-            scrollState = scrollState,
-            zoomState = zoomState,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(190.dp),
+                .size(9.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(color),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -511,14 +1145,10 @@ private fun VicoTrendLineChart(
 private fun CategoryBreakdownCard(
     report: StatsReport,
     isLoaded: Boolean,
+    isDark: Boolean,
     onCategoryClick: (Long) -> Unit,
 ) {
-    val baseBarColor = if (report.type == TransactionType.INCOME) {
-        FinSparkDesign.colors.income
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-
+    val typeLabel = if (report.viewMode == StatsViewMode.INCOME) "收入" else "支出"
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.CardCorner),
         color = MaterialTheme.colorScheme.surface,
@@ -529,21 +1159,18 @@ private fun CategoryBreakdownCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "分类占比",
+                    text = "${typeLabel}分类占比",
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = if (report.categoryBreakdown.isEmpty()) {
-                        "无记录"
-                    } else {
-                        "点击分类查看明细"
-                    },
+                    text = if (report.categoryBreakdown.isEmpty()) "无记录" else "点击分类展开明细",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -574,16 +1201,21 @@ private fun CategoryBreakdownCard(
                 }
             } else {
                 report.categoryBreakdown.forEachIndexed { index, item ->
-                    val alphaStep = when (index) {
-                        0 -> 1.0f
-                        1 -> 0.82f
-                        2 -> 0.66f
-                        3 -> 0.52f
-                        else -> 0.40f
+                    val barColor = if (report.viewMode == StatsViewMode.INCOME) {
+                        FinSparkDesign.colors.income.copy(
+                            alpha = when (index) {
+                                0 -> 1.0f
+                                1 -> 0.82f
+                                2 -> 0.66f
+                                else -> 0.50f
+                            },
+                        )
+                    } else {
+                        StatsChartPalette.categoryColor(item.category, isDark)
                     }
                     CategoryProportionRow(
                         item = item,
-                        barColor = baseBarColor.copy(alpha = alphaStep),
+                        barColor = barColor,
                         onClick = { onCategoryClick(item.category.id) },
                     )
                     if (index < report.categoryBreakdown.lastIndex) {
@@ -619,13 +1251,13 @@ private fun CategoryProportionRow(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(barColor.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = CategoryIconMapper.iconFor(item.category.iconKey),
                 contentDescription = item.category.name,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = barColor,
                 modifier = Modifier.size(19.dp),
             )
         }
@@ -668,7 +1300,6 @@ private fun CategoryProportionRow(
                 )
             }
 
-            // Custom Compose horizontal proportion bar (DESIGN.md: primary + alpha gradient)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -688,213 +1319,468 @@ private fun CategoryProportionRow(
 
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "查看下钻明细",
+            contentDescription = "查看分类明细",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CategoryDrillDownSheetContent(
-    breakdown: CategoryBreakdownItem,
+private fun InlineDetailsCard(
+    report: StatsReport,
+    categoryById: Map<Long, Category>,
     zoneId: ZoneId,
+    isDark: Boolean,
+    onClearBucket: () -> Unit,
+    onClearCategories: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
 ) {
-    val isIncome = breakdown.category.type == TransactionType.INCOME
+    val isCompare = report.viewMode == StatsViewMode.COMPARE
+    val focusedBucket = report.selectedBucketIndex?.let { report.trendPoints.getOrNull(it) }
+    val periodPrefix = focusedBucket?.fullLabel ?: when (report.mode) {
+        StatsPeriodMode.WEEK -> "本周"
+        StatsPeriodMode.MONTH -> "本月"
+        StatsPeriodMode.YEAR -> "本年"
+    }
+    val detailTitle = when {
+        isCompare -> "$periodPrefix · 收支明细"
+        report.selectedCategoryIds.size == 1 -> {
+            val catName = categoryById[report.selectedCategoryIds.first()]?.name ?: "所选分类"
+            "$periodPrefix · ${catName}明细"
+        }
+        report.selectedCategoryIds.size > 1 -> "$periodPrefix · 已选${report.selectedCategoryIds.size}分类明细"
+        else -> "$periodPrefix · ${if (report.viewMode == StatsViewMode.INCOME) "收入" else "支出"}明细"
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(bottom = 16.dp),
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Icon(
-                        imageVector = CategoryIconMapper.iconFor(breakdown.category.iconKey),
-                        contentDescription = breakdown.category.name,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Column {
                     Text(
-                        text = breakdown.category.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = detailTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Text(
-                        text = "${breakdown.transactionCount} 笔 · 占比 ${StatsPeriodCalculator.formatSharePermille(breakdown.sharePermille)}",
+                        text = "${report.detailTransactions.size}笔",
                         style = MaterialTheme.typography.labelSmall.tabularNums(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            Text(
-                text = LedgerCurrency.formatCentsGrouped(breakdown.amountCents),
-                style = MaterialTheme.typography.titleMedium.tabularNums(),
-                fontWeight = FontWeight.Bold,
-                color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
-            )
-        }
 
-        HorizontalDivider(
-            thickness = FinSparkDesign.BorderWidth,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
-
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 360.dp),
-        ) {
-            items(
-                items = breakdown.transactions,
-                key = { it.id },
-            ) { tx ->
-                val dateTimeText = Instant.ofEpochMilli(tx.occurredAt)
-                    .atZone(zoneId)
-                    .format(DRILLDOWN_DATE_FORMAT)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onTransactionClick(tx) }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                if (focusedBucket != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearBucket),
+                    ) {
                         Text(
-                            text = tx.note.ifBlank { breakdown.category.name },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (tx.tags.isNotEmpty()) {
-                                "$dateTimeText · ${tx.tags.joinToString(" ") { "#${it.name}" }}"
-                            } else {
-                                dateTimeText
-                            },
-                            style = MaterialTheme.typography.bodySmall.tabularNums(),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "查看整期 ✕",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
-                    Text(
-                        text = if (isIncome) {
-                            "+${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
-                        } else {
-                            "-${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
-                        },
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        color = if (isIncome) FinSparkDesign.colors.income else FinSparkDesign.colors.expense,
+                } else if (!isCompare && report.selectedCategoryIds.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearCategories),
+                    ) {
+                        Text(
+                            text = "返回占比",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = FinSparkDesign.BorderWidth,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+
+            // Compact split proportion bar when multi-selecting >= 2 categories
+            if (report.isStackedCategories && report.detailTransactions.isNotEmpty()) {
+                val multiSplits = remember(report.detailTransactions, report.selectedCategoryIds) {
+                    val sums = LinkedHashMap<Long, Long>()
+                    for (tx in report.detailTransactions) {
+                        sums[tx.category.id] = (sums[tx.category.id] ?: 0L) + tx.amountCents
+                    }
+                    sums.entries
+                        .mapNotNull { (cid, sum) -> categoryById[cid]?.let { it to sum } }
+                        .sortedByDescending { it.second }
+                }
+                val totalMulti = multiSplits.sumOf { it.second }
+                if (totalMulti > 0L) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(CircleShape),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            multiSplits.forEach { (cat, sum) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(sum.toFloat())
+                                        .fillMaxHeight()
+                                        .background(StatsChartPalette.categoryColor(cat, isDark)),
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            multiSplits.forEach { (cat, sum) ->
+                                val pct = (((sum * 1000L) + totalMulti / 2L) / totalMulti).toInt()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(StatsChartPalette.categoryColor(cat, isDark)),
+                                    )
+                                    Text(
+                                        text = "${cat.name} ${LedgerCurrency.formatCentsGrouped(sum)} (${StatsPeriodCalculator.formatSharePermille(pct)})",
+                                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = FinSparkDesign.BorderWidth,
+                        color = MaterialTheme.colorScheme.outlineVariant,
                     )
                 }
-                HorizontalDivider(
-                    thickness = FinSparkDesign.BorderWidth,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                )
             }
-        }
-    }
-}
 
-private fun formatCompactYuanAxis(value: Double): String {
-    val absVal = kotlin.math.abs(value)
-    return when {
-        absVal >= 10_000.0 -> "¥${(value / 10_000.0 * 10).roundToInt() / 10.0}w"
-        absVal >= 1_000.0 -> "¥${(value / 1_000.0 * 10).roundToInt() / 10.0}k"
-        absVal in 0.001..9.99 -> {
-            val roundedTenth = (value * 10).roundToInt() / 10.0
-            if (roundedTenth == roundedTenth.roundToInt().toDouble()) {
-                "¥${roundedTenth.roundToInt()}"
+            if (report.detailTransactions.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "当前筛选条件下暂无流水记录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
-                "¥$roundedTenth"
+                report.detailTransactions.forEachIndexed { index, tx ->
+                    val txIsIncome = tx.type == TransactionType.INCOME
+                    val accent = if (txIsIncome) {
+                        StatsChartPalette.compareIncomeSolid(isDark)
+                    } else {
+                        StatsChartPalette.categoryColor(tx.category, isDark)
+                    }
+                    val dateTimeText = Instant.ofEpochMilli(tx.occurredAt)
+                        .atZone(zoneId)
+                        .format(INLINE_DETAIL_DATE_FORMAT)
+                    val subtitleText = buildString {
+                        append(tx.category.name)
+                        append(" · ")
+                        append(dateTimeText)
+                        if (tx.tags.isNotEmpty()) {
+                            append(" · ")
+                            append(tx.tags.joinToString(" ") { "#${it.name}" })
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onTransactionClick(tx) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CategoryIconMapper.iconFor(tx.category.iconKey),
+                                contentDescription = tx.category.name,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tx.note.ifBlank { tx.category.name },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = if (txIsIncome) {
+                                "+${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
+                            } else {
+                                "-${LedgerCurrency.formatCentsGrouped(tx.amountCents)}"
+                            },
+                            style = MaterialTheme.typography.titleSmall.tabularNums(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                txIsIncome -> FinSparkDesign.colors.income
+                                isCompare -> StatsChartPalette.compareExpenseSolid(isDark)
+                                else -> FinSparkDesign.colors.expense
+                            },
+                        )
+                    }
+                    if (index < report.detailTransactions.lastIndex) {
+                        HorizontalDivider(
+                            thickness = FinSparkDesign.BorderWidth,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(start = 64.dp),
+                        )
+                    }
+                }
             }
         }
-        else -> "¥${value.roundToInt()}"
     }
 }
 
-private fun previewStatsState(): StatsUiState {
-    val zone = ZoneId.of("Asia/Shanghai")
-    val food = Category(1L, "餐饮", TransactionType.EXPENSE, "food", 0xFF0F766E, 1, false)
-    val shopping = Category(3L, "购物", TransactionType.EXPENSE, "shopping", 0xFF0284C7, 3, false)
-    val t1 = LocalDate.of(2026, 12, 5).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-    val t2 = LocalDate.of(2026, 12, 15).atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
-    val report = StatsPeriodCalculator.buildStatsReport(
-        mode = StatsPeriodMode.MONTH,
-        selectedMonth = YearMonth.of(2026, 12),
-        selectedYear = 2026,
-        type = TransactionType.EXPENSE,
-        transactions = listOf(
-            LedgerTransaction(1L, 86_500L, TransactionType.EXPENSE, food, "本月餐饮", t1, t1, t1, TransactionSource.MANUAL, null, null, emptyList()),
-            LedgerTransaction(2L, 162_150L, TransactionType.EXPENSE, shopping, "冬装采购", t2, t2, t2, TransactionSource.MANUAL, null, null, emptyList()),
+@Composable
+private fun StatsFullscreenChartDialog(
+    report: StatsReport,
+    categoryById: Map<Long, Category>,
+    isDark: Boolean,
+    onSelectMode: (StatsPeriodMode) -> Unit,
+    onSelectViewMode: (StatsViewMode) -> Unit,
+    onPreviousPeriod: () -> Unit,
+    onNextPeriod: () -> Unit,
+    onSelectBucket: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    DisposableEffect(activity) {
+        val previousOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            if (activity != null && !activity.isChangingConfigurations) {
+                activity.requestedOrientation = previousOrientation
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
         ),
-        zoneId = zone,
-    )
-    return StatsUiState(report = report, isLoaded = true)
-}
+    ) {
+        BackHandler(onBack = onDismiss)
 
-@Preview(name = "Stats Light", showBackground = true, widthDp = 360, heightDp = 760)
-@Composable
-private fun StatsPreviewLight() {
-    FinSparkTheme(darkTheme = false) {
-        StatsScreen(
-            uiState = previewStatsState(),
-            zoneId = ZoneId.of("Asia/Shanghai"),
-            onSelectMode = {},
-            onSelectType = {},
-            onPreviousPeriod = {},
-            onNextPeriod = {},
-            onCategoryClick = {},
-            onDismissDrillDown = {},
-            onTransactionClick = {},
-        )
+        val overview = report.overview
+        val summaryPillText = if (report.viewMode == StatsViewMode.COMPARE) {
+            "${overview.title} · 收 +${LedgerCurrency.formatCentsGrouped(overview.incomeCents)} / 支 -${LedgerCurrency.formatCentsGrouped(overview.expenseCents)}"
+        } else {
+            val sign = if (report.viewMode == StatsViewMode.INCOME) "+" else ""
+            "${overview.title}：$sign${LedgerCurrency.formatCentsGrouped(overview.primaryAmountCents)}"
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .safeDrawingPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Landscape Compact Header Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onPreviousPeriod, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronLeft,
+                                contentDescription = "上一周期",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Text(
+                            text = report.periodLabel,
+                            style = MaterialTheme.typography.titleSmall.tabularNums(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        IconButton(onClick = onNextPeriod, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "下一周期",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = summaryPillText,
+                            style = MaterialTheme.typography.labelSmall.tabularNums().copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PeriodModeToggle(mode = report.mode, onSelect = onSelectMode)
+                    StatsViewModeToggle(selected = report.viewMode, onSelect = onSelectViewMode)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismiss),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FullscreenExit,
+                                contentDescription = "退出横屏全屏",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "退出",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Full-height Landscape Chart Container
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "点击任意柱子可聚焦查看该时段详情",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        ChartHeaderLegend(
+                            report = report,
+                            categoryById = categoryById,
+                            isDark = isDark,
+                        )
+                    }
+                    StatsBarChart(
+                        report = report,
+                        categoryById = categoryById,
+                        onSelectBucket = onSelectBucket,
+                        isLandscape = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 
-@Preview(
-    name = "Stats Dark",
-    showBackground = true,
-    widthDp = 360,
-    heightDp = 760,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
-)
-@Composable
-private fun StatsPreviewDark() {
-    FinSparkTheme(darkTheme = true) {
-        StatsScreen(
-            uiState = previewStatsState(),
-            zoneId = ZoneId.of("Asia/Shanghai"),
-            onSelectMode = {},
-            onSelectType = {},
-            onPreviousPeriod = {},
-            onNextPeriod = {},
-            onCategoryClick = {},
-            onDismissDrillDown = {},
-            onTransactionClick = {},
-        )
-    }
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
