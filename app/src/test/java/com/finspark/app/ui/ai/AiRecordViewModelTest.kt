@@ -121,6 +121,9 @@ class AiRecordViewModelTest {
             ),
         )
 
+        // Pre-create an existing tag so AI prompt includes it
+        tagRepo.createTag("报销")
+
         val vm = AiRecordViewModel(
             encryptedSettingsStore = store,
             openAiCompatibleClient = client,
@@ -156,7 +159,7 @@ class AiRecordViewModelTest {
                         {
                           "message": {
                             "role": "assistant",
-                            "content": "{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"380.00\",\"categoryName\":\"其他\",\"suggestedNewCategory\":\"运动\",\"date\":\"2026-12-21\",\"note\":\"羽毛球拍\",\"tags\":[\"球拍\"]},{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"交通\",\"date\":\"2026-12-22\",\"note\":\"打车\"}]}"
+                            "content": "{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"380.00\",\"categoryName\":\"其他\",\"suggestedNewCategory\":\"运动\",\"date\":\"2026-12-21\",\"note\":\"羽毛球拍\",\"tags\":[\"球拍\",\"多余标签\"]},{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"交通\",\"date\":\"2026-12-22\",\"note\":\"打车\"}]}"
                           }
                         }
                       ]
@@ -174,11 +177,21 @@ class AiRecordViewModelTest {
             waited++
         }
 
+        // Verify existing user tags were passed to AI prompt
+        val sentBody = server.takeRequest().body.readUtf8()
+        assertTrue(sentBody.contains("报销"))
+
         // Drafts are NEVER committed silently before user taps commit
         assertEquals(0, txRepo.observeByRange(0L, Long.MAX_VALUE).first().size)
         assertEquals(2, vm.uiState.value.drafts.size)
         val firstDraft = vm.uiState.value.drafts[0]
         assertEquals(CategorySuggestion.CreateNew("运动"), firstDraft.categorySuggestion)
+        assertEquals(listOf("球拍", "多余标签"), firstDraft.suggestedNewTagNames)
+
+        // User removes unwanted AI-suggested new tag before commit -> never created in DB
+        vm.removeSuggestedTag(firstDraft.draftKey, "多余标签")
+        advanceUntilIdle()
+        assertEquals(listOf("球拍"), vm.uiState.value.drafts[0].suggestedNewTagNames)
 
         // Adopt opt-in suggested category "运动" -> creates category & selects it on draft
         vm.adoptCategorySuggestion(firstDraft.draftKey)
@@ -219,6 +232,8 @@ class AiRecordViewModelTest {
         assertEquals(38_000L, racketTx.amountCents)
         assertEquals("运动", racketTx.category.name)
         assertEquals(listOf("球拍"), racketTx.tags.map { it.name })
+        // Removed suggested tag was never persisted to tags table
+        assertFalse(tagRepo.observeAll().first().any { it.name == "多余标签" })
     }
 
     @Test
@@ -233,6 +248,9 @@ class AiRecordViewModelTest {
                 supportsVision = true,
             ),
         )
+        // Pre-create an existing tag so AI prompt includes it
+        tagRepo.createTag("报销")
+
         val vm = AiRecordViewModel(
             encryptedSettingsStore = store,
             openAiCompatibleClient = client,
@@ -280,6 +298,9 @@ class AiRecordViewModelTest {
         // Archive an expense category so AI can propose RestoreArchived
         val transit = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "交通" }
         categoryRepo.archiveCategory(transit.id)
+
+        // Pre-create an existing tag so AI prompt includes it
+        tagRepo.createTag("报销")
 
         val vm = AiRecordViewModel(
             encryptedSettingsStore = store,

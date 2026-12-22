@@ -252,6 +252,7 @@ class AiRecordViewModel(
                     activeExpenseCategories = activeExpenses,
                     activeIncomeCategories = activeIncomes,
                     today = today,
+                    existingTags = allTagsFlow.value,
                 )
                 when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
                     is AiClientResult.Failure -> {
@@ -333,6 +334,7 @@ class AiRecordViewModel(
                     activeExpenseCategories = activeExpenses,
                     activeIncomeCategories = activeIncomes,
                     today = today,
+                    existingTags = allTagsFlow.value,
                 )
                 when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
                     is AiClientResult.Failure -> {
@@ -440,6 +442,17 @@ class AiRecordViewModel(
                 draft.selectedTagIds + tagId
             }
             draft.copy(selectedTagIds = next)
+        }
+    }
+
+    fun removeSuggestedTag(draftKey: String, tagName: String) {
+        val targetLower = tagName.trim().lowercase()
+        updateDraft(draftKey) { draft ->
+            draft.copy(
+                suggestedNewTagNames = draft.suggestedNewTagNames.filterNot {
+                    it.trim().lowercase() == targetLower
+                },
+            )
         }
     }
 

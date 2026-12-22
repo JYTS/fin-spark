@@ -10,6 +10,7 @@ import com.finspark.app.ai.parser.AiParseResult
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.parser.CategorySuggestion
 import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -115,6 +116,16 @@ class AiRecordParserAndScreenshotTest {
         assertEquals(10L, d3.categoryId)
         assertNull(d3.categorySuggestion)
         assertEquals(today, d3.date)
+
+        // Prompt includes existing user tags when provided
+        val promptMsgs = parser.buildTextMessages(
+            userText = "打车 20",
+            activeExpenseCategories = activeExpenses,
+            activeIncomeCategories = activeIncomes,
+            today = today,
+            existingTags = listOf(Tag(1L, "报销"), Tag(2L, "出差")),
+        )
+        assertTrue(promptMsgs.first().content.orEmpty().contains("用户当前已有标签：[报销、出差]"))
     }
 
     @Test

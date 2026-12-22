@@ -4,6 +4,7 @@ import com.finspark.app.ai.client.AiChatMessage
 import com.finspark.app.ai.client.AiContentPart
 import com.finspark.app.domain.calculator.AmountExpressionEvaluator
 import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -59,10 +60,12 @@ class AiRecordParser {
         activeExpenseCategories: List<Category>,
         activeIncomeCategories: List<Category>,
         today: LocalDate,
+        existingTags: List<Tag> = emptyList(),
     ): List<AiChatMessage> {
         val systemPrompt = buildSystemPrompt(
             activeExpenseCategories = activeExpenseCategories,
             activeIncomeCategories = activeIncomeCategories,
+            existingTags = existingTags,
             today = today,
             isImageMode = false,
         )
@@ -78,10 +81,12 @@ class AiRecordParser {
         activeExpenseCategories: List<Category>,
         activeIncomeCategories: List<Category>,
         today: LocalDate,
+        existingTags: List<Tag> = emptyList(),
     ): List<AiChatMessage> {
         val systemPrompt = buildSystemPrompt(
             activeExpenseCategories = activeExpenseCategories,
             activeIncomeCategories = activeIncomeCategories,
+            existingTags = existingTags,
             today = today,
             isImageMode = true,
         )
@@ -285,11 +290,18 @@ class AiRecordParser {
     private fun buildSystemPrompt(
         activeExpenseCategories: List<Category>,
         activeIncomeCategories: List<Category>,
+        existingTags: List<Tag>,
         today: LocalDate,
         isImageMode: Boolean,
     ): String {
         val expenseNames = activeExpenseCategories.joinToString("、") { it.name }.ifBlank { "餐饮、交通、购物、其他" }
         val incomeNames = activeIncomeCategories.joinToString("、") { it.name }.ifBlank { "工资、奖金、理财、其他" }
+        val existingTagLine = if (existingTags.isNotEmpty()) {
+            val tagNames = existingTags.take(MAX_PROMPT_TAGS).joinToString("、") { it.name }
+            "\n用户当前已有标签：[$tagNames]"
+        } else {
+            ""
+        }
         val modeInstruction = if (isImageMode) {
             "从用户提供的消费/账单/收款截图中提取 1 笔或多笔真实收支记录，忽略广告、账户总余额与无关界面文字。"
         } else {
@@ -299,7 +311,7 @@ class AiRecordParser {
 你是一个精准的中文记账解析助手。$modeInstruction
 当前本地日期：$today（币种统一为人民币元）。
 用户当前启用支出分类：[$expenseNames]
-用户当前启用收入分类：[$incomeNames]
+用户当前启用收入分类：[$incomeNames]$existingTagLine
 
 请严格只返回一个 JSON 对象，不要输出任何额外解释文字或 Markdown 围栏，结构如下：
 {
@@ -312,7 +324,7 @@ class AiRecordParser {
       "date": "YYYY-MM-DD，未提及则填 $today",
       "time": "可选 HH:mm，未提及则省略",
       "note": "简短消费/收入摘要备注（如商户名或商品名）",
-      "tags": ["可选简短标签，如无则空数组"]
+      "tags": ["可选简短标签：优先复用用户已有标签，无必要则空数组"]
     }
   ]
 }
@@ -321,6 +333,7 @@ class AiRecordParser {
 1. 若输入包含多笔收支，全部放入 items 数组；无有效收支时返回 {"items":[]}。
 2. 金额必须为不含货币符号的正数字符串（如 "48.00"），绝不编造金额。
 3. 分类必须优先匹配上述启用分类；仅在明显缺失该大类时，categoryName 填最接近的现有分类（如「其他」），并在 suggestedNewCategory 给出建议。
+4. 标签优先复用用户已有标签，尽量克制（最多 1-2 个），避免无意义地新造标签；不需要时返回空数组 []。
         """.trimIndent()
     }
 
@@ -383,6 +396,7 @@ class AiRecordParser {
         private const val MAX_SUGGESTED_CATEGORY_LENGTH = 12
         private const val MAX_TAG_LENGTH = 16
         private const val MAX_TAGS_PER_DRAFT = 5
+        private const val MAX_PROMPT_TAGS = 50
 
         private val MAX_AMOUNT_YUAN: BigDecimal =
             BigDecimal.valueOf(AmountExpressionEvaluator.MAX_AMOUNT_CENTS, 2)

@@ -95,6 +95,7 @@ fun AiRecordWorkspaceContent(
     onUpdateDraftDate: (String, LocalDate) -> Unit,
     onUpdateDraftNote: (String, String) -> Unit,
     onToggleDraftTag: (String, Long) -> Unit,
+    onRemoveSuggestedTag: (String, String) -> Unit,
     onCreateTagForDraft: (String, String, (String) -> Unit, () -> Unit) -> Unit,
     onRemoveDraft: (String) -> Unit,
     onAdoptCategorySuggestion: (String) -> Unit,
@@ -227,6 +228,8 @@ fun AiRecordWorkspaceContent(
                         onAdoptSuggestion = { onAdoptCategorySuggestion(draft.draftKey) },
                         onOpenDatePicker = { datePickerDraftKey = draft.draftKey },
                         onOpenTagDialog = { tagDialogDraftKey = draft.draftKey },
+                        onToggleExistingTag = { onToggleDraftTag(draft.draftKey, it) },
+                        onRemoveSuggestedTag = { onRemoveSuggestedTag(draft.draftKey, it) },
                         onUpdateNote = { onUpdateDraftNote(draft.draftKey, it) },
                         onRemove = { onRemoveDraft(draft.draftKey) },
                     )
@@ -321,6 +324,7 @@ fun AiRecordWorkspaceContent(
                 selectedTagIds = draft.selectedTagIds,
                 suggestedNewTags = draft.suggestedNewTagNames,
                 onToggleTag = { onToggleDraftTag(targetKey, it) },
+                onRemoveSuggestedTag = { onRemoveSuggestedTag(targetKey, it) },
                 onCreateTag = { name, onErr, onDone ->
                     onCreateTagForDraft(targetKey, name, onErr, onDone)
                 },
@@ -662,6 +666,7 @@ private fun AiImageInputPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiDraftEditableCard(
     index: Int,
@@ -677,6 +682,8 @@ private fun AiDraftEditableCard(
     onAdoptSuggestion: () -> Unit,
     onOpenDatePicker: () -> Unit,
     onOpenTagDialog: () -> Unit,
+    onToggleExistingTag: (Long) -> Unit,
+    onRemoveSuggestedTag: (String) -> Unit,
     onUpdateNote: (String) -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -944,24 +951,80 @@ private fun AiDraftEditableCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // Preview active tags if any
+            // Interactive active & AI-suggested tag chips (tap × to remove before committing)
             if (totalTagCount > 0) {
-                val tagNames = buildList {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     draft.selectedTagIds.forEach { tid ->
-                        allTags.firstOrNull { it.id == tid }?.let { add("#${it.name}") }
+                        val tag = allTags.firstOrNull { it.id == tid }
+                        if (tag != null) {
+                            DraftTagRemovableChip(
+                                label = "#${tag.name}",
+                                isSuggestedNew = false,
+                                enabled = enabled,
+                                onRemove = { onToggleExistingTag(tag.id) },
+                            )
+                        }
                     }
-                    draft.suggestedNewTagNames.forEach { add("#$it (新)") }
-                }
-                if (tagNames.isNotEmpty()) {
-                    Text(
-                        text = tagNames.joinToString("  "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    draft.suggestedNewTagNames.forEach { newName ->
+                        DraftTagRemovableChip(
+                            label = "#$newName (新)",
+                            isSuggestedNew = true,
+                            enabled = enabled,
+                            onRemove = { onRemoveSuggestedTag(newName) },
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DraftTagRemovableChip(
+    label: String,
+    isSuggestedNew: Boolean,
+    enabled: Boolean,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (isSuggestedNew) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onRemove),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSuggestedNew) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
+            )
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "移除标签 $label",
+                tint = if (isSuggestedNew) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 }
@@ -973,6 +1036,7 @@ private fun AiDraftTagPickerDialog(
     selectedTagIds: Set<Long>,
     suggestedNewTags: List<String>,
     onToggleTag: (Long) -> Unit,
+    onRemoveSuggestedTag: (String) -> Unit,
     onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -981,15 +1045,36 @@ private fun AiDraftTagPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("选择或新建标签") },
+        title = { Text("选择或编辑标签") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (suggestedNewTags.isNotEmpty()) {
-                    Text(
-                        text = "AI 识别的新标签（入账时自动创建）：${suggestedNewTags.joinToString(" ") { "#$it" }}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "AI 建议的新标签（点击 × 可取消，保留的将在入账时创建）：",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            suggestedNewTags.forEach { tagName ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { onRemoveSuggestedTag(tagName) },
+                                    label = { Text("#$tagName (新)") },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "取消新标签 $tagName",
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
                 if (allTags.isNotEmpty()) {
                     FlowRow(
