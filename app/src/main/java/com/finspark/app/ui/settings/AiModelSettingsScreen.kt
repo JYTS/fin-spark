@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -88,6 +89,7 @@ fun AiModelSettingsRoute(
         onSetDefault = viewModel::setDefaultProfile,
         onSetVision = viewModel::setVisionProfile,
         onTestProfile = viewModel::testProfileConnection,
+        onClearFeedback = viewModel::clearFeedback,
         onDismissDecryptionNotice = viewModel::acknowledgeDecryptionResetNotice,
         onDismissEditor = viewModel::dismissProfileDialog,
         onApplyPreset = viewModel::applyPresetToForm,
@@ -113,6 +115,7 @@ fun AiModelSettingsScreen(
     onSetDefault: (String) -> Unit,
     onSetVision: (String?) -> Unit,
     onTestProfile: (AiModelProfile) -> Unit,
+    onClearFeedback: () -> Unit,
     onDismissDecryptionNotice: () -> Unit,
     onDismissEditor: () -> Unit,
     onApplyPreset: (AiModelPreset) -> Unit,
@@ -224,12 +227,28 @@ fun AiModelSettingsScreen(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onClearFeedback, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭提示",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -239,12 +258,28 @@ fun AiModelSettingsScreen(
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onClearFeedback, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "关闭错误提示",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -721,8 +756,12 @@ private fun AiProfileEditorDialog(
     var showApiKey by remember { mutableStateOf(false) }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = { if (!form.isSaving) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !form.isSaving,
+            dismissOnClickOutside = !form.isSaving,
+        ),
     ) {
         Surface(
             shape = RoundedCornerShape(FinSparkDesign.CardCorner),
@@ -892,7 +931,7 @@ private fun AiProfileEditorDialog(
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = onDismiss, enabled = !form.isSaving) {
                         Text("取消")
                     }
                     Button(

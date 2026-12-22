@@ -105,7 +105,9 @@ class AiModelSettingsViewModel(
 
     private val localState = MutableStateFlow(AiSettingsLocalState())
     private var editorTestJob: Job? = null
+    private var editorTestSeq: Long = 0L
     private val cardTestJobs = mutableMapOf<String, Job>()
+    private val cardTestSeqs = mutableMapOf<String, Long>()
 
     private val profilesFlow = encryptedSettingsStore.observeAiProfiles()
 
@@ -183,6 +185,7 @@ class AiModelSettingsViewModel(
     }
 
     fun applyPresetToForm(preset: AiModelPreset) {
+        cancelEditorTest()
         localState.update { state ->
             val form = state.editorForm ?: return@update state
             state.copy(
@@ -191,6 +194,7 @@ class AiModelSettingsViewModel(
                     baseUrl = preset.baseUrl,
                     modelName = preset.modelName,
                     supportsVision = preset.supportsVision,
+                    isTesting = false,
                     testStatusMessage = null,
                     testSucceeded = null,
                     errorMessage = null,
@@ -204,15 +208,18 @@ class AiModelSettingsViewModel(
     }
 
     fun updateFormBaseUrl(value: String) {
-        updateForm { it.copy(baseUrl = value, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+        cancelEditorTest()
+        updateForm { it.copy(baseUrl = value, isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
     }
 
     fun updateFormApiKey(value: String) {
-        updateForm { it.copy(apiKey = value, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+        cancelEditorTest()
+        updateForm { it.copy(apiKey = value, isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
     }
 
     fun updateFormModelName(value: String) {
-        updateForm { it.copy(modelName = value.take(80), testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+        cancelEditorTest()
+        updateForm { it.copy(modelName = value.take(80), isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
     }
 
     fun updateFormSupportsVision(enabled: Boolean) {
@@ -223,7 +230,8 @@ class AiModelSettingsViewModel(
         val currentForm = localState.value.editorForm ?: return
         val draftProfile = buildValidatedProfile(currentForm) ?: return
 
-        cancelEditorTest()
+        editorTestJob?.cancel()
+        val mySeq = ++editorTestSeq
         updateForm {
             it.copy(
                 isTesting = true,
@@ -236,6 +244,7 @@ class AiModelSettingsViewModel(
             try {
                 when (val result = openAiCompatibleClient.testConnection(draftProfile)) {
                     is AiClientResult.Success -> {
+                        if (editorTestSeq != mySeq) return@launch
                         val modelSuffix = result.model?.let { " · $it" }.orEmpty()
                         updateForm {
                             it.copy(
@@ -247,6 +256,7 @@ class AiModelSettingsViewModel(
                         }
                     }
                     is AiClientResult.Failure -> {
+                        if (editorTestSeq != mySeq) return@launch
                         updateForm {
                             it.copy(
                                 isTesting = false,
@@ -257,13 +267,20 @@ class AiModelSettingsViewModel(
                     }
                 }
             } catch (e: CancellationException) {
-                updateForm { it.copy(isTesting = false) }
+                if (editorTestSeq == mySeq) {
+                    updateForm { it.copy(isTesting = false) }
+                }
                 throw e
+            } finally {
+                if (editorTestSeq == mySeq) {
+                    editorTestJob = null
+                }
             }
         }
     }
 
     fun cancelEditorTest() {
+        editorTestSeq++
         editorTestJob?.cancel()
         editorTestJob = null
         updateForm { it.copy(isTesting = false) }
@@ -275,6 +292,10 @@ class AiModelSettingsViewModel(
         val validated = buildValidatedProfile(currentForm) ?: return
 
         cancelEditorTest()
+        // Cancel any in-flight card test & clear stale test status for the edited profile
+        cardTestSeqs[validated.id] = (cardTestSeqs[validated.id] ?: 0L) + 1L
+        cardTestJobs.remove(validated.id)?.cancel()
+
         updateForm { it.copy(isSaving = true, errorMessage = null) }
         viewModelScope.launch {
             try {
@@ -282,6 +303,7 @@ class AiModelSettingsViewModel(
                 localState.update {
                     it.copy(
                         editorForm = null,
+                        profileTestStatuses = it.profileTestStatuses - validated.id,
                         statusMessage = if (currentForm.isEditMode) {
                             "已更新模型配置「${validated.name}」"
                         } else {
@@ -328,6 +350,7 @@ class AiModelSettingsViewModel(
     }
 
     fun deleteProfile(profileId: String) {
+        cardTestSeqs[profileId] = (cardTestSeqs[profileId] ?: 0L) + 1L
         cardTestJobs.remove(profileId)?.cancel()
         viewModelScope.launch {
             val name = uiState.value.config.profiles.firstOrNull { it.id == profileId }?.name.orEmpty()
@@ -343,7 +366,10 @@ class AiModelSettingsViewModel(
     }
 
     fun testProfileConnection(profile: AiModelProfile) {
+        val mySeq = (cardTestSeqs[profile.id] ?: 0L) + 1L
+        cardTestSeqs[profile.id] = mySeq
         cardTestJobs.remove(profile.id)?.cancel()
+
         localState.update { state ->
             state.copy(
                 profileTestStatuses = state.profileTestStatuses + (
@@ -353,7 +379,7 @@ class AiModelSettingsViewModel(
                 errorMessage = null,
             )
         }
-        cardTestJobs[profile.id] = viewModelScope.launch {
+        val launchedJob = viewModelScope.launch {
             try {
                 val status = when (val result = openAiCompatibleClient.testConnection(profile)) {
                     is AiClientResult.Success -> ProfileTestStatus(
@@ -367,18 +393,25 @@ class AiModelSettingsViewModel(
                         message = result.userMessage,
                     )
                 }
-                localState.update { state ->
-                    state.copy(profileTestStatuses = state.profileTestStatuses + (profile.id to status))
+                if (cardTestSeqs[profile.id] == mySeq) {
+                    localState.update { state ->
+                        state.copy(profileTestStatuses = state.profileTestStatuses + (profile.id to status))
+                    }
                 }
             } catch (e: CancellationException) {
-                localState.update { state ->
-                    state.copy(profileTestStatuses = state.profileTestStatuses - profile.id)
+                if (cardTestSeqs[profile.id] == mySeq) {
+                    localState.update { state ->
+                        state.copy(profileTestStatuses = state.profileTestStatuses - profile.id)
+                    }
                 }
                 throw e
             } finally {
-                cardTestJobs.remove(profile.id)
+                if (cardTestSeqs[profile.id] == mySeq) {
+                    cardTestJobs.remove(profile.id)
+                }
             }
         }
+        cardTestJobs[profile.id] = launchedJob
     }
 
     private fun buildValidatedProfile(form: AiProfileFormState): AiModelProfile? {

@@ -145,6 +145,76 @@ class AiModelSettingsViewModelTest {
         assertEquals(gemini.id, vm.uiState.value.config.defaultProfileId)
     }
 
+    @Test
+    fun viewModel_handlesEditorTestCancellationEditVisionUnbindInvalidKeyAndCorruptionReset() = runTest(testDispatcher) {
+        val dataStore = InMemoryPrefsDataStore()
+        val initialStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        initialStore.upsertAiProfile(
+            AiModelProfile(
+                id = "p1",
+                name = "Vision Model",
+                baseUrl = "https://api.openai.com/v1",
+                apiKey = "sk-old-valid-key",
+                modelName = "gpt-4o-mini",
+                supportsVision = true,
+            ),
+        )
+
+        // Rotated key simulates Keystore corruption -> ViewModel init clears & raises reset notice
+        val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val vm = AiModelSettingsViewModel(rotatedStore, client, fixedClock)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showDecryptionResetNotice)
+        vm.acknowledgeDecryptionResetNotice()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showDecryptionResetNotice)
+
+        // Invalid API key with whitespace is rejected
+        vm.openAddProfileDialog(AiModelPreset.OPENAI)
+        vm.updateFormApiKey("sk-invalid key")
+        vm.saveEditorProfile()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.editorForm?.errorMessage)
+
+        // Save valid vision profile, assign as dedicated vision, then edit supportsVision = false -> auto-unbinds
+        vm.updateFormApiKey("sk-valid-key")
+        vm.saveEditorProfile()
+        advanceUntilIdle()
+        val saved = vm.uiState.value.config.profiles.single()
+        vm.setVisionProfile(saved.id)
+        advanceUntilIdle()
+        assertEquals(saved.id, vm.uiState.value.config.visionProfileId)
+
+        vm.openEditProfileDialog(saved)
+        vm.updateFormSupportsVision(false)
+        vm.saveEditorProfile()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.config.visionProfileId)
+        assertFalse(vm.uiState.value.config.profiles.single().supportsVision)
+
+        // Setting non-vision profile as dedicated vision fails with error message & clearFeedback clears it
+        vm.setVisionProfile(saved.id)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.clearFeedback()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+
+        // Rapid cancel-and-retest in editor does not clobber active isTesting state
+        val httpsClient = OpenAiCompatibleClient(
+            OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build(),
+            allowInsecureHttpForTesting = true,
+        )
+        val slowVm = AiModelSettingsViewModel(rotatedStore, httpsClient, fixedClock)
+        advanceUntilIdle()
+        slowVm.openAddProfileDialog(AiModelPreset.OPENAI)
+        slowVm.updateFormApiKey("sk-editor-test")
+        slowVm.testEditorConnection()
+        slowVm.cancelEditorTest()
+        advanceUntilIdle()
+        assertEquals(false, slowVm.uiState.value.editorForm?.isTesting)
+    }
+
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
