@@ -54,18 +54,26 @@ class ScreenshotProcessor(
     private val contentResolver: ContentResolver,
 ) {
     suspend fun processUri(uri: Uri): ScreenshotProcessResult = withContext(Dispatchers.IO) {
-        val rawBytes = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES)
-            ?: return@withContext ScreenshotProcessResult.Failure(
+        when (val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES)) {
+            BoundedReadResult.Unreadable -> ScreenshotProcessResult.Failure(
                 kind = ScreenshotFailureKind.UNREADABLE_URI,
                 userMessage = "无法读取所选图片，请重新选择截图",
             )
-        if (rawBytes.isEmpty()) {
-            return@withContext ScreenshotProcessResult.Failure(
+            BoundedReadResult.ExceededLimit -> ScreenshotProcessResult.Failure(
                 kind = ScreenshotFailureKind.TOO_LARGE_RAW,
                 userMessage = "原图超过 20 MB 上限，请选择更小的截图",
             )
+            is BoundedReadResult.Success -> {
+                if (readResult.bytes.isEmpty()) {
+                    ScreenshotProcessResult.Failure(
+                        kind = ScreenshotFailureKind.DECODE_FAILED,
+                        userMessage = "所选图片文件为空，请重新选择有效截图",
+                    )
+                } else {
+                    processRawBytes(readResult.bytes)
+                }
+            }
         }
-        processRawBytes(rawBytes)
     }
 
     /**
@@ -77,8 +85,10 @@ class ScreenshotProcessor(
         maxSidePx: Int = DEFAULT_THUMBNAIL_MAX_SIDE,
     ): ImageBitmap? = withContext(Dispatchers.IO) {
         try {
-            val rawBytes = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES) ?: return@withContext null
-            if (rawBytes.isEmpty()) return@withContext null
+            val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES)
+            val rawBytes = (readResult as? BoundedReadResult.Success)?.bytes
+                ?.takeIf { it.isNotEmpty() }
+                ?: return@withContext null
             val exifOrientation = readExifOrientation(rawBytes)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
@@ -226,16 +236,12 @@ class ScreenshotProcessor(
         }
     }
 
-    /**
-     * Reads up to [maxBytes] incrementally.
-     * Returns `null` if stream cannot be opened, or `ByteArray(0)` sentinel if input exceeds [maxBytes].
-     */
-    private fun readBoundedBytesFromUri(uri: Uri, maxBytes: Int): ByteArray? {
+    private fun readBoundedBytesFromUri(uri: Uri, maxBytes: Int): BoundedReadResult {
         return try {
-            val stream = contentResolver.openInputStream(uri) ?: return null
+            val stream = contentResolver.openInputStream(uri) ?: return BoundedReadResult.Unreadable
             stream.use { readBoundedBytes(it, maxBytes) }
         } catch (_: Exception) {
-            null
+            BoundedReadResult.Unreadable
         }
     }
 
@@ -301,10 +307,16 @@ class ScreenshotProcessor(
         private const val FALLBACK_SCALE_FACTOR = 0.8f
         private const val MAX_FALLBACK_DOWNSCALE_ROUNDS = 3
 
+        internal sealed interface BoundedReadResult {
+            data class Success(val bytes: ByteArray) : BoundedReadResult
+            data object ExceededLimit : BoundedReadResult
+            data object Unreadable : BoundedReadResult
+        }
+
         /**
-         * Streaming bounded reader; returns empty ByteArray sentinel if stream exceeds [maxBytes].
+         * Streaming bounded reader distinguishing empty streams from over-limit inputs.
          */
-        internal fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray {
+        internal fun readBoundedBytes(stream: InputStream, maxBytes: Int): BoundedReadResult {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             var total = 0
@@ -313,15 +325,16 @@ class ScreenshotProcessor(
                 if (read <= 0) break
                 total += read
                 if (total > maxBytes) {
-                    return ByteArray(0)
+                    return BoundedReadResult.ExceededLimit
                 }
                 out.write(buffer, 0, read)
             }
-            return out.toByteArray()
+            return BoundedReadResult.Success(out.toByteArray())
         }
 
         /**
-         * Computes power-of-2 `inSampleSize` so decoded bitmap stays near target bounds without OOM.
+         * Computes power-of-2 `inSampleSize` against target dimensions so tall/scrolling
+         * screenshots (e.g. 1080x25000) are downsampled during decode instead of allocating OOM bitmaps.
          */
         fun computeInSampleSize(
             srcWidth: Int,
@@ -330,18 +343,10 @@ class ScreenshotProcessor(
             maxPixels: Int = MAX_TOTAL_PIXELS,
         ): Int {
             if (srcWidth <= 0 || srcHeight <= 0) return 1
+            val (targetW, targetH) = computeTargetDimensions(srcWidth, srcHeight, maxShortSide, maxPixels)
             var sampleSize = 1
-            while (true) {
-                val next = sampleSize * 2
-                val nextW = srcWidth / next
-                val nextH = srcHeight / next
-                val nextShort = min(nextW, nextH)
-                val nextPixels = nextW.toLong() * nextH.toLong()
-                if (nextShort >= maxShortSide && nextPixels >= maxPixels.toLong()) {
-                    sampleSize = next
-                } else {
-                    break
-                }
+            while ((srcWidth / (sampleSize * 2)) >= targetW && (srcHeight / (sampleSize * 2)) >= targetH) {
+                sampleSize *= 2
             }
             return sampleSize
         }

@@ -137,12 +137,20 @@ class AiRecordParserAndScreenshotTest {
         assertTrue(minOf(tw, th) <= ScreenshotProcessor.MAX_SHORT_SIDE_PX)
         assertTrue(tw.toLong() * th.toLong() <= ScreenshotProcessor.MAX_TOTAL_PIXELS.toLong())
 
+        // 4096 x 4096 targets 1024 x 1024 -> exact inSampleSize = 4 (16x RAM reduction)
         val sample = ScreenshotProcessor.computeInSampleSize(4096, 4096)
-        assertEquals(2, sample)
+        assertEquals(4, sample)
 
-        // Streaming cap returns empty sentinel without allocating unbounded array
+        // Tall scrolling screenshot (1080 x 25000) downsamples during decode (inSampleSize = 2)
+        val tallSample = ScreenshotProcessor.computeInSampleSize(1080, 25000)
+        assertEquals(2, tallSample)
+
+        // Streaming cap distinguishes ExceededLimit from empty stream
         val overCap = ScreenshotProcessor.readBoundedBytes(ByteArrayInputStream(ByteArray(1024)), maxBytes = 512)
-        assertEquals(0, overCap.size)
+        assertEquals(ScreenshotProcessor.Companion.BoundedReadResult.ExceededLimit, overCap)
+        val emptyStream = ScreenshotProcessor.readBoundedBytes(ByteArrayInputStream(ByteArray(0)), maxBytes = 512)
+        assertTrue(emptyStream is ScreenshotProcessor.Companion.BoundedReadResult.Success)
+        assertEquals(0, (emptyStream as ScreenshotProcessor.Companion.BoundedReadResult.Success).bytes.size)
 
         // Robolectric end-to-end compression produces <= 1.5 MiB JPEG data URI with NO_WRAP base64
         val context = ApplicationProvider.getApplicationContext<Application>()

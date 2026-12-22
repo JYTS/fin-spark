@@ -191,7 +191,7 @@ class OpenAiCompatibleClientTest {
         assertEquals(AiFailureKind.REDIRECT_BLOCKED, (redirectResult as AiClientResult.Failure).kind)
         server.takeRequest()
 
-        // 401 error scrubs any echoed sk-... token
+        // 401 error scrubs any echoed sk-... or non-sk (e.g. Gemini AIza...) token
         server.enqueue(
             MockResponse()
                 .setResponseCode(401)
@@ -202,6 +202,17 @@ class OpenAiCompatibleClientTest {
         val unauth = unauthResult as AiClientResult.Failure
         assertEquals(AiFailureKind.UNAUTHORIZED, unauth.kind)
         assertFalse(unauth.userMessage.contains("sk-valid-key-9999"))
+        server.takeRequest()
+
+        val geminiKeyProfile = baseProfile.copy(apiKey = "AIzaSyExampleKey123456789")
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"error":{"message":"Key AIzaSyExampleKey123456789 rejected"}}"""),
+        )
+        val geminiErr = client.testConnection(geminiKeyProfile) as AiClientResult.Failure
+        assertEquals(AiFailureKind.UNAUTHORIZED, geminiErr.kind)
+        assertFalse(geminiErr.userMessage.contains("AIzaSyExampleKey123456789"))
         server.takeRequest()
 
         // 400 BAD_REQUEST distinguished for M4 non-tool fallback

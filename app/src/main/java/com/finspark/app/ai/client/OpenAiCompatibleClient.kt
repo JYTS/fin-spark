@@ -164,7 +164,7 @@ class OpenAiCompatibleClient internal constructor(
         }
 
         val startNanos = System.nanoTime()
-        return executeCancellable(request, startNanos)
+        return executeCancellable(request, startNanos, cleanKey)
     }
 
     suspend fun testConnection(profile: AiModelProfile): AiClientResult {
@@ -178,6 +178,7 @@ class OpenAiCompatibleClient internal constructor(
     private suspend fun executeCancellable(
         request: Request,
         startNanos: Long,
+        apiKeyForRedaction: String,
     ): AiClientResult = suspendCancellableCoroutine { continuation ->
         val call = httpClient.newCall(request)
         continuation.invokeOnCancellation {
@@ -216,7 +217,7 @@ class OpenAiCompatibleClient internal constructor(
                 override fun onResponse(call: Call, response: Response) {
                     val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
                     val result = response.use { res ->
-                        parseHttpResponse(res, latencyMs)
+                        parseHttpResponse(call, res, latencyMs, apiKeyForRedaction)
                     }
                     if (continuation.isActive) {
                         continuation.resume(result)
@@ -226,14 +227,45 @@ class OpenAiCompatibleClient internal constructor(
         )
     }
 
-    private fun parseHttpResponse(response: Response, latencyMs: Long): AiClientResult {
+    private fun parseHttpResponse(
+        call: Call,
+        response: Response,
+        latencyMs: Long,
+        apiKeyForRedaction: String,
+    ): AiClientResult {
         val code = response.code
         val bodyText = try {
             response.body?.string().orEmpty()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            ""
+        } catch (e: SocketTimeoutException) {
+            return if (call.isCanceled()) {
+                AiClientResult.Failure(
+                    kind = AiFailureKind.CANCELLED,
+                    userMessage = "已取消 AI 请求",
+                    httpCode = code,
+                )
+            } else {
+                AiClientResult.Failure(
+                    kind = AiFailureKind.TIMEOUT,
+                    userMessage = "AI 响应体读取超时，请稍后重试",
+                    httpCode = code,
+                )
+            }
+        } catch (_: IOException) {
+            return if (call.isCanceled()) {
+                AiClientResult.Failure(
+                    kind = AiFailureKind.CANCELLED,
+                    userMessage = "已取消 AI 请求",
+                    httpCode = code,
+                )
+            } else {
+                AiClientResult.Failure(
+                    kind = AiFailureKind.NETWORK,
+                    userMessage = "读取 AI 响应时网络中断，请稍后重试",
+                    httpCode = code,
+                )
+            }
         }
 
         if (code in 300..399) {
@@ -245,7 +277,7 @@ class OpenAiCompatibleClient internal constructor(
         }
 
         if (code !in 200..299) {
-            val apiErrorSummary = extractSafeErrorMessage(bodyText)
+            val apiErrorSummary = extractSafeErrorMessage(bodyText, apiKeyForRedaction)
             val suffix = if (apiErrorSummary.isNotBlank()) "（$apiErrorSummary）" else ""
             return when (code) {
                 401, 403 -> AiClientResult.Failure(
@@ -464,7 +496,10 @@ class OpenAiCompatibleClient internal constructor(
         }
     }
 
-    private fun extractSafeErrorMessage(bodyText: String): String {
+    private fun extractSafeErrorMessage(
+        bodyText: String,
+        apiKeyForRedaction: String,
+    ): String {
         if (bodyText.isBlank()) return ""
         return try {
             val root = json.parseToJsonElement(bodyText) as? JsonObject ?: return ""
@@ -474,10 +509,14 @@ class OpenAiCompatibleClient internal constructor(
                 is JsonPrimitive -> errObj.contentOrNull.orEmpty()
                 else -> (root["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             }
-            raw.replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "sk-***")
+            var scrubbed = raw
+                .replace(Regex("sk-[A-Za-z0-9_-]{8,}"), "sk-***")
+                .replace(Regex("AIza[0-9A-Za-z_-]{12,}"), "AIza***")
                 .replace(Regex("Bearer\\s+\\S+", RegexOption.IGNORE_CASE), "Bearer ***")
-                .trim()
-                .take(120)
+            if (apiKeyForRedaction.length >= 4) {
+                scrubbed = scrubbed.replace(apiKeyForRedaction, "***")
+            }
+            scrubbed.trim().take(120)
         } catch (_: Exception) {
             ""
         }
