@@ -3,6 +3,7 @@ package com.finspark.app.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finspark.app.ai.client.AiClientResult
+import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiProfilesConfig
@@ -25,6 +26,7 @@ enum class AiModelPreset(
     val baseUrl: String,
     val modelName: String,
     val supportsVision: Boolean,
+    val commonModels: List<String>,
 ) {
     OPENAI(
         displayName = "OpenAI",
@@ -32,6 +34,7 @@ enum class AiModelPreset(
         baseUrl = "https://api.openai.com/v1",
         modelName = "gpt-4o-mini",
         supportsVision = true,
+        commonModels = listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "o4-mini"),
     ),
     DEEPSEEK(
         displayName = "DeepSeek",
@@ -39,6 +42,7 @@ enum class AiModelPreset(
         baseUrl = "https://api.deepseek.com",
         modelName = "deepseek-chat",
         supportsVision = false,
+        commonModels = listOf("deepseek-chat", "deepseek-reasoner"),
     ),
     GEMINI(
         displayName = "Gemini",
@@ -46,6 +50,7 @@ enum class AiModelPreset(
         baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
         modelName = "gemini-2.5-flash",
         supportsVision = true,
+        commonModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
     ),
     CUSTOM(
         displayName = "自定义",
@@ -53,6 +58,7 @@ enum class AiModelPreset(
         baseUrl = "",
         modelName = "",
         supportsVision = true,
+        commonModels = emptyList(),
     ),
 }
 
@@ -65,6 +71,11 @@ data class AiProfileFormState(
     val supportsVision: Boolean = true,
     val isTesting: Boolean = false,
     val isSaving: Boolean = false,
+    val isFetchingModels: Boolean = false,
+    val fetchedModels: List<String> = emptyList(),
+    val suggestedModels: List<String> = emptyList(),
+    val fetchModelsMessage: String? = null,
+    val fetchModelsFailed: Boolean = false,
     val testStatusMessage: String? = null,
     val testSucceeded: Boolean? = null,
     val errorMessage: String? = null,
@@ -106,6 +117,8 @@ class AiModelSettingsViewModel(
     private val localState = MutableStateFlow(AiSettingsLocalState())
     private var editorTestJob: Job? = null
     private var editorTestSeq: Long = 0L
+    private var modelFetchJob: Job? = null
+    private var modelFetchSeq: Long = 0L
     private val cardTestJobs = mutableMapOf<String, Job>()
     private val cardTestSeqs = mutableMapOf<String, Long>()
 
@@ -145,6 +158,7 @@ class AiModelSettingsViewModel(
 
     fun openAddProfileDialog(preset: AiModelPreset = AiModelPreset.OPENAI) {
         cancelEditorTest()
+        cancelFetchModels()
         localState.update {
             it.copy(
                 editorForm = AiProfileFormState(
@@ -154,6 +168,7 @@ class AiModelSettingsViewModel(
                     apiKey = "",
                     modelName = preset.modelName,
                     supportsVision = preset.supportsVision,
+                    suggestedModels = preset.commonModels,
                 ),
                 statusMessage = null,
                 errorMessage = null,
@@ -163,6 +178,11 @@ class AiModelSettingsViewModel(
 
     fun openEditProfileDialog(profile: AiModelProfile) {
         cancelEditorTest()
+        cancelFetchModels()
+        val matchedPreset = AiModelPreset.entries.firstOrNull {
+            it != AiModelPreset.CUSTOM &&
+                profile.baseUrl.trim().startsWith(it.baseUrl.trimEnd('/'), ignoreCase = true)
+        }
         localState.update {
             it.copy(
                 editorForm = AiProfileFormState(
@@ -172,6 +192,7 @@ class AiModelSettingsViewModel(
                     apiKey = profile.apiKey,
                     modelName = profile.modelName,
                     supportsVision = profile.supportsVision,
+                    suggestedModels = matchedPreset?.commonModels.orEmpty(),
                 ),
                 statusMessage = null,
                 errorMessage = null,
@@ -181,11 +202,13 @@ class AiModelSettingsViewModel(
 
     fun dismissProfileDialog() {
         cancelEditorTest()
+        cancelFetchModels()
         localState.update { it.copy(editorForm = null) }
     }
 
     fun applyPresetToForm(preset: AiModelPreset) {
         cancelEditorTest()
+        cancelFetchModels()
         localState.update { state ->
             val form = state.editorForm ?: return@update state
             state.copy(
@@ -194,6 +217,11 @@ class AiModelSettingsViewModel(
                     baseUrl = preset.baseUrl,
                     modelName = preset.modelName,
                     supportsVision = preset.supportsVision,
+                    suggestedModels = preset.commonModels,
+                    fetchedModels = emptyList(),
+                    isFetchingModels = false,
+                    fetchModelsMessage = null,
+                    fetchModelsFailed = false,
                     isTesting = false,
                     testStatusMessage = null,
                     testSucceeded = null,
@@ -209,17 +237,166 @@ class AiModelSettingsViewModel(
 
     fun updateFormBaseUrl(value: String) {
         cancelEditorTest()
-        updateForm { it.copy(baseUrl = value, isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+        cancelFetchModels()
+        updateForm {
+            it.copy(
+                baseUrl = value,
+                isTesting = false,
+                isFetchingModels = false,
+                fetchedModels = emptyList(),
+                fetchModelsMessage = null,
+                fetchModelsFailed = false,
+                testStatusMessage = null,
+                testSucceeded = null,
+                errorMessage = null,
+            )
+        }
     }
 
     fun updateFormApiKey(value: String) {
+        val previous = localState.value.editorForm
         cancelEditorTest()
-        updateForm { it.copy(apiKey = value, isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+        cancelFetchModels()
+        updateForm {
+            it.copy(
+                apiKey = value,
+                isTesting = false,
+                isFetchingModels = false,
+                fetchedModels = emptyList(),
+                fetchModelsMessage = null,
+                fetchModelsFailed = false,
+                testStatusMessage = null,
+                testSucceeded = null,
+                errorMessage = null,
+            )
+        }
+        // Automatically fetch live model list when pasting a full API key for official providers
+        val baseUrl = previous?.baseUrl.orEmpty()
+        val prevLen = previous?.apiKey?.trim()?.length ?: 0
+        val newTrimmed = value.trim()
+        if (
+            OpenAiCompatibleClient.isOfficialAutoFetchBaseUrl(baseUrl) &&
+            newTrimmed.length >= 20 &&
+            (newTrimmed.length - prevLen) >= 12 &&
+            OpenAiCompatibleClient.validateApiKey(newTrimmed) != null
+        ) {
+            fetchModelsForEditor()
+        }
     }
 
     fun updateFormModelName(value: String) {
         cancelEditorTest()
         updateForm { it.copy(modelName = value.take(80), isTesting = false, testStatusMessage = null, testSucceeded = null, errorMessage = null) }
+    }
+
+    fun selectModelFromList(modelId: String) {
+        cancelEditorTest()
+        val inferredVision = OpenAiCompatibleClient.inferSupportsVision(modelId)
+        updateForm {
+            it.copy(
+                modelName = modelId.take(80),
+                supportsVision = inferredVision ?: it.supportsVision,
+                isTesting = false,
+                testStatusMessage = null,
+                testSucceeded = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun fetchModelsForEditor() {
+        val currentForm = localState.value.editorForm ?: return
+        val baseUrl = currentForm.baseUrl.trim()
+        val apiKey = currentForm.apiKey.trim()
+        if (baseUrl.isEmpty() || !OpenAiCompatibleClient.isValidHttpsBaseUrl(baseUrl)) {
+            updateForm {
+                it.copy(
+                    fetchModelsFailed = true,
+                    fetchModelsMessage = "请先填写有效的 HTTPS Base URL",
+                )
+            }
+            return
+        }
+        if (OpenAiCompatibleClient.validateApiKey(apiKey) == null) {
+            updateForm {
+                it.copy(
+                    fetchModelsFailed = true,
+                    fetchModelsMessage = "请先填写有效的 API Key 后再拉取模型列表",
+                )
+            }
+            return
+        }
+
+        modelFetchJob?.cancel()
+        val mySeq = ++modelFetchSeq
+        updateForm {
+            it.copy(
+                isFetchingModels = true,
+                fetchModelsMessage = null,
+                fetchModelsFailed = false,
+            )
+        }
+        modelFetchJob = viewModelScope.launch {
+            try {
+                when (val result = openAiCompatibleClient.fetchModels(baseUrl, apiKey)) {
+                    is AiModelsListResult.Success -> {
+                        if (modelFetchSeq != mySeq) return@launch
+                        updateForm { form ->
+                            val autoFillModel = form.modelName.ifBlank { result.models.firstOrNull().orEmpty() }
+                            val inferred = if (form.modelName.isBlank() && autoFillModel.isNotBlank()) {
+                                OpenAiCompatibleClient.inferSupportsVision(autoFillModel)
+                            } else {
+                                null
+                            }
+                            form.copy(
+                                isFetchingModels = false,
+                                fetchedModels = result.models,
+                                modelName = autoFillModel,
+                                supportsVision = inferred ?: form.supportsVision,
+                                fetchModelsFailed = false,
+                                fetchModelsMessage = "已拉取 ${result.models.size} 个可用模型",
+                            )
+                        }
+                    }
+                    is AiModelsListResult.Failure -> {
+                        if (modelFetchSeq != mySeq) return@launch
+                        updateForm {
+                            it.copy(
+                                isFetchingModels = false,
+                                fetchModelsFailed = true,
+                                fetchModelsMessage = result.userMessage,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (modelFetchSeq == mySeq) {
+                    updateForm { it.copy(isFetchingModels = false) }
+                }
+                throw e
+            } catch (_: Throwable) {
+                if (modelFetchSeq == mySeq) {
+                    updateForm {
+                        it.copy(
+                            isFetchingModels = false,
+                            fetchModelsFailed = true,
+                            fetchModelsMessage = "拉取模型列表失败，可手动填写 Model ID",
+                        )
+                    }
+                }
+            } finally {
+                if (modelFetchSeq == mySeq) {
+                    modelFetchJob = null
+                }
+            }
+        }
+    }
+
+    fun cancelFetchModels() {
+        modelFetchSeq++
+        modelFetchJob?.cancel()
+        modelFetchJob = null
+        updateForm { it.copy(isFetchingModels = false) }
     }
 
     fun updateFormSupportsVision(enabled: Boolean) {
@@ -292,6 +469,7 @@ class AiModelSettingsViewModel(
         val validated = buildValidatedProfile(currentForm) ?: return
 
         cancelEditorTest()
+        cancelFetchModels()
         // Cancel any in-flight card test & clear stale test status for the edited profile
         cardTestSeqs[validated.id] = (cardTestSeqs[validated.id] ?: 0L) + 1L
         cardTestJobs.remove(validated.id)?.cancel()

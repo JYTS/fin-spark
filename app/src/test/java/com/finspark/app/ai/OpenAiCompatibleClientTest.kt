@@ -4,6 +4,7 @@ import com.finspark.app.ai.client.AiChatMessage
 import com.finspark.app.ai.client.AiClientResult
 import com.finspark.app.ai.client.AiContentPart
 import com.finspark.app.ai.client.AiFailureKind
+import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.AiToolDefinition
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiModelProfile
@@ -81,6 +82,69 @@ class OpenAiCompatibleClientTest {
         )
         // Production strictly rejects cleartext HTTP
         assertNull(OpenAiCompatibleClient.resolveChatCompletionsUrl("http://api.openai.com/v1", allowInsecureHttp = false))
+
+        // resolveModelsUrl normalizes all official & custom patterns
+        assertEquals(
+            "https://api.openai.com/v1/models",
+            OpenAiCompatibleClient.resolveModelsUrl("https://api.openai.com/v1")?.toString(),
+        )
+        assertEquals(
+            "https://api.deepseek.com/v1/models",
+            OpenAiCompatibleClient.resolveModelsUrl("https://api.deepseek.com")?.toString(),
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/openai/models",
+            OpenAiCompatibleClient.resolveModelsUrl("https://generativelanguage.googleapis.com/v1beta/openai/")?.toString(),
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/models?key=abc",
+            OpenAiCompatibleClient.resolveModelsUrl("https://proxy.example.com/v1/chat/completions?key=abc")?.toString(),
+        )
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gpt-4o-mini"))
+        assertEquals(true, OpenAiCompatibleClient.inferSupportsVision("gemini-2.5-flash"))
+        assertEquals(false, OpenAiCompatibleClient.inferSupportsVision("deepseek-chat"))
+        assertNull(OpenAiCompatibleClient.inferSupportsVision("my-custom-finetune"))
+    }
+
+    @Test
+    fun fetchModels_filtersNonChatModelsStripsGeminiPrefixSortsAndRedactsKey() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "data": [
+                        {"id": "text-embedding-3-large"},
+                        {"id": "whisper-1"},
+                        {"id": "models/gemini-2.5-flash"},
+                        {"id": "gpt-4o-mini"},
+                        {"id": "deepseek-chat"},
+                        {"id": "z-custom-chat"}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val res = client.fetchModels(server.url("/v1").toString(), "sk-fetch-key-123")
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/v1/models", req.path)
+        assertEquals("Bearer sk-fetch-key-123", req.getHeader("Authorization"))
+
+        assertTrue(res is AiModelsListResult.Success)
+        val models = (res as AiModelsListResult.Success).models
+        assertFalse(models.contains("text-embedding-3-large"))
+        assertFalse(models.contains("whisper-1"))
+        assertTrue(models.contains("gemini-2.5-flash"))
+        assertEquals(listOf("deepseek-chat", "gemini-2.5-flash", "gpt-4o-mini", "z-custom-chat"), models)
+
+        // 401 error redacts key
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad sk-fetch-key-123"}}"""))
+        val err = client.fetchModels(server.url("/v1").toString(), "sk-fetch-key-123") as AiModelsListResult.Failure
+        assertEquals(AiFailureKind.UNAUTHORIZED, err.kind)
+        assertFalse(err.userMessage.contains("sk-fetch-key-123"))
+        server.takeRequest()
     }
 
     @Test

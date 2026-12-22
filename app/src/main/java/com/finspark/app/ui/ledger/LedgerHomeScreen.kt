@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +52,7 @@ import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
+import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
 import java.time.DayOfWeek
 import java.time.Instant
@@ -77,7 +77,7 @@ fun LedgerHomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .finSparkTopBarPadding(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             MonthHeaderBar(

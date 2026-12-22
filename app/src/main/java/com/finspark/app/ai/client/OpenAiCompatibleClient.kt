@@ -87,6 +87,19 @@ sealed interface AiClientResult {
     ) : AiClientResult
 }
 
+sealed interface AiModelsListResult {
+    data class Success(
+        val models: List<String>,
+        val latencyMs: Long = 0L,
+    ) : AiModelsListResult
+
+    data class Failure(
+        val kind: AiFailureKind,
+        val userMessage: String,
+        val httpCode: Int? = null,
+    ) : AiModelsListResult
+}
+
 /**
  * OpenAI-compatible non-streaming chat/vision/tool client supporting GPT, DeepSeek,
  * Gemini (OpenAI-compatible), and standard HTTPS relays.
@@ -173,6 +186,178 @@ class OpenAiCompatibleClient internal constructor(
             AiChatMessage(role = "user", content = "Reply OK"),
         )
         return chatCompletion(profile = profile, messages = pingMessages, tools = null)
+    }
+
+    /**
+     * Fetches available models from OpenAI-compatible `GET /models` endpoint (supports OpenAI,
+     * DeepSeek, Gemini OpenAI-compatible `/v1beta/openai/models`, and standard HTTPS relays).
+     */
+    suspend fun fetchModels(
+        baseUrl: String,
+        apiKey: String,
+    ): AiModelsListResult {
+        val targetUrl = resolveModelsUrl(baseUrl, allowInsecureHttpForTesting)
+            ?: return AiModelsListResult.Failure(
+                kind = AiFailureKind.INVALID_CONFIG,
+                userMessage = "接口地址无效，必须使用 HTTPS 地址",
+            )
+        val cleanKey = validateApiKey(apiKey)
+            ?: return AiModelsListResult.Failure(
+                kind = AiFailureKind.INVALID_CONFIG,
+                userMessage = "API Key 格式无效（不能为空且不能包含空格、换行或非 ASCII 字符）",
+            )
+
+        val request = try {
+            Request.Builder()
+                .url(targetUrl)
+                .header("Authorization", "Bearer $cleanKey")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+        } catch (_: IllegalArgumentException) {
+            return AiModelsListResult.Failure(
+                kind = AiFailureKind.INVALID_CONFIG,
+                userMessage = "请求头或地址包含非法字符，请检查模型配置",
+            )
+        }
+
+        val startNanos = System.nanoTime()
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (call.isCanceled() || !continuation.isActive) {
+                            if (continuation.isActive) {
+                                continuation.resume(
+                                    AiModelsListResult.Failure(
+                                        kind = AiFailureKind.CANCELLED,
+                                        userMessage = "已取消拉取模型列表",
+                                    ),
+                                )
+                            }
+                            return
+                        }
+                        val failure = when (e) {
+                            is SocketTimeoutException -> AiModelsListResult.Failure(
+                                kind = AiFailureKind.TIMEOUT,
+                                userMessage = "拉取模型列表超时，请稍后重试",
+                            )
+                            else -> AiModelsListResult.Failure(
+                                kind = AiFailureKind.NETWORK,
+                                userMessage = "网络连接失败，无法拉取模型列表",
+                            )
+                        }
+                        if (continuation.isActive) continuation.resume(failure)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                        val result = response.use { res ->
+                            parseModelsHttpResponse(call, res, latencyMs, cleanKey)
+                        }
+                        if (continuation.isActive) continuation.resume(result)
+                    }
+                },
+            )
+        }
+    }
+
+    private fun parseModelsHttpResponse(
+        call: Call,
+        response: Response,
+        latencyMs: Long,
+        apiKeyForRedaction: String,
+    ): AiModelsListResult {
+        val code = response.code
+        val bodyText = try {
+            response.body?.string().orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SocketTimeoutException) {
+            return AiModelsListResult.Failure(
+                kind = if (call.isCanceled()) AiFailureKind.CANCELLED else AiFailureKind.TIMEOUT,
+                userMessage = if (call.isCanceled()) "已取消拉取模型列表" else "读取模型列表超时",
+                httpCode = code,
+            )
+        } catch (_: IOException) {
+            return AiModelsListResult.Failure(
+                kind = if (call.isCanceled()) AiFailureKind.CANCELLED else AiFailureKind.NETWORK,
+                userMessage = if (call.isCanceled()) "已取消拉取模型列表" else "读取模型列表时网络中断",
+                httpCode = code,
+            )
+        }
+
+        if (code in 300..399) {
+            return AiModelsListResult.Failure(
+                kind = AiFailureKind.REDIRECT_BLOCKED,
+                userMessage = "接口发生重定向（HTTP $code），已拒绝跟随",
+                httpCode = code,
+            )
+        }
+        if (code !in 200..299) {
+            val apiErrorSummary = extractSafeErrorMessage(bodyText, apiKeyForRedaction)
+            val suffix = if (apiErrorSummary.isNotBlank()) "（$apiErrorSummary）" else ""
+            val kind = when (code) {
+                401, 403 -> AiFailureKind.UNAUTHORIZED
+                404 -> AiFailureKind.NOT_FOUND
+                429 -> AiFailureKind.RATE_LIMITED
+                400, 422 -> AiFailureKind.BAD_REQUEST
+                else -> AiFailureKind.SERVER_ERROR
+            }
+            val msg = when (code) {
+                401, 403 -> "鉴权失败（HTTP $code），请检查 API Key$suffix"
+                404 -> "该接口不支持自动拉取 /models（HTTP 404），可手动填写模型名称"
+                429 -> "请求过于频繁（HTTP 429），请稍后再试$suffix"
+                else -> "拉取模型列表失败（HTTP $code）$suffix"
+            }
+            return AiModelsListResult.Failure(kind = kind, userMessage = msg, httpCode = code)
+        }
+
+        return try {
+            val root = json.parseToJsonElement(bodyText)
+            val rawArray = when (root) {
+                is JsonObject -> (root["data"] ?: root["models"]) as? JsonArray
+                is JsonArray -> root
+                else -> null
+            } ?: return AiModelsListResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "服务端未返回标准模型列表字段（data）",
+                httpCode = code,
+            )
+
+            val rawIds = rawArray.mapNotNull { elem ->
+                val obj = elem as? JsonObject ?: return@mapNotNull null
+                val rawId = (obj["id"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["name"] as? JsonPrimitive)?.contentOrNull
+                    ?: return@mapNotNull null
+                rawId.trim().removePrefix("models/").takeIf { it.isNotEmpty() }
+            }.distinct()
+
+            if (rawIds.isEmpty()) {
+                return AiModelsListResult.Failure(
+                    kind = AiFailureKind.PARSE_ERROR,
+                    userMessage = "服务端返回的可用模型列表为空",
+                    httpCode = code,
+                )
+            }
+
+            val chatModels = rawIds.filterNot { isNonChatModelId(it) }.ifEmpty { rawIds }
+            val sorted = chatModels.sortedWith(
+                compareBy<String> { modelPriorityRank(it) }.thenBy { it.lowercase() },
+            )
+            AiModelsListResult.Success(models = sorted, latencyMs = latencyMs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            AiModelsListResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "模型列表响应解析失败，请手动输入 Model ID",
+                httpCode = code,
+            )
+        }
     }
 
     private suspend fun executeCancellable(
@@ -563,6 +748,84 @@ class OpenAiCompatibleClient internal constructor(
             finalSegments.forEach { builder.addPathSegment(it) }
             return builder.build()
         }
+
+        fun resolveModelsUrl(
+            rawBaseUrl: String,
+            allowInsecureHttp: Boolean = false,
+        ): HttpUrl? {
+            val trimmed = rawBaseUrl.trim()
+            if (trimmed.isEmpty()) return null
+            val parsed = trimmed.toHttpUrlOrNull() ?: return null
+            if (!allowInsecureHttp && !parsed.isHttps) return null
+            if (parsed.scheme != "https" && parsed.scheme != "http") return null
+
+            val nonEmptySegments = parsed.pathSegments.filter { it.isNotEmpty() }
+            val builder = parsed.newBuilder().encodedPath("/")
+            val finalSegments = when {
+                nonEmptySegments.size >= 2 &&
+                    nonEmptySegments[nonEmptySegments.size - 2].equals("chat", ignoreCase = true) &&
+                    nonEmptySegments.last().equals("completions", ignoreCase = true) ->
+                    nonEmptySegments.dropLast(2) + "models"
+                nonEmptySegments.isNotEmpty() &&
+                    nonEmptySegments.last().equals("models", ignoreCase = true) ->
+                    nonEmptySegments
+                nonEmptySegments.isEmpty() -> listOf("v1", "models")
+                else -> nonEmptySegments + "models"
+            }
+            finalSegments.forEach { builder.addPathSegment(it) }
+            return builder.build()
+        }
+
+        fun isOfficialAutoFetchBaseUrl(rawBaseUrl: String): Boolean {
+            val host = rawBaseUrl.trim().toHttpUrlOrNull()?.host?.lowercase() ?: return false
+            return host == "api.openai.com" ||
+                host == "api.deepseek.com" ||
+                host == "generativelanguage.googleapis.com"
+        }
+
+        /**
+         * Best-effort vision capability inference for common official model families.
+         * Returns `null` for unfamiliar custom IDs so user toggle is preserved.
+         */
+        fun inferSupportsVision(modelId: String): Boolean? {
+            val id = modelId.trim().lowercase()
+            if (id.isEmpty()) return null
+            return when {
+                id.startsWith("deepseek-chat") || id.startsWith("deepseek-reasoner") ||
+                    id.startsWith("gpt-3.5") -> false
+                id.startsWith("gpt-4o") || id.startsWith("gpt-4.1") || id.startsWith("gpt-5") ||
+                    id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4") ||
+                    id.startsWith("gemini-") ||
+                    id.startsWith("claude-3") || id.startsWith("claude-sonnet-4") ||
+                    id.startsWith("claude-opus-4") || id.startsWith("claude-haiku-4") ||
+                    id.contains("-vl") || id.contains("vision") || id.startsWith("glm-4v") -> true
+                else -> null
+            }
+        }
+
+        private fun isNonChatModelId(modelId: String): Boolean {
+            val id = modelId.lowercase()
+            return NON_CHAT_KEYWORDS.any { kw -> id.contains(kw) }
+        }
+
+        private fun modelPriorityRank(modelId: String): Int {
+            val id = modelId.lowercase()
+            return when {
+                id == "gpt-4o-mini" || id == "deepseek-chat" || id == "gemini-2.5-flash" -> 0
+                id == "gpt-4o" || id == "deepseek-reasoner" || id == "gemini-2.5-pro" -> 1
+                id.startsWith("gpt-4.1") || id.startsWith("gpt-5") || id.startsWith("o4") ||
+                    id.startsWith("gemini-2.5") -> 2
+                id.startsWith("gpt-4o") || id.startsWith("o3") || id.startsWith("gemini-2.0") -> 3
+                id.startsWith("deepseek") || id.startsWith("claude") || id.startsWith("qwen") -> 4
+                else -> 5
+            }
+        }
+
+        private val NON_CHAT_KEYWORDS = listOf(
+            "embedding", "whisper", "tts", "dall-e", "moderation",
+            "babbage", "davinci", "curie", "ada", "sora", "imagen",
+            "veo", "aqa", "realtime", "transcribe", "audio-preview",
+        )
 
         fun isValidHttpsBaseUrl(rawBaseUrl: String): Boolean =
             resolveChatCompletionsUrl(rawBaseUrl, allowInsecureHttp = false) != null

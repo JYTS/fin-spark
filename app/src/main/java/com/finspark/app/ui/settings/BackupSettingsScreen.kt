@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.finspark.app.data.local.backup.WebDavSnapshot
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
+import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
 
 @Composable
@@ -183,7 +183,7 @@ fun BackupSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding(),
+                    .finSparkTopBarPadding(),
             ) {
                 Row(
                     modifier = Modifier

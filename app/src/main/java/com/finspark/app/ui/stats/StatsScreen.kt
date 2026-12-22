@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.os.Build
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -85,6 +86,7 @@ import com.finspark.app.domain.model.LedgerTransaction
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
+import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
 import java.time.Instant
 import java.time.ZoneId
@@ -135,7 +137,7 @@ fun StatsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .finSparkTopBarPadding(),
     ) {
         // Top Header + Period Mode (按周 / 按月 / 按年)
         Row(
@@ -1709,6 +1711,17 @@ private fun StatsFullscreenChartDialog(
         DisposableEffect(dialogView, isDark) {
             val window = (dialogView.parent as? DialogWindowProvider)?.window
             if (window != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
                 val controller = WindowCompat.getInsetsController(window, dialogView)
                 controller.isAppearanceLightStatusBars = !isDark
                 controller.isAppearanceLightNavigationBars = !isDark

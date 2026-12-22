@@ -1,6 +1,13 @@
 package com.finspark.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -8,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -37,6 +45,17 @@ object FinSparkDesign {
     val colors: FinSparkColors
         @Composable get() = LocalFinSparkColors.current
 }
+
+/**
+ * Safe top & horizontal inset padding unifying system status bar and display cutout (notch / punch-hole / pill).
+ * Ensures content clears tall camera cutouts in portrait and side cutouts in landscape.
+ */
+@Composable
+fun Modifier.finSparkTopBarPadding(): Modifier = windowInsetsPadding(
+    WindowInsets.statusBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+)
 
 private val LightColors = lightColorScheme(
     primary = LightPrimary,

@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -70,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.ui.theme.FinSparkDesign
+import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -97,6 +100,9 @@ fun AiModelSettingsRoute(
         onUpdateFormBaseUrl = viewModel::updateFormBaseUrl,
         onUpdateFormApiKey = viewModel::updateFormApiKey,
         onUpdateFormModelName = viewModel::updateFormModelName,
+        onSelectModelFromList = viewModel::selectModelFromList,
+        onFetchModels = viewModel::fetchModelsForEditor,
+        onCancelFetchModels = viewModel::cancelFetchModels,
         onUpdateFormSupportsVision = viewModel::updateFormSupportsVision,
         onTestEditor = viewModel::testEditorConnection,
         onCancelEditorTest = viewModel::cancelEditorTest,
@@ -123,6 +129,9 @@ fun AiModelSettingsScreen(
     onUpdateFormBaseUrl: (String) -> Unit,
     onUpdateFormApiKey: (String) -> Unit,
     onUpdateFormModelName: (String) -> Unit,
+    onSelectModelFromList: (String) -> Unit,
+    onFetchModels: () -> Unit,
+    onCancelFetchModels: () -> Unit,
     onUpdateFormSupportsVision: (Boolean) -> Unit,
     onTestEditor: () -> Unit,
     onCancelEditorTest: () -> Unit,
@@ -135,7 +144,7 @@ fun AiModelSettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+            .finSparkTopBarPadding()
             .navigationBarsPadding(),
     ) {
         // Top AppBar
@@ -371,6 +380,9 @@ fun AiModelSettingsScreen(
             onUpdateBaseUrl = onUpdateFormBaseUrl,
             onUpdateApiKey = onUpdateFormApiKey,
             onUpdateModelName = onUpdateFormModelName,
+            onSelectModelFromList = onSelectModelFromList,
+            onFetchModels = onFetchModels,
+            onCancelFetchModels = onCancelFetchModels,
             onUpdateSupportsVision = onUpdateFormSupportsVision,
             onTest = onTestEditor,
             onCancelTest = onCancelEditorTest,
@@ -748,12 +760,16 @@ private fun AiProfileEditorDialog(
     onUpdateBaseUrl: (String) -> Unit,
     onUpdateApiKey: (String) -> Unit,
     onUpdateModelName: (String) -> Unit,
+    onSelectModelFromList: (String) -> Unit,
+    onFetchModels: () -> Unit,
+    onCancelFetchModels: () -> Unit,
     onUpdateSupportsVision: (Boolean) -> Unit,
     onTest: () -> Unit,
     onCancelTest: () -> Unit,
     onSave: () -> Unit,
 ) {
     var showApiKey by remember { mutableStateOf(false) }
+    var showAllModelsPicker by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = { if (!form.isSaving) onDismiss() },
@@ -851,14 +867,117 @@ private fun AiProfileEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                OutlinedTextField(
-                    value = form.modelName,
-                    onValueChange = onUpdateModelName,
-                    label = { Text("模型名称（Model ID）") },
-                    placeholder = { Text("gpt-4o-mini / deepseek-chat") },
-                    singleLine = true,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = form.modelName,
+                        onValueChange = onUpdateModelName,
+                        label = { Text("模型名称（Model ID）") },
+                        placeholder = { Text("gpt-4o-mini / deepseek-chat") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (form.isFetchingModels) {
+                        OutlinedButton(
+                            onClick = onCancelFetchModels,
+                            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("取消", style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onFetchModels,
+                            enabled = !form.isSaving,
+                            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "拉取可用模型列表",
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("拉取列表", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                // Fetched models status or quick-pick official chips
+                form.fetchModelsMessage?.let { msg ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (form.fetchModelsFailed) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                FinSparkDesign.colors.income
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (form.fetchedModels.size > 6) {
+                            Text(
+                                text = "搜索全部(${form.fetchedModels.size})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { showAllModelsPicker = true },
+                            )
+                        }
+                    }
+                }
+
+                val inlineQuickModels = if (form.fetchedModels.isNotEmpty()) {
+                    form.fetchedModels.take(8)
+                } else {
+                    form.suggestedModels
+                }
+                if (inlineQuickModels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        inlineQuickModels.forEach { modelId ->
+                            val isSelected = form.modelName.trim().equals(modelId, ignoreCase = true)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onSelectModelFromList(modelId) },
+                            ) {
+                                Text(
+                                    text = modelId,
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -946,4 +1065,112 @@ private fun AiProfileEditorDialog(
             }
         }
     }
+
+    if (showAllModelsPicker && form.fetchedModels.isNotEmpty()) {
+        ModelListPickerDialog(
+            models = form.fetchedModels,
+            currentModel = form.modelName,
+            onSelect = { selected ->
+                onSelectModelFromList(selected)
+                showAllModelsPicker = false
+            },
+            onDismiss = { showAllModelsPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun ModelListPickerDialog(
+    models: List<String>,
+    currentModel: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(models, query) {
+        val q = query.trim()
+        if (q.isEmpty()) models else models.filter { it.contains(q, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择可用模型（${models.size}）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索模型名称，如 gpt-4o / gemini") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (filtered.isEmpty()) {
+                        Text(
+                            text = "没有匹配的模型",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    } else {
+                        filtered.forEachIndexed { idx, modelId ->
+                            val isSelected = currentModel.trim().equals(modelId, ignoreCase = true)
+                            val inferredVision = com.finspark.app.ai.client.OpenAiCompatibleClient.inferSupportsVision(modelId)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(modelId) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = modelId,
+                                    style = MaterialTheme.typography.bodyMedium.tabularNums(),
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (inferredVision == true) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    ProfileBadge(
+                                        text = "识图",
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            if (idx < filtered.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = FinSparkDesign.BorderWidth,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
 }

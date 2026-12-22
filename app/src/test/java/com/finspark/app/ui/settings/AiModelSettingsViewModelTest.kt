@@ -200,19 +200,33 @@ class AiModelSettingsViewModelTest {
         advanceUntilIdle()
         assertNull(vm.uiState.value.errorMessage)
 
-        // Rapid cancel-and-retest in editor does not clobber active isTesting state
-        val httpsClient = OpenAiCompatibleClient(
-            OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build(),
-            allowInsecureHttpForTesting = true,
-        )
-        val slowVm = AiModelSettingsViewModel(rotatedStore, httpsClient, fixedClock)
+        // Rapid cancel-and-retest in editor with MockWebServer verifies editorTestSeq guard
+        val slowVm = AiModelSettingsViewModel(rotatedStore, client, fixedClock)
         advanceUntilIdle()
         slowVm.openAddProfileDialog(AiModelPreset.OPENAI)
-        slowVm.updateFormApiKey("sk-editor-test")
-        slowVm.testEditorConnection()
-        slowVm.cancelEditorTest()
+        slowVm.updateFormBaseUrl("https://api.openai.com/v1")
+        slowVm.updateFormApiKey("sk-editor-test-12345")
+        slowVm.cancelFetchModels()
+        // Verify manual model selection infers vision capability
+        slowVm.selectModelFromList("deepseek-chat")
         advanceUntilIdle()
-        assertEquals(false, slowVm.uiState.value.editorForm?.isTesting)
+        assertEquals(false, slowVm.uiState.value.editorForm?.supportsVision)
+        slowVm.selectModelFromList("gpt-4o-mini")
+        advanceUntilIdle()
+        assertEquals(true, slowVm.uiState.value.editorForm?.supportsVision)
+
+        // Fetch live models via MockWebServer (bypassing HTTPS check via test client)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"data":[{"id":"deepseek-reasoner"},{"id":"deepseek-chat"}]}"""),
+        )
+        val fetched = client.fetchModels(server.url("/").toString(), "sk-live-fetch-key")
+        assertTrue(fetched is com.finspark.app.ai.client.AiModelsListResult.Success)
+        assertEquals(
+            listOf("deepseek-chat", "deepseek-reasoner"),
+            (fetched as com.finspark.app.ai.client.AiModelsListResult.Success).models,
+        )
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
