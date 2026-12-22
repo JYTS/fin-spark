@@ -128,6 +128,47 @@ data class AiChatMessageEntity(
     val createdAt: Long,
 )
 
+@Entity(
+    tableName = "pending_captures",
+    indices = [
+        Index(value = ["externalId"], unique = true),
+        Index(value = ["contentFingerprint", "capturedAt"]),
+        Index(value = ["status", "capturedAt"]),
+        Index(value = ["type", "amountCents", "occurredAt"]),
+    ],
+)
+data class PendingCaptureEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val externalId: String,
+    val contentFingerprint: String,
+    val sourceAppPackage: String,
+    val sourceAppLabel: String,
+    val captureSource: String,
+    val amountCents: Long,
+    val type: String,
+    val suggestedCategoryId: Long? = null,
+    val note: String = "",
+    val rawTitle: String = "",
+    val rawContent: String = "",
+    val occurredAt: Long,
+    val capturedAt: Long,
+    val parseEngine: String,
+    val isSuspectedDuplicate: Boolean = false,
+    val duplicateHint: String? = null,
+    val status: String = STATUS_PENDING,
+) {
+    companion object {
+        const val STATUS_PENDING: String = "PENDING"
+        const val STATUS_CONFIRMED: String = "CONFIRMED"
+        const val STATUS_DISMISSED: String = "DISMISSED"
+
+        const val ENGINE_LOCAL_RULE: String = "LOCAL_RULE"
+        const val ENGINE_AI_FALLBACK: String = "AI_FALLBACK"
+        const val ENGINE_DEEPLINK: String = "DEEPLINK"
+    }
+}
+
 data class TransactionWithDetails(
     @Embedded
     val transaction: TransactionEntity,

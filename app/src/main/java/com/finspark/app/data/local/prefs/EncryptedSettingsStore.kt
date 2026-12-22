@@ -139,6 +139,17 @@ data class AiChatMemoryConfig(
     }
 }
 
+@Serializable
+data class AutoCaptureConfig(
+    val enabled: Boolean = false,
+    val enableWeChat: Boolean = true,
+    val enableAlipay: Boolean = true,
+    val enableUnionPay: Boolean = true,
+    val enableBankAndSms: Boolean = true,
+    val enableAiFallback: Boolean = false,
+    val showNotificationQuickActions: Boolean = false,
+)
+
 /**
  * Encrypted local configuration store using Jetpack DataStore + Google Tink AES256_GCM.
  * Gracefully clears corrupted credentials on Keystore/decryption errors without crashing.
@@ -458,6 +469,44 @@ class EncryptedSettingsStore(
 
     // endregion
 
+    // region Auto-Capture Config (non-sensitive preferences)
+
+    fun observeAutoCaptureConfig(): Flow<AutoCaptureConfig> =
+        dataStore.data.map { prefs -> decodeAutoCaptureConfig(prefs) }
+
+    suspend fun getAutoCaptureConfig(): AutoCaptureConfig =
+        observeAutoCaptureConfig().first()
+
+    suspend fun saveAutoCaptureConfig(config: AutoCaptureConfig): AutoCaptureConfig {
+        dataStore.edit { prefs ->
+            prefs[KEY_AUTO_CAPTURE_CONFIG] = json.encodeToString(config)
+        }
+        return config
+    }
+
+    suspend fun updateAutoCaptureConfig(
+        transform: (AutoCaptureConfig) -> AutoCaptureConfig,
+    ): AutoCaptureConfig {
+        var updated = AutoCaptureConfig()
+        dataStore.edit { prefs ->
+            val current = decodeAutoCaptureConfig(prefs)
+            updated = transform(current)
+            prefs[KEY_AUTO_CAPTURE_CONFIG] = json.encodeToString(updated)
+        }
+        return updated
+    }
+
+    private fun decodeAutoCaptureConfig(prefs: Preferences): AutoCaptureConfig {
+        val raw = prefs[KEY_AUTO_CAPTURE_CONFIG] ?: return AutoCaptureConfig()
+        return try {
+            json.decodeFromString<AutoCaptureConfig>(raw)
+        } catch (_: Exception) {
+            AutoCaptureConfig()
+        }
+    }
+
+    // endregion
+
     private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
         val list = config.profiles
         if (list.isEmpty()) return AiProfilesConfig()
@@ -513,6 +562,7 @@ class EncryptedSettingsStore(
         internal val KEY_AI_PROFILES_ENC = stringPreferencesKey("ai_profiles_enc_v1")
         internal val KEY_AI_CHAT_MAX_SAVED = intPreferencesKey("ai_chat_max_saved_v1")
         internal val KEY_AI_CHAT_CONTEXT_WINDOW = intPreferencesKey("ai_chat_context_window_v1")
+        internal val KEY_AUTO_CAPTURE_CONFIG = stringPreferencesKey("auto_capture_config_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
         private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }

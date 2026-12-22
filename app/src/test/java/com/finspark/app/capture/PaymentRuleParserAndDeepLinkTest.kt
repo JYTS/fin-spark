@@ -1,0 +1,221 @@
+package com.finspark.app.capture
+
+import android.net.Uri
+import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.TransactionType
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class PaymentRuleParserAndDeepLinkTest {
+
+    private val zoneId = ZoneId.of("Asia/Shanghai")
+    private val fixedNow = Instant.parse("2026-12-23T08:00:00Z")
+    private val clock = Clock.fixed(fixedNow, zoneId)
+    private val parser = PaymentRuleParser()
+    private val deepLinkParser = AutoCaptureDeepLinkParser(clock, zoneId)
+
+    private val expenseCategories = listOf(
+        Category(1L, "餐饮", TransactionType.EXPENSE, "food", 0xFF0F766E, 1, false),
+        Category(2L, "交通", TransactionType.EXPENSE, "transport", 0xFF0D9488, 2, false),
+        Category(3L, "购物", TransactionType.EXPENSE, "shopping", 0xFF0284C7, 3, false),
+        Category(9L, "其他", TransactionType.EXPENSE, "other_expense", 0xFF64748B, 9, false),
+    )
+    private val incomeCategories = listOf(
+        Category(10L, "工资", TransactionType.INCOME, "salary", 0xFF059669, 1, false),
+        Category(11L, "其他", TransactionType.INCOME, "other_income", 0xFF0F766E, 4, false),
+    )
+
+    @Test
+    fun `parses WeChat payment voucher accurately`() {
+        val result = parser.parse(
+            sourceGroup = PaymentSourceGroup.WECHAT,
+            title = "微信支付",
+            content = "微信支付凭证：已向瑞幸咖啡付款¥28.50",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(result)
+        assertEquals(2850L, result!!.amountCents)
+        assertEquals(TransactionType.EXPENSE, result.type)
+        assertEquals(1L, result.suggestedCategoryId)
+        assertEquals("瑞幸咖啡", result.note)
+        assertEquals(PaymentRuleParser.ENGINE_LOCAL_RULE, result.parseEngine)
+    }
+
+    @Test
+    fun `parses bank SMS transaction amount and ignores balance and card tail`() {
+        val result = parser.parse(
+            sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+            title = "招商银行",
+            content = "您尾号8848卡12月23日消费人民币28.50元，余额9820.00元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(result)
+        assertEquals(2850L, result!!.amountCents)
+        assertEquals(TransactionType.EXPENSE, result.type)
+    }
+
+    @Test
+    fun `prioritizes refund as income even when message contains expense verb`() {
+        val result = parser.parse(
+            sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+            title = "工商银行",
+            content = "您尾号1234卡12月23日消费退款入账人民币199.00元，可用余额5200.50元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(result)
+        assertEquals(19900L, result!!.amountCents)
+        assertEquals(TransactionType.INCOME, result.type)
+    }
+
+    @Test
+    fun `parses Alipay payment and UnionPay expense`() {
+        val alipay = parser.parse(
+            sourceGroup = PaymentSourceGroup.ALIPAY,
+            title = "支付宝",
+            content = "你已成功付款¥15.80，商户：滴滴出行",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(alipay)
+        assertEquals(1580L, alipay!!.amountCents)
+        assertEquals(2L, alipay.suggestedCategoryId)
+        assertEquals("滴滴出行", alipay.note)
+
+        val unionPay = parser.parse(
+            sourceGroup = PaymentSourceGroup.UNIONPAY,
+            title = "云闪付",
+            content = "您尾号6688卡在山姆超市消费¥326.00",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(unionPay)
+        assertEquals(32600L, unionPay!!.amountCents)
+        assertEquals(3L, unionPay.suggestedCategoryId)
+    }
+
+    @Test
+    fun `rejects OTP promos repayment reminders and ordinary chat`() {
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.BANK_AND_SMS,
+                "招商银行",
+                "您的验证码为849201，5分钟内有效",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertFalse(parser.shouldAttemptAiFallback("招商银行", "您的验证码为849201，消费时请勿泄露"))
+
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.BANK_AND_SMS,
+                "建设银行",
+                "账单已出：本期应还人民币3200.00元，最后还款日1月10日",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertFalse(parser.shouldAttemptAiFallback("建设银行", "账单已出：本期应还3200.00元"))
+
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.WECHAT,
+                "张三",
+                "中午一起吃饭吗？",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertFalse(parser.shouldAttemptAiFallback("张三", "中午一起吃饭吗？"))
+    }
+
+    @Test
+    fun `pre-AI gate allows ambiguous payment messages with currency and verb`() {
+        assertTrue(
+            parser.shouldAttemptAiFallback(
+                "银行通知",
+                "您的账户已成功扣款人民币68.80元（星巴克）",
+            ),
+        )
+    }
+
+    @Test
+    fun `debug shell mapping only activates when debuggable and prefix matches`() {
+        assertEquals(
+            PaymentSourceRegistry.PKG_WECHAT,
+            PaymentSourceRegistry.resolveEffectivePackage(
+                rawPackage = PaymentSourceRegistry.PKG_SHELL,
+                tag = "finspark_test_wx1",
+                isDebuggable = true,
+            ),
+        )
+        assertEquals(
+            PaymentSourceRegistry.PKG_ANDROID_MMS,
+            PaymentSourceRegistry.resolveEffectivePackage(
+                rawPackage = PaymentSourceRegistry.PKG_SHELL,
+                tag = "finspark_test_bank1",
+                isDebuggable = true,
+            ),
+        )
+        assertNull(
+            PaymentSourceRegistry.resolveEffectivePackage(
+                rawPackage = PaymentSourceRegistry.PKG_SHELL,
+                tag = "finspark_test_wx1",
+                isDebuggable = false,
+            ),
+        )
+        assertNull(
+            PaymentSourceRegistry.resolveEffectivePackage(
+                rawPackage = PaymentSourceRegistry.PKG_SHELL,
+                tag = "other_tag",
+                isDebuggable = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `parses DeepLink aliases timestamps and rejects invalid type or amount`() {
+        val okUri = Uri.parse(
+            "finspark://record?type=EXPENSE&amount=45.50&category=%E9%A4%90%E9%A5%AE&note=AutoAccounting&time=1766476800&tradeNo=T123",
+        )
+        val okResult = deepLinkParser.parse(okUri)
+        assertTrue(okResult is DeepLinkParseResult.Success)
+        val ok = (okResult as DeepLinkParseResult.Success).record
+        assertEquals(TransactionType.EXPENSE, ok.type)
+        assertEquals(4550L, ok.amountCents)
+        assertEquals("餐饮", ok.categoryName)
+        assertEquals("AutoAccounting", ok.note)
+        assertEquals(1766476800_000L, ok.occurredAt)
+        assertEquals("T123", ok.explicitExternalId)
+
+        val isoUri = Uri.parse(
+            "finspark://record?type=income&money=1200&shopName=%E5%85%AC%E5%8F%B8&shopItem=%E6%8A%A5%E9%94%80&occurredAt=2026-12-20T10:30:00",
+        )
+        val isoResult = deepLinkParser.parse(isoUri) as DeepLinkParseResult.Success
+        assertEquals(TransactionType.INCOME, isoResult.record.type)
+        assertEquals(120000L, isoResult.record.amountCents)
+        assertEquals("公司 · 报销", isoResult.record.note)
+
+        val badType = deepLinkParser.parse(Uri.parse("finspark://record?type=TRANSFER&amount=10"))
+        assertTrue(badType is DeepLinkParseResult.Invalid)
+
+        val badAmount = deepLinkParser.parse(Uri.parse("finspark://record?type=EXPENSE&amount=0"))
+        assertTrue(badAmount is DeepLinkParseResult.Invalid)
+
+        val tooManyDecimals = deepLinkParser.parse(Uri.parse("finspark://record?amount=12.345"))
+        assertTrue(tooManyDecimals is DeepLinkParseResult.Invalid)
+    }
+}

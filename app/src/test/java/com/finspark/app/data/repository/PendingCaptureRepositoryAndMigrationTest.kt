@@ -1,0 +1,361 @@
+package com.finspark.app.data.repository
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.finspark.app.capture.ParsedDeepLinkRecord
+import com.finspark.app.capture.PaymentRuleParser
+import com.finspark.app.capture.PaymentSourceRegistry
+import com.finspark.app.data.local.backup.JsonBackupManager
+import com.finspark.app.data.local.backup.RestoreBackupResult
+import com.finspark.app.data.local.db.CategoryEntity
+import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.db.PendingCaptureEntity
+import com.finspark.app.data.local.db.TransactionEntity
+import com.finspark.app.domain.model.TransactionSource
+import com.finspark.app.domain.model.TransactionType
+import java.io.File
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class PendingCaptureRepositoryAndMigrationTest {
+
+    private lateinit var context: Context
+    private lateinit var db: FinSparkDatabase
+    private val zoneId = ZoneId.of("Asia/Shanghai")
+    private var currentMillis = Instant.parse("2026-12-23T08:00:00Z").toEpochMilli()
+    private val mutableClock: Clock = object : Clock() {
+        override fun getZone(): ZoneId = zoneId
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = Instant.ofEpochMilli(currentMillis)
+    }
+
+    private lateinit var repository: PendingCaptureRepository
+    private var foodCategoryId: Long = 0L
+    private var otherExpenseCategoryId: Long = 0L
+
+    @Before
+    fun setUp() = runTest {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, FinSparkDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        foodCategoryId = db.categoryDao().insert(
+            CategoryEntity(name = "餐饮", type = "EXPENSE", iconKey = "food", colorArgb = 0xFF0F766E, sortOrder = 1),
+        )
+        otherExpenseCategoryId = db.categoryDao().insert(
+            CategoryEntity(name = "其他", type = "EXPENSE", iconKey = "other_expense", colorArgb = 0xFF64748B, sortOrder = 9),
+        )
+        db.categoryDao().insert(
+            CategoryEntity(name = "工资", type = "INCOME", iconKey = "salary", colorArgb = 0xFF059669, sortOrder = 1),
+        )
+        repository = PendingCaptureRepository(db, mutableClock, zoneId)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `migrates real SQLite v1 database to v2 and preserves existing rows`() = runTest {
+        val dbFile = File(context.cacheDir, "migration_v1_test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val v1Sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `iconKey` TEXT NOT NULL, `colorArgb` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL)",
+            )
+            v1Sqlite.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_type_name` ON `categories` (`type`, `name`)",
+            )
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `transactions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `amountCents` INTEGER NOT NULL, `type` TEXT NOT NULL, `categoryId` INTEGER NOT NULL, `note` TEXT NOT NULL, `occurredAt` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `source` TEXT NOT NULL, `rawContent` TEXT, `externalId` TEXT, FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+            )
+            v1Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_occurredAt` ON `transactions` (`occurredAt`)")
+            v1Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_categoryId_occurredAt` ON `transactions` (`categoryId`, `occurredAt`)")
+            v1Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_type_occurredAt` ON `transactions` (`type`, `occurredAt`)")
+            v1Sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_transactions_externalId` ON `transactions` (`externalId`)")
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `tags` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL)",
+            )
+            v1Sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_tags_name` ON `tags` (`name`)")
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `transaction_tags` (`transactionId` INTEGER NOT NULL, `tagId` INTEGER NOT NULL, PRIMARY KEY(`transactionId`, `tagId`), FOREIGN KEY(`transactionId`) REFERENCES `transactions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`tagId`) REFERENCES `tags`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            v1Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_tags_tagId` ON `transaction_tags` (`tagId`)")
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `ai_reports` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `reportType` TEXT NOT NULL, `periodStart` INTEGER NOT NULL, `periodEnd` INTEGER NOT NULL, `markdownContent` TEXT NOT NULL, `modelName` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+            )
+            v1Sqlite.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_ai_reports_reportType_periodStart_periodEnd` ON `ai_reports` (`reportType`, `periodStart`, `periodEnd`)")
+            v1Sqlite.execSQL(
+                "CREATE TABLE IF NOT EXISTS `ai_chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sessionId` TEXT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `toolSummary` TEXT, `createdAt` INTEGER NOT NULL)",
+            )
+            v1Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_chat_messages_sessionId_createdAt` ON `ai_chat_messages` (`sessionId`, `createdAt`)")
+            v1Sqlite.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            v1Sqlite.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ebffa157b2ddfbca062b80848a5bedec')")
+
+            // Seed v1 row
+            v1Sqlite.execSQL(
+                "INSERT INTO categories (id, name, type, iconKey, colorArgb, sortOrder, isArchived) VALUES (1, '餐饮', 'EXPENSE', 'food', 4279203438, 1, 0)",
+            )
+            v1Sqlite.execSQL(
+                "INSERT INTO transactions (id, amountCents, type, categoryId, note, occurredAt, createdAt, updatedAt, source) VALUES (1, 2500, 'EXPENSE', 1, '老账单', 1766476800000, 1766476800000, 1766476800000, 'MANUAL')",
+            )
+            v1Sqlite.version = 1
+        } finally {
+            v1Sqlite.close()
+        }
+
+        val migratedDb = Room.databaseBuilder(context, FinSparkDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(FinSparkDatabase.MIGRATION_1_2)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val tx = migratedDb.transactionDao().getEntityById(1L)
+            assertNotNull(tx)
+            assertEquals("老账单", tx!!.note)
+            assertEquals(2500L, tx.amountCents)
+            assertEquals(0, migratedDb.pendingCaptureDao().getPendingOnce().size)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `enforces Layer 1 5-min same-source dedup and allows identical repeat after 5 minutes`() = runTest {
+        val first = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "微信支付",
+            rawContent = "已向瑞幸咖啡付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        )
+        assertTrue(first is IngestCaptureResult.Created)
+
+        // Same notification 2 minutes later -> dropped
+        currentMillis += 2 * 60_000L
+        val dup = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "微信支付",
+            rawContent = "已向瑞幸咖啡付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        )
+        assertEquals(IngestCaptureResult.DroppedSameSourceDuplicate, dup)
+
+        // Same coffee 6 minutes after first -> legitimate new purchase
+        currentMillis += 4 * 60_000L
+        val second = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "微信支付",
+            rawContent = "已向瑞幸咖啡付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        )
+        assertTrue(second is IngestCaptureResult.Created)
+        assertEquals(2, db.pendingCaptureDao().getPendingOnce().size)
+    }
+
+    @Test
+    fun `flags Layer 2 cross-source duplicate and blocks quick confirm and batch confirm`() = runTest {
+        val wx = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "微信支付",
+            rawContent = "付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        currentMillis += 60_000L
+        val bank = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "招商银行",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = otherExpenseCategoryId,
+            note = "银行消费",
+            rawTitle = "招商银行",
+            rawContent = "消费人民币28.50元",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        assertFalse(wx.entity.isSuspectedDuplicate)
+        assertTrue(bank.entity.isSuspectedDuplicate)
+        assertNotNull(bank.entity.duplicateHint)
+
+        // Quick-action confirm must refuse suspected duplicates
+        val blocked = repository.confirmCapture(bank.entity.id, allowSuspectedDuplicate = false)
+        assertEquals(ConfirmCaptureResult.RequiresInAppReview, blocked)
+
+        // Batch confirm skips suspected duplicates and confirms non-duplicates
+        val batch = repository.confirmAllNonDuplicatePending()
+        assertEquals(1, batch.confirmedCount)
+        assertEquals(1, batch.skippedDuplicateCount)
+        assertEquals(0, batch.failedCount)
+        assertEquals(1, db.pendingCaptureDao().getPendingOnce().size)
+        assertEquals(bank.entity.id, db.pendingCaptureDao().getPendingOnce().single().id)
+    }
+
+    @Test
+    fun `confirmCapture falls back from archived category and detects cross-source duplicate in transactions`() = runTest {
+        // Seed an already-committed manual transaction
+        db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 5000L,
+                type = "EXPENSE",
+                categoryId = foodCategoryId,
+                note = "手动记账",
+                occurredAt = currentMillis,
+                createdAt = currentMillis,
+                updatedAt = currentMillis,
+                source = TransactionSource.MANUAL.dbValue,
+            ),
+        )
+
+        val capture = repository.ingestDeepLink(
+            ParsedDeepLinkRecord(
+                type = TransactionType.EXPENSE,
+                amountCents = 5000L,
+                categoryName = "餐饮",
+                note = "DeepLink 补录",
+                occurredAt = currentMillis + 30_000L,
+                sourceLabel = "AutoAccounting",
+                explicitExternalId = "dl-001",
+            ),
+        ) as IngestCaptureResult.Created
+        assertTrue(capture.entity.isSuspectedDuplicate)
+
+        // Archive food category before confirming -> must fallback to "其他"
+        db.categoryDao().setArchived(foodCategoryId, true)
+        val confirmed = repository.confirmCapture(capture.entity.id, allowSuspectedDuplicate = true)
+        assertTrue(confirmed is ConfirmCaptureResult.Confirmed)
+        val committed = db.transactionDao().getEntityById((confirmed as ConfirmCaptureResult.Confirmed).transactionId)
+        assertEquals(otherExpenseCategoryId, committed!!.categoryId)
+
+        // Re-ingesting same explicit DeepLink externalId reports AlreadyCommitted
+        val reIngest = repository.ingestDeepLink(
+            ParsedDeepLinkRecord(
+                type = TransactionType.EXPENSE,
+                amountCents = 5000L,
+                categoryName = "餐饮",
+                note = "DeepLink 补录",
+                occurredAt = currentMillis + 30_000L,
+                sourceLabel = "AutoAccounting",
+                explicitExternalId = "dl-001",
+            ),
+        )
+        assertEquals(IngestCaptureResult.AlreadyCommitted, reIngest)
+    }
+
+    @Test
+    fun `JsonBackupManager excludes pending_captures and restores cleanly while PENDING rows exist`() = runTest {
+        val backupManager = JsonBackupManager(db, mutableClock, zoneId)
+        val exportResult = backupManager.exportJson()
+        assertFalse(exportResult.json.contains("pending_captures"))
+
+        val created = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 1200L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "早饭",
+            rawTitle = "支付宝",
+            rawContent = "付款¥12.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        // Restore succeeds with no FK constraint failure even while PENDING row references suggestedCategoryId
+        val restoreResult = backupManager.restoreFromJson(exportResult.json)
+        assertTrue(restoreResult is RestoreBackupResult.Success)
+        assertEquals(1, db.pendingCaptureDao().getPendingOnce().size)
+        assertEquals(created.entity.id, db.pendingCaptureDao().getPendingOnce().single().id)
+    }
+
+    @Test
+    fun `7-day pruning removes terminal rows only and keeps PENDING rows`() = runTest {
+        val old = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1000L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "旧已忽略",
+            rawTitle = "微信支付",
+            rawContent = "付款¥10.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+        assertTrue(repository.dismissCapture(old.entity.id))
+
+        val pending = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 2000L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "旧待确认",
+            rawTitle = "支付宝",
+            rawContent = "付款¥20.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        // Advance 8 days and trigger ingestion -> prunes dismissed row, keeps PENDING row
+        currentMillis += 8 * 24 * 60 * 60_000L
+        repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_UNIONPAY,
+            sourceAppLabel = "云闪付",
+            amountCents = 3000L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "新记录",
+            rawTitle = "云闪付",
+            rawContent = "消费¥30.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        )
+
+        assertNull(db.pendingCaptureDao().getById(old.entity.id))
+        assertEquals(PendingCaptureEntity.STATUS_PENDING, db.pendingCaptureDao().getById(pending.entity.id)!!.status)
+    }
+}

@@ -153,6 +153,24 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE externalId = :externalId LIMIT 1")
     suspend fun getEntityByExternalId(externalId: String): TransactionEntity?
 
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE type = :type
+          AND amountCents = :amountCents
+          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
+          AND (externalId IS NULL OR externalId NOT LIKE :excludeExternalIdPrefix)
+        LIMIT 1
+        """,
+    )
+    suspend fun findCrossSourceDuplicateInTransactions(
+        type: String,
+        amountCents: Long,
+        minOccurredAt: Long,
+        maxOccurredAt: Long,
+        excludeExternalIdPrefix: String,
+    ): TransactionEntity?
+
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
     suspend fun countByCategoryId(categoryId: Long): Int
 
@@ -262,4 +280,78 @@ interface AiReportDao {
 
     @Update
     suspend fun update(entity: AiReportEntity): Int
+}
+
+@Dao
+interface PendingCaptureDao {
+    @Query(
+        """
+        SELECT * FROM pending_captures
+        WHERE status = 'PENDING'
+        ORDER BY capturedAt DESC, id DESC
+        """,
+    )
+    fun observePending(): Flow<List<PendingCaptureEntity>>
+
+    @Query("SELECT COUNT(*) FROM pending_captures WHERE status = 'PENDING'")
+    fun observePendingCount(): Flow<Int>
+
+    @Query("SELECT * FROM pending_captures WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): PendingCaptureEntity?
+
+    @Query("SELECT * FROM pending_captures WHERE externalId = :externalId LIMIT 1")
+    suspend fun getByExternalId(externalId: String): PendingCaptureEntity?
+
+    @Query(
+        """
+        SELECT * FROM pending_captures
+        WHERE status = 'PENDING'
+        ORDER BY capturedAt DESC, id DESC
+        """,
+    )
+    suspend fun getPendingOnce(): List<PendingCaptureEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM pending_captures
+        WHERE contentFingerprint = :fingerprint AND capturedAt >= :sinceCapturedAt
+        """,
+    )
+    suspend fun countRecentByFingerprint(
+        fingerprint: String,
+        sinceCapturedAt: Long,
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM pending_captures
+        WHERE status != 'DISMISSED'
+          AND type = :type
+          AND amountCents = :amountCents
+          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
+          AND sourceAppPackage != :excludeSourcePackage
+        LIMIT 1
+        """,
+    )
+    suspend fun findCrossSourceDuplicateInPending(
+        type: String,
+        amountCents: Long,
+        minOccurredAt: Long,
+        maxOccurredAt: Long,
+        excludeSourcePackage: String,
+    ): PendingCaptureEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(entity: PendingCaptureEntity): Long
+
+    @Query("UPDATE pending_captures SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String): Int
+
+    @Query(
+        """
+        DELETE FROM pending_captures
+        WHERE status IN ('CONFIRMED', 'DISMISSED') AND capturedAt < :cutoffMillis
+        """,
+    )
+    suspend fun deleteTerminalOlderThan(cutoffMillis: Long): Int
 }
