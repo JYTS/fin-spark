@@ -10,7 +10,7 @@
 
 - **当前阶段**：Phase 1 — **M2 已完成实现、单测与复审收口**，待确认后进入 **M3**
 - **当前状态**：Tink (`AES256_GCM` + Android Keystore) + DataStore 加密配置底座、JSON 全量导出/事务恢复、UTF-8 BOM CSV 导出、HTTPS WebDAV 快照同步（`MKCOL`/`PUT`/`PROPFIND`+`XmlPullParser`/`GET` + 空库拦截）、Stats 统计页（Vico `3.0.3` 趋势折线图 + Compose 分类水平占比条 + 点击下钻编辑）均已完成
-- **当前分支**：`main`（M0 `312a61e`、M1 + 直达日历优化 `05698fb` 已推送 `origin/main`；M2-A `ea07a39`/`7b5f797`、M2-B `23f2cf5`/`a593b8f`、M2-C `f266474` 及复审修复已闭环）
+- **当前分支**：`main`（M0 `312a61e`、M1 + 直达日历优化 `05698fb` 已推送 `origin/main`；M2-A `ea07a39`/`7b5f797`、M2-B `23f2cf5`/`a593b8f`、M2-C `f266474`/`797635a` 及模拟器实测 Vico 视口自适应修复已闭环）
 - **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **36/36**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk`）
 
 ---
@@ -21,7 +21,7 @@
 | :--- | :--- | :--- | :--- |
 | **M0** | Gradle Wrapper (`9.4.1`) + AGP 9.x Built-in Kotlin + `compileSdk 36.1` 骨架 + 基础编译/单测通 | 已完成（已推 `312a61e`） | `testDebugUnitTest` (3/3)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings` |
 | **M1** | Room v1 Schema + 预置分类 + 手动极速记账键盘（含加减算式）+ Home 流水页 + Settings 分类/标签管理 | 已完成（已推 `05698fb`） | `testDebugUnitTest` (24/24)、`lintDebug` (0 errors)、M1-A/B/C Review 闭环、`medium_phone` API 36 模拟器浅/深色实机验收通过 |
-| **M2** | Tink + DataStore 加密底座 + Stats 页（Vico + Compose 占比条 + 下钻）+ JSON/CSV/WebDAV 快照备份 | 已完成 | `testDebugUnitTest` (36/36，含 Tink/DataStore、JSON/CSV、MockWebServer WebDAV、Stats & Backup ViewModel)、`lintDebug` (0 errors)、`assembleDebug`、M2-A/B/C Review 闭环 |
+| **M2** | Tink + DataStore 加密底座 + Stats 页（Vico + Compose 占比条 + 下钻）+ JSON/CSV/WebDAV 快照备份 | 已完成（含模拟器验收） | `testDebugUnitTest` (36/36)、`lintDebug` (0 errors)、`assembleDebug`、M2-A/B/C Review `No findings`、`medium_phone` API 36 模拟器浅/深色统计页、分类下钻与备份页实测通过（0 crash） |
 | **M3** | 多模型 AI Profile 管理与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡 | 未开始 | - |
 | **M4** | 系统级自动记账（免 Root `NotificationListenerService` + 规则/AI 兜底 + `finspark://record` DeepLink） | 未开始 | - |
 | **M5** | AI 对话查账（4 个本地只读 Tool + `reasoning_content` 透传 + 非 Tool 降级）+ 周报/月报/隐性洞察缓存 | 未开始 | - |

@@ -64,6 +64,7 @@ import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.tabularNums
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
+import com.patrykandpatrick.vico.compose.cartesian.Zoom
 import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
@@ -71,6 +72,8 @@ import com.patrykandpatrick.vico.compose.cartesian.data.CartesianValueFormatter
 import com.patrykandpatrick.vico.compose.cartesian.data.lineSeries
 import com.patrykandpatrick.vico.compose.cartesian.layer.rememberLineCartesianLayer
 import com.patrykandpatrick.vico.compose.cartesian.rememberCartesianChart
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoScrollState
+import com.patrykandpatrick.vico.compose.cartesian.rememberVicoZoomState
 import com.patrykandpatrick.vico.compose.common.ProvideVicoTheme
 import com.patrykandpatrick.vico.compose.m3.common.rememberM3VicoTheme
 import java.time.Instant
@@ -464,6 +467,20 @@ private fun VicoTrendLineChart(
         }
     }
 
+    val bottomItemPlacer = remember(mode) {
+        HorizontalAxis.ItemPlacer.aligned(
+            spacing = { if (mode == StatsPeriodMode.MONTH) 5 else 2 },
+            addExtremeLabelPadding = true,
+        )
+    }
+    val scrollState = rememberVicoScrollState(scrollEnabled = false)
+    val zoomState = rememberVicoZoomState(
+        zoomEnabled = false,
+        initialZoom = Zoom.Content,
+        minZoom = Zoom.Content,
+        maxZoom = Zoom.Content,
+    )
+
     val vicoTheme = rememberM3VicoTheme(
         lineCartesianLayerColors = listOf(lineColor),
         textColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -475,9 +492,14 @@ private fun VicoTrendLineChart(
             chart = rememberCartesianChart(
                 rememberLineCartesianLayer(),
                 startAxis = VerticalAxis.rememberStart(valueFormatter = startFormatter),
-                bottomAxis = HorizontalAxis.rememberBottom(valueFormatter = bottomFormatter),
+                bottomAxis = HorizontalAxis.rememberBottom(
+                    valueFormatter = bottomFormatter,
+                    itemPlacer = bottomItemPlacer,
+                ),
             ),
             modelProducer = modelProducer,
+            scrollState = scrollState,
+            zoomState = zoomState,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(190.dp),
