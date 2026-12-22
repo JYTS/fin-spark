@@ -17,13 +17,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,20 +39,46 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.finspark.app.R
+import com.finspark.app.ai.report.AiInsightsPeriod
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import java.time.LocalDate
+import java.time.ZoneId
+
+enum class AiHubSection(val label: String) {
+    CHAT("对话"),
+    RECORD("记账"),
+    INSIGHTS("洞察"),
+}
 
 /**
- * Bottom AI Tab hub (M3):
- * - Focused on AI Text & Screenshot quick bookkeeping with editable confirmation cards.
+ * Spark AI Tab hub (M4):
+ * - Top 3-segment switcher: 对话 | 记账 | 洞察 (defaults to 对话).
  * - Intentionally omits model-switching controls (all AI model management lives in Settings -> AI模型配置).
- * - Includes an M4 teaser card for AI Chat, User-Approved Batch Mutations, and Period Insights.
+ * - Outer container does NOT apply verticalScroll so AiChatContent's LazyColumn receives bounded height.
  */
 @Composable
 fun AiHubScreen(
-    uiState: AiRecordUiState,
+    chatUiState: AiChatUiState,
+    recordUiState: AiRecordUiState,
+    insightsUiState: AiInsightsUiState,
+    zoneId: ZoneId,
+    // Chat callbacks
+    onChatUpdateDraft: (String) -> Unit,
+    onChatSendMessage: () -> Unit,
+    onChatSendQuickPrompt: (String) -> Unit,
+    onChatCancelSending: () -> Unit,
+    onChatStartNew: () -> Unit,
+    onChatUpdateMemoryConfig: (Int, Int) -> Unit,
+    onChatToggleProposalItem: (String, String) -> Unit,
+    onChatRequestApprove: (String) -> Unit,
+    onChatConfirmHighRiskApprove: () -> Unit,
+    onChatDismissHighRiskConfirm: () -> Unit,
+    onChatRejectProposal: (String) -> Unit,
+    onChatUndoLatest: (String) -> Unit,
+    onChatClearFeedback: () -> Unit,
+    // Record callbacks (M3 preserved)
     onSelectInputMode: (AiRecordInputMode) -> Unit,
     onUpdateTextInput: (String) -> Unit,
     onUpdateImageHint: (String) -> Unit,
@@ -65,21 +98,29 @@ fun AiHubScreen(
     onRemoveDraft: (String) -> Unit,
     onAdoptCategorySuggestion: (String) -> Unit,
     onCommitDrafts: () -> Unit,
+    // Insights callbacks
+    onSelectInsightsPeriod: (AiInsightsPeriod) -> Unit,
+    onUpdateInsightsFocus: (String) -> Unit,
+    onGenerateInsightsReport: () -> Unit,
+    onCancelInsightsReport: () -> Unit,
+    // Shared settings nav
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var activeSection by rememberSaveable { mutableStateOf(AiHubSection.CHAT) }
+    var showMemoryDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .finSparkTopBarPadding()
-            .imePadding(),
+            .finSparkTopBarPadding(),
     ) {
-        // Top Header + Text / Screenshot Mode Switcher (no model switcher here)
+        // Top Header + compact Chat actions (no model switcher here)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -88,33 +129,75 @@ fun AiHubScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Row(modifier = Modifier.padding(3.dp)) {
-                    listOf(
-                        AiRecordInputMode.TEXT to "文字记账",
-                        AiRecordInputMode.IMAGE to "截图记账",
-                    ).forEach { (mode, label) ->
-                        val selected = uiState.inputMode == mode
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onSelectInputMode(mode) },
+                if (activeSection == AiHubSection.CHAT) {
+                    IconButton(
+                        onClick = { showMemoryDialog = true },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "对话记忆设置",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onChatStartNew,
+                        enabled = !chatUiState.isMutating,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddComment,
+                            contentDescription = "新对话",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Top 3-segment switcher: 对话 | 记账 | 洞察
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(3.dp),
+            ) {
+                AiHubSection.entries.forEach { section ->
+                    val selected = activeSection == section
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .clickable { activeSection = section },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(vertical = 7.dp),
                         ) {
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
+                                text = section.label,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (selected) {
-                                    MaterialTheme.colorScheme.onSurface
+                                    MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             )
                         }
                     }
@@ -122,44 +205,62 @@ fun AiHubScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+        when (activeSection) {
+            AiHubSection.CHAT -> {
+                AiChatContent(
+                    uiState = chatUiState,
+                    onUpdateDraftInput = onChatUpdateDraft,
+                    onSendMessage = onChatSendMessage,
+                    onSendQuickPrompt = onChatSendQuickPrompt,
+                    onCancelSending = onChatCancelSending,
+                    onToggleProposalItem = onChatToggleProposalItem,
+                    onRequestApproveProposal = onChatRequestApprove,
+                    onConfirmHighRiskApprove = onChatConfirmHighRiskApprove,
+                    onDismissHighRiskConfirm = onChatDismissHighRiskConfirm,
+                    onRejectProposal = onChatRejectProposal,
+                    onUndoLatestExecution = onChatUndoLatest,
+                    onClearFeedback = onChatClearFeedback,
+                    onOpenAiModelSettings = onOpenAiModelSettings,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            AiHubSection.RECORD -> {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // Text / Screenshot sub-switcher
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Column {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
                             Text(
-                                text = if (uiState.inputMode == AiRecordInputMode.TEXT) {
+                                text = if (recordUiState.inputMode == AiRecordInputMode.TEXT) {
                                     "AI 文字极速记账"
                                 } else {
                                     "AI 账单截图记账"
@@ -168,102 +269,102 @@ fun AiHubScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            Text(
-                                text = "支持单笔与多笔解析，所有条目均经你核对确认后才入账",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
-                    }
 
-                    AiRecordWorkspaceContent(
-                        uiState = uiState,
-                        inBottomSheet = false,
-                        onUpdateTextInput = onUpdateTextInput,
-                        onUpdateImageHint = onUpdateImageHint,
-                        onSelectScreenshotUri = onSelectScreenshotUri,
-                        onParseText = onParseText,
-                        onParseScreenshot = onParseScreenshot,
-                        onCancelParsing = onCancelParsing,
-                        onClearDrafts = onClearDrafts,
-                        onUpdateDraftType = onUpdateDraftType,
-                        onUpdateDraftAmount = onUpdateDraftAmount,
-                        onUpdateDraftCategory = onUpdateDraftCategory,
-                        onUpdateDraftDate = onUpdateDraftDate,
-                        onUpdateDraftNote = onUpdateDraftNote,
-                        onToggleDraftTag = onToggleDraftTag,
-                        onRemoveSuggestedTag = onRemoveSuggestedTag,
-                        onCreateTagForDraft = onCreateTagForDraft,
-                        onRemoveDraft = onRemoveDraft,
-                        onAdoptCategorySuggestion = onAdoptCategorySuggestion,
-                        onCommitDrafts = onCommitDrafts,
-                        onOpenAiModelSettings = onOpenAiModelSettings,
-                    )
-                }
-            }
-
-            // Upcoming M4 teaser card (swapped ahead of M5 auto-bookkeeping)
-            Surface(
-                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Forum,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                         ) {
-                            Text(
-                                text = "AI 对话查账与批量整理",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                            ) {
-                                Text(
-                                    text = "M4",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
+                            Row(modifier = Modifier.padding(3.dp)) {
+                                listOf(
+                                    AiRecordInputMode.TEXT to "文字",
+                                    AiRecordInputMode.IMAGE to "截图",
+                                ).forEach { (mode, label) ->
+                                    val selected = recordUiState.inputMode == mode
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onSelectInputMode(mode) },
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
-                        Text(
-                            text = "下一阶段将开放对话查账、经你批准（Approve）后执行的批量修改/标签整理，以及周报/月报消费洞察。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AiRecordWorkspaceContent(
+                                uiState = recordUiState,
+                                inBottomSheet = false,
+                                onUpdateTextInput = onUpdateTextInput,
+                                onUpdateImageHint = onUpdateImageHint,
+                                onSelectScreenshotUri = onSelectScreenshotUri,
+                                onParseText = onParseText,
+                                onParseScreenshot = onParseScreenshot,
+                                onCancelParsing = onCancelParsing,
+                                onClearDrafts = onClearDrafts,
+                                onUpdateDraftType = onUpdateDraftType,
+                                onUpdateDraftAmount = onUpdateDraftAmount,
+                                onUpdateDraftCategory = onUpdateDraftCategory,
+                                onUpdateDraftDate = onUpdateDraftDate,
+                                onUpdateDraftNote = onUpdateDraftNote,
+                                onToggleDraftTag = onToggleDraftTag,
+                                onRemoveSuggestedTag = onRemoveSuggestedTag,
+                                onCreateTagForDraft = onCreateTagForDraft,
+                                onRemoveDraft = onRemoveDraft,
+                                onAdoptCategorySuggestion = onAdoptCategorySuggestion,
+                                onCommitDrafts = onCommitDrafts,
+                                onOpenAiModelSettings = onOpenAiModelSettings,
+                            )
+                        }
                     }
                 }
             }
+
+            AiHubSection.INSIGHTS -> {
+                AiInsightsContent(
+                    uiState = insightsUiState,
+                    zoneId = zoneId,
+                    onSelectPeriod = onSelectInsightsPeriod,
+                    onUpdateCustomFocus = onUpdateInsightsFocus,
+                    onGenerateReport = onGenerateInsightsReport,
+                    onCancelGeneration = onCancelInsightsReport,
+                    onOpenAiModelSettings = onOpenAiModelSettings,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
+    }
+
+    if (showMemoryDialog) {
+        AiChatMemoryConfigDialog(
+            currentConfig = chatUiState.memoryConfig,
+            onSave = onChatUpdateMemoryConfig,
+            onDismiss = { showMemoryDialog = false },
+        )
     }
 }

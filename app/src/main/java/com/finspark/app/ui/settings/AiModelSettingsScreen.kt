@@ -74,6 +74,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiReasoningEffort
+import com.finspark.app.ui.ai.AiChatMemoryConfigDialog
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
@@ -111,6 +112,7 @@ fun AiModelSettingsRoute(
         onTestEditor = viewModel::testEditorConnection,
         onCancelEditorTest = viewModel::cancelEditorTest,
         onSaveEditor = viewModel::saveEditorProfile,
+        onUpdateChatMemoryConfig = viewModel::updateChatMemoryConfig,
         modifier = modifier,
     )
 }
@@ -141,9 +143,11 @@ fun AiModelSettingsScreen(
     onTestEditor: () -> Unit,
     onCancelEditorTest: () -> Unit,
     onSaveEditor: () -> Unit,
+    onUpdateChatMemoryConfig: (Int, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pendingDeleteProfile by remember { mutableStateOf<AiModelProfile?>(null) }
+    var showMemoryConfigDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -303,6 +307,46 @@ fun AiModelSettingsScreen(
                 onClearVisionOverride = { onSetVision(null) },
             )
 
+            // Lightweight Rolling Chat Memory Config Card
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "对话记忆设置",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "本地保留最近 ${uiState.chatMemoryConfig.maxSavedMessages} 条 · 发模型携带 ${uiState.chatMemoryConfig.contextWindowMessages} 条",
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { showMemoryConfigDialog = true },
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                    ) {
+                        Text("调整", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
             // Saved Profiles List or Empty State
             if (uiState.config.profiles.isEmpty()) {
                 Surface(
@@ -416,6 +460,14 @@ fun AiModelSettingsScreen(
                     Text("取消")
                 }
             },
+        )
+    }
+
+    if (showMemoryConfigDialog) {
+        AiChatMemoryConfigDialog(
+            currentConfig = uiState.chatMemoryConfig,
+            onSave = onUpdateChatMemoryConfig,
+            onDismiss = { showMemoryConfigDialog = false },
         )
     }
 }

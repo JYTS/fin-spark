@@ -60,7 +60,9 @@ import androidx.navigation.compose.rememberNavController
 import com.finspark.app.FinSparkApp
 import com.finspark.app.R
 import com.finspark.app.ui.FinSparkViewModelFactory
+import com.finspark.app.ui.ai.AiChatViewModel
 import com.finspark.app.ui.ai.AiHubScreen
+import com.finspark.app.ui.ai.AiInsightsViewModel
 import com.finspark.app.ui.ai.AiRecordInputMode
 import com.finspark.app.ui.ai.AiRecordViewModel
 import com.finspark.app.ui.ledger.LedgerHomeScreen
@@ -117,6 +119,8 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
     val ledgerHomeViewModel: LedgerHomeViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val quickRecordViewModel: QuickRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val aiRecordViewModel: AiRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val aiChatViewModel: AiChatViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val aiInsightsViewModel: AiInsightsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -251,9 +255,27 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
             }
 
             composable(FinSparkRoutes.AI) {
-                val aiState by aiRecordViewModel.uiState.collectAsStateWithLifecycle()
+                val chatState by aiChatViewModel.uiState.collectAsStateWithLifecycle()
+                val recordState by aiRecordViewModel.uiState.collectAsStateWithLifecycle()
+                val insightsState by aiInsightsViewModel.uiState.collectAsStateWithLifecycle()
                 AiHubScreen(
-                    uiState = aiState,
+                    chatUiState = chatState,
+                    recordUiState = recordState,
+                    insightsUiState = insightsState,
+                    zoneId = app.container.zoneId,
+                    onChatUpdateDraft = aiChatViewModel::updateDraftInput,
+                    onChatSendMessage = aiChatViewModel::sendCurrentMessage,
+                    onChatSendQuickPrompt = aiChatViewModel::sendQuickPrompt,
+                    onChatCancelSending = aiChatViewModel::cancelSending,
+                    onChatStartNew = aiChatViewModel::startNewChat,
+                    onChatUpdateMemoryConfig = aiChatViewModel::updateMemoryConfig,
+                    onChatToggleProposalItem = aiChatViewModel::toggleProposalItem,
+                    onChatRequestApprove = aiChatViewModel::requestApproveProposal,
+                    onChatConfirmHighRiskApprove = aiChatViewModel::confirmHighRiskApprove,
+                    onChatDismissHighRiskConfirm = aiChatViewModel::dismissHighRiskConfirm,
+                    onChatRejectProposal = aiChatViewModel::rejectProposal,
+                    onChatUndoLatest = aiChatViewModel::undoLatestExecution,
+                    onChatClearFeedback = aiChatViewModel::clearFeedback,
                     onSelectInputMode = aiRecordViewModel::setInputMode,
                     onUpdateTextInput = aiRecordViewModel::updateTextInput,
                     onUpdateImageHint = aiRecordViewModel::updateImageHint,
@@ -277,6 +299,10 @@ fun FinSparkAppRoot(modifier: Modifier = Modifier) {
                             handleAiCommitted(count, latestMonth, false)
                         }
                     },
+                    onSelectInsightsPeriod = aiInsightsViewModel::selectPeriod,
+                    onUpdateInsightsFocus = aiInsightsViewModel::updateCustomFocus,
+                    onGenerateInsightsReport = aiInsightsViewModel::generateReport,
+                    onCancelInsightsReport = aiInsightsViewModel::cancelGeneration,
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
                     },
