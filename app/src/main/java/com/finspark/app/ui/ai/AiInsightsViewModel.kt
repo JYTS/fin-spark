@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -203,7 +204,8 @@ class AiInsightsViewModel(
                     today = LocalDate.now(clock.withZone(zoneId)),
                     zoneId = zoneId,
                 )
-                val snapshot = uiState.value.localSnapshot
+                // Always await the snapshot matching window.period so rapid period switching never sends stale data
+                val snapshot = localSnapshotFlow.first { it.first.period == window.period }.second
                 val focus = localState.value.customFocusInput.trim()
 
                 val messages = reportPromptBuilder.buildReportMessages(

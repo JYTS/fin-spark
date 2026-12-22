@@ -266,23 +266,54 @@ class AiChatViewModel(
     }
 
     fun startNewChat() {
-        if (localState.value.isMutating) return
+        var acquired = false
+        localState.update { state ->
+            if (state.isMutating) {
+                state
+            } else {
+                acquired = true
+                state.copy(
+                    isSending = false,
+                    isMutating = true,
+                    activeStatusText = null,
+                    pendingHighRiskProposalId = null,
+                    errorMessage = null,
+                    inlineNotice = null,
+                )
+            }
+        }
+        if (!acquired) return
         chatSeq++
         activeSendJob?.cancel()
         activeSendJob = null
         viewModelScope.launch {
-            aiRepository.clearChatSession()
-            localState.update {
-                AiChatLocalState(
-                    inlineNotice = "已开启新对话",
-                )
+            try {
+                aiRepository.clearChatSession()
+                localState.update {
+                    AiChatLocalState(
+                        isMutating = false,
+                        inlineNotice = "已开启新对话",
+                    )
+                }
+            } catch (e: CancellationException) {
+                localState.update { it.copy(isMutating = false) }
+                throw e
+            } catch (_: Throwable) {
+                localState.update {
+                    it.copy(
+                        isMutating = false,
+                        errorMessage = "清空对话失败，请重试",
+                    )
+                }
             }
         }
     }
 
     fun toggleProposalItem(proposalId: String, itemId: String) {
-        if (localState.value.isMutating) return
+        val cur = localState.value
+        if (cur.isMutating || cur.isSending || cur.pendingHighRiskProposalId != null) return
         localState.update { state ->
+            if (state.isMutating || state.isSending || state.pendingHighRiskProposalId != null) return@update state
             val entry = state.proposalsByMessageId.entries
                 .firstOrNull { it.value.proposal.proposalId == proposalId }
                 ?: return@update state
@@ -322,7 +353,9 @@ class AiChatViewModel(
     }
 
     fun confirmHighRiskApprove() {
-        val targetId = localState.value.pendingHighRiskProposalId ?: return
+        val cur = localState.value
+        if (cur.isMutating || cur.isSending) return
+        val targetId = cur.pendingHighRiskProposalId ?: return
         localState.update { it.copy(pendingHighRiskProposalId = null) }
         executeApprovedProposal(targetId)
     }
@@ -343,12 +376,7 @@ class AiChatViewModel(
             try {
                 when (val res = aiMutationEngine.executeProposal(card.proposal, card.selectedItemIds)) {
                     is MutationExecutionResult.Success -> {
-                        // Sync execution result into rolling conversation context for seamless follow-up
-                        aiRepository.appendChatMessage(
-                            role = AiRepository.ROLE_ASSISTANT,
-                            content = "${res.summaryText}。",
-                            toolSummary = "用户批准执行（${res.appliedCount} 项）",
-                        )
+                        // Commit undoStack & EXECUTED status IMMEDIATELY after DB commit so post-commit log failures never desync UI/undo
                         localState.update { state ->
                             val updatedStack = (state.undoStack + res.undoSnapshot).takeLast(MAX_UNDO_STACK_SIZE)
                             val updatedCard = card.copy(
@@ -362,6 +390,18 @@ class AiChatViewModel(
                                 inlineNotice = res.summaryText,
                                 errorMessage = null,
                             )
+                        }
+                        // Best-effort context sync into rolling chat history
+                        try {
+                            aiRepository.appendChatMessage(
+                                role = AiRepository.ROLE_ASSISTANT,
+                                content = "${res.summaryText}。",
+                                toolSummary = "用户批准执行（${res.appliedCount} 项）",
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Ledger mutation already committed cleanly; ignore auxiliary chat-log error
                         }
                     }
                     is MutationExecutionResult.Failure -> {
@@ -399,26 +439,28 @@ class AiChatViewModel(
         val (msgId, card) = cardEntry ?: return
 
         viewModelScope.launch {
+            localState.update { state ->
+                state.copy(
+                    isMutating = false,
+                    proposalsByMessageId = state.proposalsByMessageId + (
+                        msgId to card.copy(
+                            status = ProposalCardStatus.REJECTED,
+                            statusDetail = "已拒绝，未改动数据",
+                        )
+                        ),
+                    inlineNotice = "已拒绝该变更提案",
+                )
+            }
             try {
                 aiRepository.appendChatMessage(
                     role = AiRepository.ROLE_ASSISTANT,
                     content = "已取消该次变更提案（${card.proposal.summary}），未改动任何账本数据。",
                     toolSummary = "用户已拒绝提案",
                 )
-                localState.update { state ->
-                    state.copy(
-                        isMutating = false,
-                        proposalsByMessageId = state.proposalsByMessageId + (
-                            msgId to card.copy(
-                                status = ProposalCardStatus.REJECTED,
-                                statusDetail = "已拒绝，未改动数据",
-                            )
-                            ),
-                        inlineNotice = "已拒绝该变更提案",
-                    )
-                }
-            } finally {
-                localState.update { it.copy(isMutating = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort chat log sync
             }
         }
     }
@@ -443,11 +485,7 @@ class AiChatViewModel(
             try {
                 when (val res = aiMutationEngine.undoExecution(snapshot)) {
                     is UndoExecutionResult.Success -> {
-                        aiRepository.appendChatMessage(
-                            role = AiRepository.ROLE_ASSISTANT,
-                            content = "${res.summaryText}，账本已恢复至变更前状态。",
-                            toolSummary = "用户撤销变更（${res.revertedCount} 项）",
-                        )
+                        // Pop undoStack & mark UNDONE immediately upon DB rollback commit
                         localState.update { state ->
                             val updatedMap = state.proposalsByMessageId.mapValues { (_, card) ->
                                 if (card.proposal.proposalId == proposalId) {
@@ -466,6 +504,17 @@ class AiChatViewModel(
                                 inlineNotice = res.summaryText,
                                 errorMessage = null,
                             )
+                        }
+                        try {
+                            aiRepository.appendChatMessage(
+                                role = AiRepository.ROLE_ASSISTANT,
+                                content = "${res.summaryText}，账本已恢复至变更前状态。",
+                                toolSummary = "用户撤销变更（${res.revertedCount} 项）",
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            // Best-effort chat log sync
                         }
                     }
                     is UndoExecutionResult.Conflict -> {
@@ -566,6 +615,17 @@ class AiChatViewModel(
                     // Execute EVERY tool call and append matching role="tool" message for every tool_call_id
                     for (call in result.toolCalls) {
                         if (chatSeq != mySeq) return
+                        if (call.name == LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES && latestProposal != null) {
+                            // Prevent parallel/repeated proposal calls in the same turn from silently dropping earlier accepted ops
+                            messages.add(
+                                AiChatMessage(
+                                    role = "tool",
+                                    content = """{"status":"ALREADY_PROPOSED","note":"本轮已生成有效待审批提案，请勿重复调用 propose_ledger_changes，直接向用户说明即可。"}""",
+                                    toolCallId = call.id,
+                                ),
+                            )
+                            continue
+                        }
                         localState.update { it.copy(activeStatusText = toolProgressLabel(call.name)) }
                         val output = ledgerToolExecutor.executeToolCall(call)
                         traceLabels.add(output.traceLabel)
@@ -698,13 +758,16 @@ $summaryJson
         if (chatSeq != mySeq) return
 
         val combinedReasoning = reasonings.joinToString("\n\n").ifBlank { null }
+        val maxInMemoryEntries = maxOf(memoryConfigFlow.value.maxSavedMessages, AiChatMemoryConfig.MAX_SAVED_MESSAGES)
         localState.update { state ->
-            val nextReasonings = if (combinedReasoning != null) {
+            val rawReasonings = if (combinedReasoning != null) {
                 state.reasoningByMessageId + (messageId to combinedReasoning)
             } else {
                 state.reasoningByMessageId
             }
-            val nextProposals = if (latestProposal != null) {
+            val boundedReasonings = pruneByLatestIds(rawReasonings, maxInMemoryEntries)
+
+            val rawProposals = if (latestProposal != null) {
                 val card = ChatProposalCardState(
                     proposal = latestProposal,
                     selectedItemIds = latestProposal.items.map { it.itemId }.toSet(),
@@ -713,13 +776,35 @@ $summaryJson
             } else {
                 state.proposalsByMessageId
             }
+            val protectedProposalIds = state.undoStack.map { it.proposalId }.toSet()
+            val boundedProposals = pruneProposalsMap(rawProposals, maxInMemoryEntries, protectedProposalIds)
             state.copy(
                 isSending = false,
                 activeStatusText = null,
-                reasoningByMessageId = nextReasonings,
-                proposalsByMessageId = nextProposals,
+                reasoningByMessageId = boundedReasonings,
+                proposalsByMessageId = boundedProposals,
                 errorMessage = null,
             )
+        }
+    }
+
+    private fun <V> pruneByLatestIds(map: Map<Long, V>, maxEntries: Int): Map<Long, V> {
+        if (map.size <= maxEntries) return map
+        val keepKeys = map.keys.sortedDescending().take(maxEntries).toSet()
+        return map.filterKeys { it in keepKeys }
+    }
+
+    private fun pruneProposalsMap(
+        map: Map<Long, ChatProposalCardState>,
+        maxEntries: Int,
+        protectedProposalIds: Set<String>,
+    ): Map<Long, ChatProposalCardState> {
+        if (map.size <= maxEntries) return map
+        val recentKeys = map.keys.sortedDescending().take(maxEntries).toSet()
+        return map.filter { (msgId, card) ->
+            msgId in recentKeys ||
+                card.status == ProposalCardStatus.PENDING ||
+                card.proposal.proposalId in protectedProposalIds
         }
     }
 

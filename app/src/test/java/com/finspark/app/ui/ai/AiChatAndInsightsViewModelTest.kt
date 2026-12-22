@@ -19,8 +19,10 @@ import com.finspark.app.data.local.prefs.InMemoryTinkCryptoProvider
 import com.finspark.app.data.repository.AiRepository
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.SaveTransactionResult
+import com.finspark.app.data.repository.StoredAiChatMessage
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.calculator.LocalInsightsSnapshot
 import com.finspark.app.domain.calculator.SpendingPatternAnalyzer
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.settings.AiModelSettingsViewModel
@@ -455,6 +457,168 @@ class AiChatAndInsightsViewModelTest {
         val secondReport = vm.uiState.value.cachedReport!!
         assertEquals(firstReport.id, secondReport.id)
         assertEquals("# 12月消费报告 v2", secondReport.markdownContent)
+
+        // Switching period cancels in-flight generation cleanly and loads LAST_MONTH / THIS_WEEK
+        vm.selectPeriod(AiInsightsPeriod.LAST_MONTH)
+        advanceUntilIdle()
+        assertEquals(AiInsightsPeriod.LAST_MONTH, vm.uiState.value.selectedPeriod)
+        assertEquals(1_800L, vm.uiState.value.localSnapshot.periodExpenseCents)
+        server.enqueue(
+            MockResponse()
+                .setBodyDelay(500, TimeUnit.MILLISECONDS)
+                .setResponseCode(200)
+                .setBody("""{"choices":[{"message":{"role":"assistant","content":"STALE"}}]}"""),
+        )
+        vm.generateReport()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isGenerating)
+        vm.selectPeriod(AiInsightsPeriod.THIS_WEEK)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isGenerating)
+
+        // Verify negative MoM percentage in (-1%, 0%) keeps minus sign (e.g. -5 permille -> "-0.5%")
+        val negPrompt = AiReportPromptBuilder().buildReportMessages(
+            periodLabel = "本月",
+            startDate = LocalDate.of(2026, 12, 1),
+            endDateInclusive = LocalDate.of(2026, 12, 31),
+            snapshot = LocalInsightsSnapshot(
+                periodExpenseCents = 99_500L,
+                periodIncomeCents = 0L,
+                periodBalanceCents = -99_500L,
+                periodTransactionCount = 1,
+                previousExpenseCents = 100_000L,
+                previousIncomeCents = 0L,
+                expenseMomDeltaPermille = -5,
+                topExpenseCategories = emptyList(),
+                latteFactors = emptyList(),
+                suspectedSubscriptions = emptyList(),
+                topSingleExpenses = emptyList(),
+            ),
+            customFocus = "",
+        )
+        assertTrue(negPrompt[1].content.orEmpty().contains("-0.5%"))
+    }
+
+    @Test
+    fun chatVm_enforcesHighRiskConfirmRejectLifoNonTopBlockHistoryNormalizationAndRound2NoFallback() = runTest(testDispatcher) {
+        seedDefaultProfile()
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }
+        val ts = fixedClock.millis()
+        val tx1Id = (txRepo.createTransaction(1_000L, TransactionType.EXPENSE, food.id, "小食1", ts) as SaveTransactionResult.Success).transactionId
+        val tx2Id = (txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "小食2", ts) as SaveTransactionResult.Success).transactionId
+
+        val vm = newChatVm()
+        advanceUntilIdle()
+
+        // 1. Verify normalizeHistoryForModel drops leading assistant & coalesces consecutive assistant messages
+        val normalized = vm.normalizeHistoryForModel(
+            listOf(
+                StoredAiChatMessage(1, AiRepository.ROLE_ASSISTANT, "orphan", null, 1L),
+                StoredAiChatMessage(2, AiRepository.ROLE_USER, "q1", null, 2L),
+                StoredAiChatMessage(3, AiRepository.ROLE_ASSISTANT, "a1", null, 3L),
+                StoredAiChatMessage(4, AiRepository.ROLE_ASSISTANT, "summary1", null, 4L),
+                StoredAiChatMessage(5, AiRepository.ROLE_USER, "danglingUser", null, 5L),
+            ),
+        )
+        assertEquals(2, normalized.size)
+        assertEquals("user", normalized[0].role)
+        assertEquals("q1", normalized[0].content)
+        assertEquals("assistant", normalized[1].role)
+        assertEquals("a1\nsummary1", normalized[1].content)
+
+        // 2. High-risk DELETE_TRANSACTION proposal -> requires secondary confirm -> dismiss -> confirm
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c_del","type":"function","function":{"name":"propose_ledger_changes","arguments":"{\"summary\":\"删除小食1\",\"operations\":[{\"op\":\"DELETE_TRANSACTION\",\"transaction_id\":$tx1Id}]}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"role":"assistant","content":"请确认删除"}}]}"""),
+        )
+        vm.sendQuickPrompt("删除小食1")
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.isSending && waited < 80) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        val prop1Id = vm.uiState.value.messages.last().proposalCard!!.proposal.proposalId
+        vm.requestApproveProposal(prop1Id)
+        advanceUntilIdle()
+        assertEquals(prop1Id, vm.uiState.value.pendingHighRiskProposalId)
+        assertNotNull(txRepo.getById(tx1Id)) // not deleted yet!
+
+        vm.dismissHighRiskConfirm()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingHighRiskProposalId)
+
+        vm.requestApproveProposal(prop1Id)
+        advanceUntilIdle()
+        vm.confirmHighRiskApprove()
+        advanceUntilIdle()
+        assertNull(txRepo.getById(tx1Id))
+        assertEquals(prop1Id, vm.uiState.value.undoableProposalId)
+
+        // 3. Second proposal approved -> LIFO blocks undoing prop1 until prop2 is undone!
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c_upd","type":"function","function":{"name":"propose_ledger_changes","arguments":"{\"summary\":\"改备注2\",\"operations\":[{\"op\":\"UPDATE_TRANSACTION\",\"transaction_id\":$tx2Id,\"note\":\"已改小食2\"}]}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"role":"assistant","content":"请确认修改"}}]}"""),
+        )
+        vm.sendQuickPrompt("修改小食2")
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isSending && waited < 80) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        val prop2Id = vm.uiState.value.messages.last().proposalCard!!.proposal.proposalId
+        vm.requestApproveProposal(prop2Id)
+        advanceUntilIdle()
+        assertEquals(prop2Id, vm.uiState.value.undoableProposalId)
+
+        // Non-top LIFO undo rejected
+        vm.undoLatestExecution(prop1Id)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        assertNull(txRepo.getById(tx1Id))
+
+        // 4. Reject proposal leaves DB untouched
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c_rej","type":"function","function":{"name":"propose_ledger_changes","arguments":"{\"summary\":\"拒绝测试\",\"operations\":[{\"op\":\"CREATE_TAG\",\"tag_name\":\"不会建\"}]}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"role":"assistant","content":"请审批"}}]}"""),
+        )
+        vm.sendQuickPrompt("建个不会建标签")
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isSending && waited < 80) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        val prop3Id = vm.uiState.value.messages.last().proposalCard!!.proposal.proposalId
+        vm.rejectProposal(prop3Id)
+        advanceUntilIdle()
+        assertFalse(tagRepo.observeAll().first().any { it.name == "不会建" })
+        assertEquals(ProposalCardStatus.REJECTED, vm.uiState.value.messages.first { it.proposalCard?.proposal?.proposalId == prop3Id }.proposalCard!!.status)
+
+        // 5. Round 2 HTTP 400 does NOT trigger non-tool fallback (shows error directly)
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c_r1","type":"function","function":{"name":"get_period_summary","arguments":"{\"start_date\":\"2026-12-01\",\"end_date\":\"2026-12-22\"}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"round2 bad req"}}"""))
+        vm.sendQuickPrompt("第二轮报错测试")
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isSending && waited < 80) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        assertTrue(vm.uiState.value.errorMessage.orEmpty().contains("400"))
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {

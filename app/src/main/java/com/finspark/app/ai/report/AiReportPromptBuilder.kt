@@ -36,8 +36,13 @@ class AiReportPromptBuilder {
         """.trimIndent()
 
         val momText = snapshot.expenseMomDeltaPermille?.let { pm ->
-            val sign = if (pm >= 0) "+" else ""
-            "$sign${pm / 10}.${kotlin.math.abs(pm % 10)}%"
+            val absPm = kotlin.math.abs(pm)
+            val sign = when {
+                pm > 0 -> "+"
+                pm < 0 -> "-"
+                else -> ""
+            }
+            "$sign${absPm / 10}.${absPm % 10}%"
         } ?: "无上期基数"
 
         val categoriesText = if (snapshot.topExpenseCategories.isEmpty()) {
