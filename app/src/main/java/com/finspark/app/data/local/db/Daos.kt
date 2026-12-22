@@ -325,7 +325,7 @@ interface PendingCaptureDao {
     @Query(
         """
         SELECT * FROM pending_captures
-        WHERE status != 'DISMISSED'
+        WHERE status = 'PENDING'
           AND type = :type
           AND amountCents = :amountCents
           AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt

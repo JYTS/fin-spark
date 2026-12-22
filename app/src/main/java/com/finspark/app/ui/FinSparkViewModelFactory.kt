@@ -8,9 +8,11 @@ import com.finspark.app.FinSparkApp
 import com.finspark.app.ui.ai.AiChatViewModel
 import com.finspark.app.ui.ai.AiInsightsViewModel
 import com.finspark.app.ui.ai.AiRecordViewModel
+import com.finspark.app.ui.capture.PendingCaptureViewModel
 import com.finspark.app.ui.ledger.LedgerHomeViewModel
 import com.finspark.app.ui.ledger.QuickRecordViewModel
 import com.finspark.app.ui.settings.AiModelSettingsViewModel
+import com.finspark.app.ui.settings.AutoCaptureSettingsViewModel
 import com.finspark.app.ui.settings.BackupSettingsViewModel
 import com.finspark.app.ui.settings.CategoryTagViewModel
 import com.finspark.app.ui.stats.StatsViewModel
@@ -108,6 +110,22 @@ object FinSparkViewModelFactory {
                 reportPromptBuilder = container.aiReportPromptBuilder,
                 clock = container.clock,
                 zoneId = container.zoneId,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            AutoCaptureSettingsViewModel(
+                encryptedSettingsStore = container.encryptedSettingsStore,
+                pendingCaptureRepository = container.pendingCaptureRepository,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            PendingCaptureViewModel(
+                pendingCaptureRepository = container.pendingCaptureRepository,
+                categoryRepository = container.categoryRepository,
+                deepLinkParser = container.autoCaptureDeepLinkParser,
+                notifier = container.autoCaptureNotifier,
             )
         }
     }

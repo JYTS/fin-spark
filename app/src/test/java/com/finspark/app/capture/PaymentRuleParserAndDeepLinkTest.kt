@@ -53,6 +53,48 @@ class PaymentRuleParserAndDeepLinkTest {
     }
 
     @Test
+    fun `does not capture date time count or more than 2 decimal digits after payment title or verb`() {
+        val datePrefixed = parser.parse(
+            sourceGroup = PaymentSourceGroup.WECHAT,
+            title = "微信支付",
+            content = "12月23日 向瑞幸咖啡付款¥28.50",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(datePrefixed)
+        assertEquals(2850L, datePrefixed!!.amountCents)
+
+        val timePrefixed = parser.parse(
+            sourceGroup = PaymentSourceGroup.WECHAT,
+            title = "微信支付",
+            content = "12:30 付款¥28.50",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(timePrefixed)
+        assertEquals(2850L, timePrefixed!!.amountCents)
+
+        val countPrefixed = parser.parse(
+            sourceGroup = PaymentSourceGroup.WECHAT,
+            title = "微信支付",
+            content = "1笔付款¥28.50",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(countPrefixed)
+        assertEquals(2850L, countPrefixed!!.amountCents)
+
+        val threeDecimals = parser.parse(
+            sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+            title = "招商银行",
+            content = "您尾号8848卡消费12.345元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNull(threeDecimals)
+    }
+
+    @Test
     fun `parses bank SMS transaction amount and ignores balance and card tail`() {
         val result = parser.parse(
             sourceGroup = PaymentSourceGroup.BANK_AND_SMS,

@@ -8,6 +8,12 @@ import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.report.AiReportPromptBuilder
 import com.finspark.app.ai.tools.AiMutationEngine
 import com.finspark.app.ai.tools.LedgerToolExecutor
+import com.finspark.app.capture.AutoCaptureActionHandler
+import com.finspark.app.capture.AutoCaptureDeepLinkParser
+import com.finspark.app.capture.AutoCaptureNotificationHelper
+import com.finspark.app.capture.AutoCaptureNotifier
+import com.finspark.app.capture.AutoCaptureProcessor
+import com.finspark.app.capture.PaymentRuleParser
 import com.finspark.app.data.local.backup.CsvExporter
 import com.finspark.app.data.local.backup.JsonBackupManager
 import com.finspark.app.data.local.backup.WebDavClient
@@ -17,6 +23,7 @@ import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.local.prefs.TinkCryptoManager
 import com.finspark.app.data.repository.AiRepository
 import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.PendingCaptureRepository
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
 import com.finspark.app.domain.calculator.SpendingPatternAnalyzer
@@ -46,6 +53,12 @@ interface AppContainer {
     val aiMutationEngine: AiMutationEngine
     val ledgerToolExecutor: LedgerToolExecutor
     val aiReportPromptBuilder: AiReportPromptBuilder
+    val pendingCaptureRepository: PendingCaptureRepository
+    val paymentRuleParser: PaymentRuleParser
+    val autoCaptureDeepLinkParser: AutoCaptureDeepLinkParser
+    val autoCaptureNotifier: AutoCaptureNotifier
+    val autoCaptureProcessor: AutoCaptureProcessor
+    val autoCaptureActionHandler: AutoCaptureActionHandler
 }
 
 class DefaultAppContainer(
@@ -135,6 +148,50 @@ class DefaultAppContainer(
 
     override val aiReportPromptBuilder: AiReportPromptBuilder by lazy {
         AiReportPromptBuilder()
+    }
+
+    override val pendingCaptureRepository: PendingCaptureRepository by lazy {
+        PendingCaptureRepository(
+            database = database,
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
+
+    override val paymentRuleParser: PaymentRuleParser by lazy {
+        PaymentRuleParser()
+    }
+
+    override val autoCaptureDeepLinkParser: AutoCaptureDeepLinkParser by lazy {
+        AutoCaptureDeepLinkParser(
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
+
+    override val autoCaptureNotifier: AutoCaptureNotifier by lazy {
+        AutoCaptureNotificationHelper(appContext)
+    }
+
+    override val autoCaptureProcessor: AutoCaptureProcessor by lazy {
+        AutoCaptureProcessor(
+            encryptedSettingsStore = encryptedSettingsStore,
+            categoryRepository = categoryRepository,
+            pendingCaptureRepository = pendingCaptureRepository,
+            paymentRuleParser = paymentRuleParser,
+            openAiCompatibleClient = openAiCompatibleClient,
+            aiRecordParser = aiRecordParser,
+            notifier = autoCaptureNotifier,
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
+
+    override val autoCaptureActionHandler: AutoCaptureActionHandler by lazy {
+        AutoCaptureActionHandler(
+            pendingCaptureRepository = pendingCaptureRepository,
+            notifier = autoCaptureNotifier,
+        )
     }
 }
 

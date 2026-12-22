@@ -34,7 +34,9 @@ class PaymentRuleParser {
         if (!hasTransactionSignal(sourceGroup, combined)) return null
 
         val type = resolveTransactionType(combined) ?: return null
-        val amountCents = extractTransactionAmountCents(combined) ?: return null
+        val amountCents = extractTransactionAmountCents(normContent)
+            ?: extractTransactionAmountCents(normTitle)
+            ?: return null
 
         val note = extractMerchantOrNote(sourceGroup, normTitle, normContent, type)
         val categories = if (type == TransactionType.EXPENSE) {
@@ -200,14 +202,14 @@ class PaymentRuleParser {
             RegexOption.IGNORE_CASE,
         )
 
-        // Bind amount capture tightly to transaction verbs, allowing optional currency words between verb and digits
+        // Bind amount capture tightly to transaction verbs on the same line, rejecting date/time/count digits
         private val VERB_AMOUNT_REGEX = Regex(
-            "(?:消费|支出|付款|支付|扣款|代扣|转出|已付|实付|缴费|退款|退回|退还|入账|收款成功|已收款|收款|收入|转入|到账)(?:了|金额|人民币|RMB|CNY|¥|￥|\\s|:|：|为)*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)(?:\\s*元)?",
+            "(?:消费|支出|付款|支付|扣款|代扣|转出|已付|实付|缴费|退款|退回|退还|入账|收款成功|已收款|收款|收入|转入|到账)(?:了|金额|人民币|RMB|CNY|¥|￥|[ \\t]|:|：|为)*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)(?!\\d|\\.\\d|[月日年时分秒:：\\-笔次号])(?:[ \\t]*元)?",
             RegexOption.IGNORE_CASE,
         )
 
         private val CURRENCY_AMOUNT_REGEX = Regex(
-            "(?:¥|￥|RMB|CNY|人民币)\\s*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)(?!\\d)",
+            "(?:¥|￥|RMB|CNY|人民币)[ \\t]*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)(?!\\d|\\.\\d)",
             RegexOption.IGNORE_CASE,
         )
 

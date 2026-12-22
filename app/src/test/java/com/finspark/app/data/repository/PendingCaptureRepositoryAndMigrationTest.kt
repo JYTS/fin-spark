@@ -286,6 +286,56 @@ class PendingCaptureRepositoryAndMigrationTest {
     }
 
     @Test
+    fun `cross-source check ignores CONFIRMED pending rows so deleted transactions do not falsely flag duplicates`() = runTest {
+        val wx = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 3300L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "午餐",
+            rawTitle = "微信支付",
+            rawContent = "付款¥33.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+        val confirmed = repository.confirmCapture(wx.entity.id) as ConfirmCaptureResult.Confirmed
+
+        // Source B arrives while tx still exists -> hints "账本已有同金额记录" (NOT "待确认记录")
+        val bankWhileTxExists = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "招商银行",
+            amountCents = 3300L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "银行消费",
+            rawTitle = "招商银行",
+            rawContent = "消费人民币33.00元",
+            occurredAt = currentMillis + 30_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+        assertTrue(bankWhileTxExists.entity.isSuspectedDuplicate)
+        assertTrue(bankWhileTxExists.entity.duplicateHint!!.contains("账本已有"))
+
+        // Dismiss bank PENDING and delete the committed transaction; new source C must NOT be flagged by stale CONFIRMED row
+        repository.dismissCapture(bankWhileTxExists.entity.id)
+        db.transactionDao().deleteById(confirmed.transactionId)
+        val alipayAfterDelete = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 3300L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "重新支付",
+            rawTitle = "支付宝",
+            rawContent = "付款¥33.00",
+            occurredAt = currentMillis + 45_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+        assertFalse(alipayAfterDelete.entity.isSuspectedDuplicate)
+    }
+
+    @Test
     fun `JsonBackupManager excludes pending_captures and restores cleanly while PENDING rows exist`() = runTest {
         val backupManager = JsonBackupManager(db, mutableClock, zoneId)
         val exportResult = backupManager.exportJson()
