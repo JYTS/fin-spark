@@ -74,18 +74,16 @@ class AutoCaptureSettingsViewModel(
     fun setShowNotificationQuickActions(show: Boolean) =
         updateConfig { it.copy(showNotificationQuickActions = show) }
 
-    fun addCustomPackage(packageName: String, label: String) {
+    fun addCustomPackage(packageName: String, label: String): Boolean {
         val cleanPkg = packageName.trim()
-        if (cleanPkg.isEmpty() ||
-            cleanPkg == "com.finspark.app" ||
-            cleanPkg in com.finspark.app.capture.PaymentSourceRegistry.ALL_BUILTIN_PACKAGES
-        ) {
-            return
+        if (!isValidCustomPackage(cleanPkg)) {
+            return false
         }
-        val cleanLabel = label.trim().ifBlank { cleanPkg }.take(40)
+        val cleanLabel = label.trim().ifBlank { cleanPkg }.take(MAX_CUSTOM_LABEL_LENGTH)
         updateConfig { current ->
             current.copy(customPackages = current.customPackages + (cleanPkg to cleanLabel))
         }
+        return true
     }
 
     fun removeCustomPackage(packageName: String) {
@@ -102,6 +100,20 @@ class AutoCaptureSettingsViewModel(
     private fun updateConfig(transform: (AutoCaptureConfig) -> AutoCaptureConfig) {
         viewModelScope.launch {
             encryptedSettingsStore.updateAutoCaptureConfig(transform)
+        }
+    }
+
+    companion object {
+        const val SELF_PACKAGE_NAME: String = "com.finspark.app"
+        private const val MAX_CUSTOM_LABEL_LENGTH: Int = 40
+        val ANDROID_PACKAGE_REGEX: Regex = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
+
+        fun isValidCustomPackage(packageName: String): Boolean {
+            val clean = packageName.trim()
+            if (clean.isEmpty() || !ANDROID_PACKAGE_REGEX.matches(clean)) return false
+            if (clean == SELF_PACKAGE_NAME) return false
+            if (clean in com.finspark.app.capture.PaymentSourceRegistry.ALL_BUILTIN_PACKAGES) return false
+            return true
         }
     }
 }

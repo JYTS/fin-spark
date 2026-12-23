@@ -72,14 +72,21 @@ class PaymentRuleParser {
         return hasAmountHint && hasPaymentHint
     }
 
-    private fun isNoiseNotification(text: String): Boolean =
-        NOISE_KEYWORDS.any { keyword -> text.contains(keyword, ignoreCase = true) }
+    private fun isNoiseNotification(text: String): Boolean {
+        if (NOISE_KEYWORDS.any { keyword -> text.contains(keyword, ignoreCase = true) }) {
+            return true
+        }
+        if (PROMO_DISCOUNT_REGEX.containsMatchIn(text) && !COMPLETED_PAYMENT_REGEX.containsMatchIn(text)) {
+            return true
+        }
+        return false
+    }
 
     private fun hasTransactionSignal(sourceGroup: PaymentSourceGroup, text: String): Boolean {
         val hasVerb = ANY_PAYMENT_VERB_REGEX.containsMatchIn(text)
         val hasCurrency = CURRENCY_HINT_REGEX.containsMatchIn(text)
-        // Require BOTH payment verb and explicit currency hint for e-commerce / custom apps
-        // to avoid false positives from order updates, promos, or social notifications.
+        // Require BOTH completed-payment verb and explicit currency hint for e-commerce / custom apps
+        // to avoid false positives from unpaid orders, promos, or price drops.
         return when (sourceGroup) {
             PaymentSourceGroup.WECHAT ->
                 hasVerb || text.contains("微信支付") || text.contains("二维码收款") || text.contains("转账")
@@ -90,7 +97,7 @@ class PaymentRuleParser {
             PaymentSourceGroup.BANK_AND_SMS -> hasVerb
             PaymentSourceGroup.ECOMMERCE_AND_LIFE,
             PaymentSourceGroup.CUSTOM,
-            -> hasVerb && hasCurrency
+            -> ECOMMERCE_COMPLETED_VERB_REGEX.containsMatchIn(text) && hasCurrency
         }
     }
 
@@ -201,11 +208,19 @@ class PaymentRuleParser {
             "广告",
             "退订回T",
             "退订回复",
-            "满减",
-            "立减",
+            "满减活动",
+            "立减金",
             "秒杀",
             "限时抢购",
             "开抢",
+            "待付款",
+            "待支付",
+            "未付款",
+            "去付款",
+            "去支付",
+            "立即购买",
+            "降价",
+            "申请退款",
             "已送达",
             "已发货",
             "已签收",
@@ -217,6 +232,14 @@ class PaymentRuleParser {
             "点赞",
             "评论了",
             "关注了",
+        )
+
+        private val PROMO_DISCOUNT_REGEX = Regex("满\\s*\\d+(?:\\.\\d+)?\\s*减\\s*\\d+")
+        private val COMPLETED_PAYMENT_REGEX = Regex(
+            "(支付成功|已付款|交易成功|已扣款|已向|扣款成功|已支付|已实付|付款成功|退款成功|退款已到账|已退款|已入账|已收款|收款成功)",
+        )
+        private val ECOMMERCE_COMPLETED_VERB_REGEX = Regex(
+            "(支付成功|已付款|交易成功|已扣款|已向|扣款成功|已支付|已实付|付款成功|实付|消费|支出|付款|扣款|代扣|转出|扣费|缴费|退款成功|退款到账|已退款|已退回|已退还|已入账|已收款|收款成功)",
         )
 
         private val INCOME_VERB_REGEX = Regex(

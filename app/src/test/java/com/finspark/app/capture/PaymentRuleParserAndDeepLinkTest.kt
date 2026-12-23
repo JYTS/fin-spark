@@ -232,6 +232,24 @@ class PaymentRuleParserAndDeepLinkTest {
         assertNull(
             parser.parse(
                 PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+                "淘宝",
+                "您有一笔订单待付款¥199.00，请在15分钟内支付",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+                "拼多多",
+                "商品降价至¥49.90，点击立即购买",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.ECOMMERCE_AND_LIFE,
                 "美团外卖",
                 "您的订单已送达，骑手已将餐品放至门口",
                 expenseCategories,
@@ -247,6 +265,27 @@ class PaymentRuleParserAndDeepLinkTest {
                 incomeCategories,
             ),
         )
+
+        // Real receipts mentioning discounts MUST still parse cleanly
+        val unionDiscount = parser.parse(
+            sourceGroup = PaymentSourceGroup.UNIONPAY,
+            title = "云闪付",
+            content = "您尾号6688卡消费¥25.00（随机立减3.00元）",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(unionDiscount)
+        assertEquals(2500L, unionDiscount!!.amountCents)
+
+        val meituanDiscount = parser.parse(
+            sourceGroup = PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+            title = "美团",
+            content = "美团支付成功，已付款¥22.00（满20减5元）",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(meituanDiscount)
+        assertEquals(2200L, meituanDiscount!!.amountCents)
     }
 
     @Test

@@ -389,6 +389,37 @@ class AutoCapturePipelineViewModelTest {
     }
 
     @Test
+    fun `AutoCaptureSettingsViewModel validates custom package syntax and ignores builtin or self`() {
+        val vm = com.finspark.app.ui.settings.AutoCaptureSettingsViewModel(
+            encryptedSettingsStore = settingsStore,
+            pendingCaptureRepository = pendingCaptureRepository,
+        )
+        assertTrue(!vm.addCustomPackage("com.finspark.app", "FinSpark"))
+        assertTrue(!vm.addCustomPackage(PaymentSourceRegistry.PKG_WECHAT, "微信"))
+        assertTrue(!vm.addCustomPackage("1.5元", "bad"))
+        assertTrue(!vm.addCustomPackage("a.b.", "bad"))
+        assertTrue(vm.addCustomPackage("com.example.creditbank", "某信用卡"))
+    }
+
+    @Test
+    fun `decodes legacy AutoCaptureConfig JSON missing new fields with safe defaults`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacy = """{"enabled":true,"enableWeChat":false,"enableAlipay":true,"enableUnionPay":true,"enableBankAndSms":true,"enableAiFallback":false,"showNotificationQuickActions":false}"""
+        val decoded = json.decodeFromString<AutoCaptureConfig>(legacy)
+        assertTrue(decoded.enabled)
+        assertTrue(!decoded.enableWeChat)
+        assertTrue(decoded.enableEcommerceAndLife)
+        assertTrue(decoded.customPackages.isEmpty())
+    }
+
+    @Test
+    fun `InstalledAppScanner safely returns list without crashing`() {
+        val apps = InstalledAppScanner.loadSelectableApps(context)
+        assertTrue(apps.none { it.packageName == context.packageName })
+        assertTrue(apps.none { it.packageName in PaymentSourceRegistry.ALL_BUILTIN_PACKAGES })
+    }
+
+    @Test
     fun `action handler confirms non-duplicate and blocks suspected duplicate`() = runTest {
         settingsStore.saveAutoCaptureConfig(
             AutoCaptureConfig(enabled = true, showNotificationQuickActions = true),

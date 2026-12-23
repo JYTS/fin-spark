@@ -556,9 +556,12 @@ private fun CustomAppPickerDialog(
                 .thenBy { it.appLabel.lowercase() },
         )
     }
-    val looksLikeManualPackage = trimmedQuery.contains('.') &&
-        !trimmedQuery.contains(' ') &&
-        trimmedQuery.length >= 4 &&
+    val isSelfPackage = trimmedQuery == context.packageName
+    val isBuiltinPackage = trimmedQuery in com.finspark.app.capture.PaymentSourceRegistry.ALL_BUILTIN_PACKAGES
+    val isValidPackageSyntax = AutoCaptureSettingsViewModel.ANDROID_PACKAGE_REGEX.matches(trimmedQuery)
+    val looksLikeManualPackage = isValidPackageSyntax &&
+        !isSelfPackage &&
+        !isBuiltinPackage &&
         apps.none { it.packageName.equals(trimmedQuery, ignoreCase = true) }
 
     AlertDialog(
@@ -579,7 +582,25 @@ private fun CustomAppPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (looksLikeManualPackage) {
+                if (isSelfPackage || isBuiltinPackage) {
+                    val infoText = if (isSelfPackage) {
+                        "无法添加 FinSpark 自身"
+                    } else {
+                        "「${com.finspark.app.capture.PaymentSourceRegistry.displayLabelFor(trimmedQuery)}」已内置支持，无需重复添加"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = infoText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                } else if (looksLikeManualPackage) {
                     val alreadyAdded = trimmedQuery in selectedPackages
                     Surface(
                         shape = RoundedCornerShape(FinSparkDesign.ControlCorner),

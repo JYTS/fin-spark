@@ -18,16 +18,19 @@ data class InstalledAppItem(
 object InstalledAppScanner {
 
     fun loadSelectableApps(context: Context): List<InstalledAppItem> {
-        val pm = context.packageManager
+        val appContext = context.applicationContext ?: context
+        val pm = appContext.packageManager
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launcherIntent, 0)
-        }
+        val resolveInfos = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(launcherIntent, 0)
+            }
+        }.getOrDefault(emptyList())
 
-        val selfPackage = context.packageName
+        val selfPackage = appContext.packageName
         return resolveInfos
             .asSequence()
             .mapNotNull { info ->
@@ -36,7 +39,9 @@ object InstalledAppScanner {
                 if (pkg == selfPackage || pkg in PaymentSourceRegistry.ALL_BUILTIN_PACKAGES) {
                     return@mapNotNull null
                 }
-                val label = info.loadLabel(pm).toString().trim().ifBlank { pkg }
+                val label = runCatching { info.loadLabel(pm).toString().trim() }
+                    .getOrDefault("")
+                    .ifBlank { pkg }
                 InstalledAppItem(packageName = pkg, appLabel = label)
             }
             .distinctBy { it.packageName }
