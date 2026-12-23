@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 1 — **M0–M5 全部里程碑已完成实现、单测、审查与模拟器端到端验收**，后续按优先级进入真机验收与视觉对比度/色彩层次打磨
-- **当前状态**：已完成 M5 全链路（Room v2 `pending_captures` + `MIGRATION_1_2` 无损升级、免 Root `NotificationListenerService` + 5 组内置白名单与自定义 App 选择器 + 本地正则秒解/防余额误判/退款优先收入 + 可选默认关闭的 AI 文本兜底与防噪声闸门 + 分级跨源自动去重（默认 10s 内自动合并并用微信/支付宝/美团补全银行短信商户与分类，10s~3 分钟仍标黄人工核对）+ 可选默认关闭的「本地规则高置信 + 非疑似重复」自动入账（附带「撤销 / 修改」通知）+ 可选待确认快捷按钮 + `finspark://record` DeepLink 热/冷启动 `Channel(BUFFERED)` 路由 + 待确认记账箱/首页横幅/编辑确认弹窗）。
-- **当前分支**：`main`（M5-A `1a001ed`、M5-B `5a3f589`、M5-C `9a0adc9`、`246a4f5`、白名单扩充 `ab49aa8`/`cdc13b9` 已推送 `origin/main`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **103/103**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk` 并已安装至真机 `659e2218`）
+- **当前阶段**：Phase 1 — **v0.1.0 正式收口（M0–M5 + 后台保活 1+2 档 + 性能优化 + R8 签名 Release + README + 准备公开仓库与发布 Release）**
+- **当前状态**：已完成 M0–M5 全量功能、后台保活两档（实时连接状态监测/自动重连/电池优化豁免/HyperOS 自启动引导/可选静默前台保活服务）、Compose 与 Flow 性能优化（主线程卸载 `flowOn(computeDispatcher)`、`NavHost` 短转场、`StatsViewModel` 提升、`FinSparkMarkdownText` 行内富文本缓存、`StatsBarChart` 移除 `BoxWithConstraints`、`LedgerHomeScreen` 预缓存日期文本），并已开启 R8 混淆与资源压缩配置本地签名 Release 包。
+- **当前分支**：`main`（`54c0e5d` 已提交保活与性能优化，Release 配置与 `README.md` 紧随其后）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **105/105**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 签名 APK 已生成并通过 v2 签名校验）
 
 ---
 
@@ -54,3 +54,4 @@
 | 2026-12-23 | 视觉对比度与色彩层次待优化 | 用户反馈当前全页偏单绿、对比度偏低易审美疲劳，记录至 M5 后统一规划色彩层次拉开与提亮。 |
 | 2026-12-23 | M5 白名单扩充与自定义监听 App | 按真机反馈补齐 20+ 家主流银行/信用卡 App、新增「电商与生活服务」组（美团/京东/拼多多/抖音/淘宝/12306/携程/饿了么/滴滴，严格要求支付动词+货币符号且过滤促销/物流/社交通知），并基于 `<queries>` + `InstalledAppScanner` 新增自定义已安装 App 选择器（支持手动输入包名）。 |
 | 2026-12-23 | M5 分级跨源去重与可选自动入账 | 按用户决策修订 `AGENTS.md`：允许显式开启「本地规则高置信 + 非疑似重复」自动入账（默认关、不限金额、强制发带「撤销/修改」通知；AI 兜底/DeepLink/疑似重复仍待确认）；跨源短窗口默认 `10 秒`（可选 `关闭/10/15/30 秒`），窗口内自动合并并用微信/支付宝/美团等更具体的商户与分类补全先到的银行短信记录，`10s~3 分钟` 仍标黄人工核对。 |
+| 2026-12-24 | 后台保活、性能优化与 v0.1.0 开源发布 | 新增后台保活第 1+2 档（实时连接状态/断连重连/电池优化/HyperOS 自启动引导 + 默认关静默前台服务）；完成主线程卸载与 Compose 性能优化（`105/105` 单测全过、Lint `0 error`）；配置本地签名与 R8 Release 包（3.34 MB，v2 签名校验通过），补齐 `README.md`，发布 GitHub Release `v0.1.0` 并转为 Public 仓库。 |

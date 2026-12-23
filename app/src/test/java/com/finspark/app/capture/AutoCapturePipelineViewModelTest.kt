@@ -31,7 +31,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -446,6 +449,32 @@ class AutoCapturePipelineViewModelTest {
         }
         assertTrue(!awaitWithDrain(thirdDeferred))
         assertEquals(listOf(false, true, false), syncHistory)
+    }
+
+    @Test
+    fun `keep-alive helpers propagate permissions fallback intents and guard ungranted rebind`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        // Without notification listener permission, requestRebindSafely must return false
+        assertTrue(!PaymentNotificationListener.requestRebindSafely(context))
+
+        // Without OEM manager installed in Robolectric, fallback intent points to App Details Settings
+        val autoStartIntent = NotificationPermissionHelper.buildOemAutoStartIntent(context)
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, autoStartIntent.action)
+
+        // ViewModel propagates battery optimization status
+        val vm = com.finspark.app.ui.settings.AutoCaptureSettingsViewModel(
+            encryptedSettingsStore = settingsStore,
+            pendingCaptureRepository = pendingCaptureRepository,
+        )
+        vm.refreshPermissionStatus(
+            listenerGranted = true,
+            postNotificationsGranted = true,
+            batteryOptimizationIgnored = true,
+        )
+        val state = withTimeout(5_000L) {
+            vm.uiState.first { it.isBatteryOptimizationIgnored }
+        }
+        assertTrue(state.isBatteryOptimizationIgnored)
     }
 
     @Test

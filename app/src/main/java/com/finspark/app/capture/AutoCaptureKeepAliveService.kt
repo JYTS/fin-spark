@@ -12,14 +12,22 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.finspark.app.FinSparkApp
 import com.finspark.app.MainActivity
 import com.finspark.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Optional, default-OFF silent foreground service to reduce aggressive OEM background kills
  * while the user runs root-free notification auto-capture.
  */
 class AutoCaptureKeepAliveService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,8 +59,39 @@ class AutoCaptureKeepAliveService : Service() {
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+
+        val started = try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            true
+        } catch (_: Exception) {
+            // Android 12-16 ForegroundServiceStartNotAllowedException / SecurityException / IllegalStateException
+            stopSelf(startId)
+            false
+        }
+        if (!started) {
+            return START_NOT_STICKY
+        }
+
+        // On sticky system restart (intent == null), confirm user still has keep-alive enabled
+        if (intent == null) {
+            val app = applicationContext as? FinSparkApp
+            if (app != null) {
+                serviceScope.launch {
+                    val config = runCatching {
+                        app.container.encryptedSettingsStore.getAutoCaptureConfig()
+                    }.getOrNull()
+                    if (config == null || !config.enabled || !config.enableKeepAliveForegroundService) {
+                        stopSelf(startId)
+                    }
+                }
+            }
+        }
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 
     private fun ensureChannel() {

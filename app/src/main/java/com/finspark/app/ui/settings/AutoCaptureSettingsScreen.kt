@@ -148,14 +148,10 @@ fun AutoCaptureSettingsRoute(
             ).show()
         },
         onOpenBatteryOptimization = {
-            runCatching {
-                context.startActivity(NotificationPermissionHelper.buildRequestIgnoreBatteryOptimizationsIntent(context))
-            }
+            NotificationPermissionHelper.openBatteryOptimizationSettings(context)
         },
         onOpenAutoStart = {
-            runCatching {
-                context.startActivity(NotificationPermissionHelper.buildOemAutoStartIntent(context))
-            }
+            NotificationPermissionHelper.openOemAutoStartSettings(context)
         },
         onOpenPendingCaptures = onOpenPendingCaptures,
         onOpenAiModelSettings = onOpenAiModelSettings,

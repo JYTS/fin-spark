@@ -53,6 +53,11 @@ object NotificationPermissionHelper {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }
 
+    fun buildAppDetailsSettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+
     @SuppressLint("BatteryLife")
     fun buildRequestIgnoreBatteryOptimizationsIntent(context: Context): Intent {
         val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -65,9 +70,22 @@ object NotificationPermissionHelper {
         }
     }
 
+    fun openBatteryOptimizationSettings(context: Context) {
+        val primary = buildRequestIgnoreBatteryOptimizationsIntent(context)
+        val started = runCatching { context.startActivity(primary); true }.getOrDefault(false)
+        if (!started) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure {
+                runCatching { context.startActivity(buildAppDetailsSettingsIntent(context)) }
+            }
+        }
+    }
+
     /**
      * Resolves a best-effort OEM auto-start management intent (Xiaomi/HyperOS, Huawei/Honor,
-     * OPPO/OnePlus, vivo) and safely falls back to App Details Settings if unavailable.
+     * OPPO/OnePlus, vivo) requiring exported + permissionless activity, and safely falls back
+     * to App Details Settings if unavailable.
      */
     fun buildOemAutoStartIntent(context: Context): Intent {
         val candidates = listOf(
@@ -104,12 +122,19 @@ object NotificationPermissionHelper {
         for (component in candidates) {
             val intent = Intent().apply { this.component = component }
             val resolved = runCatching { pm.resolveActivity(intent, 0) }.getOrNull()
-            if (resolved != null) {
+            val launchable = resolved?.activityInfo?.let { it.exported && it.permission == null } == true
+            if (launchable) {
                 return intent
             }
         }
-        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.parse("package:${context.packageName}")
+        return buildAppDetailsSettingsIntent(context)
+    }
+
+    fun openOemAutoStartSettings(context: Context) {
+        val primary = buildOemAutoStartIntent(context)
+        val started = runCatching { context.startActivity(primary); true }.getOrDefault(false)
+        if (!started) {
+            runCatching { context.startActivity(buildAppDetailsSettingsIntent(context)) }
         }
     }
 }

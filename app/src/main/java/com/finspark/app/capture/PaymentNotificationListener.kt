@@ -132,6 +132,9 @@ class PaymentNotificationListener : NotificationListenerService() {
 
         fun requestRebindSafely(context: Context): Boolean = runCatching {
             val appContext = context.applicationContext ?: context
+            if (!NotificationPermissionHelper.isNotificationListenerGranted(appContext)) {
+                return@runCatching false
+            }
             requestRebind(ComponentName(appContext, PaymentNotificationListener::class.java))
             true
         }.getOrDefault(false)
