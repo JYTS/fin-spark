@@ -109,8 +109,17 @@ class PendingCaptureViewModel(
                         IngestCaptureResult.AlreadyDismissed -> {
                             onResult(DeepLinkHandlingOutcome.Feedback("该链接对应的账单此前已忽略"))
                         }
-                        IngestCaptureResult.DroppedSameSourceDuplicate -> {
+                        IngestCaptureResult.DroppedSameSourceDuplicate,
+                        IngestCaptureResult.DroppedCrossSourceDuplicate,
+                        -> {
                             onResult(DeepLinkHandlingOutcome.Feedback("检测到短时间重复记录，已自动忽略"))
+                        }
+                        is IngestCaptureResult.EnrichedExistingPending -> {
+                            focusedCaptureIdFlow.value = ingest.entity.id
+                            onResult(DeepLinkHandlingOutcome.OpenCapture(ingest.entity.id))
+                        }
+                        is IngestCaptureResult.EnrichedExistingTransaction -> {
+                            onResult(DeepLinkHandlingOutcome.Feedback("已用更详细的商户信息补全现有账单"))
                         }
                     }
                 }

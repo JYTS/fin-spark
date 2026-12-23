@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 
 sealed interface AppEntryEvent {
     data class OpenPendingCapture(val captureId: Long) : AppEntryEvent
+    data class EditTransaction(val transactionId: Long) : AppEntryEvent
     data class HandleDeepLink(val uri: Uri) : AppEntryEvent
 }
 
@@ -50,6 +51,12 @@ class MainActivity : ComponentActivity() {
         if (captureId > 0L) {
             intent.removeExtra(AutoCaptureNotificationHelper.EXTRA_PENDING_CAPTURE_ID)
             entryEventChannel.trySend(AppEntryEvent.OpenPendingCapture(captureId))
+            return
+        }
+        val editTxId = intent.getLongExtra(AutoCaptureNotificationHelper.EXTRA_EDIT_TRANSACTION_ID, -1L)
+        if (editTxId > 0L) {
+            intent.removeExtra(AutoCaptureNotificationHelper.EXTRA_EDIT_TRANSACTION_ID)
+            entryEventChannel.trySend(AppEntryEvent.EditTransaction(editTxId))
             return
         }
         val uri = intent.data ?: return

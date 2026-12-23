@@ -3,6 +3,7 @@ package com.finspark.app.data.repository
 import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.finspark.app.capture.ParsedDeepLinkRecord
+import com.finspark.app.capture.PaymentSourceRegistry
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.db.TransactionEntity
@@ -23,6 +24,16 @@ sealed interface IngestCaptureResult {
     data object AlreadyCommitted : IngestCaptureResult
     data object AlreadyDismissed : IngestCaptureResult
     data object DroppedSameSourceDuplicate : IngestCaptureResult
+    data object DroppedCrossSourceDuplicate : IngestCaptureResult
+    data class EnrichedExistingPending(val entity: PendingCaptureEntity) : IngestCaptureResult
+    data class EnrichedExistingTransaction(
+        val transactionId: Long,
+        val sourceAppLabel: String,
+        val amountCents: Long,
+        val type: TransactionType,
+        val categoryName: String?,
+        val note: String,
+    ) : IngestCaptureResult
 }
 
 sealed interface ConfirmCaptureResult {
@@ -82,6 +93,7 @@ class PendingCaptureRepository(
         rawContent: String,
         occurredAt: Long,
         parseEngine: String,
+        crossSourceAutoDropSeconds: Int = 0,
     ): IngestCaptureResult = mutex.withLock {
         val now = clock.millis()
         val normTitle = rawTitle.trim().take(MAX_RAW_TITLE_LENGTH)
@@ -113,7 +125,104 @@ class PendingCaptureRepository(
                 }
             }
 
-            // Layer 2: 3-minute cross-source same-amount suspected duplicate check
+            // Layer 2A: Configurable short cross-source auto-drop window (e.g. 10s/15s/30s)
+            // When a richer merchant notification (WeChat/Alipay/UnionPay/E-commerce) arrives right after
+            // a generic bank/SMS notification, enrich the existing note & category in-place.
+            if (crossSourceAutoDropSeconds > 0) {
+                val shortWindowMillis = crossSourceAutoDropSeconds * 1_000L
+                val shortMin = occurredAt - shortWindowMillis
+                val shortMax = occurredAt + shortWindowMillis
+
+                val crossPendingShort = pendingCaptureDao.findCrossSourceDuplicateInPending(
+                    type = type.dbValue,
+                    amountCents = amountCents,
+                    minOccurredAt = shortMin,
+                    maxOccurredAt = shortMax,
+                    excludeSourcePackage = effectivePackage,
+                )
+                if (crossPendingShort != null) {
+                    val canEnrich = isRicherMerchantSource(effectivePackage) &&
+                        crossPendingShort.sourceAppPackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
+                    if (canEnrich) {
+                        val enriched = computeEnrichment(
+                            type = type,
+                            existingNote = crossPendingShort.note,
+                            existingCategoryId = crossPendingShort.suggestedCategoryId,
+                            incomingNote = note.trim().take(MAX_NOTE_LENGTH),
+                            incomingCategoryId = suggestedCategoryId,
+                        )
+                        if (enriched.improved) {
+                            pendingCaptureDao.updateEnrichment(
+                                id = crossPendingShort.id,
+                                note = enriched.note,
+                                suggestedCategoryId = enriched.categoryId,
+                                sourceAppLabel = sourceAppLabel,
+                            )
+                            return@withTransaction IngestCaptureResult.EnrichedExistingPending(
+                                crossPendingShort.copy(
+                                    note = enriched.note,
+                                    suggestedCategoryId = enriched.categoryId,
+                                    sourceAppLabel = sourceAppLabel,
+                                ),
+                            )
+                        }
+                    }
+                    return@withTransaction IngestCaptureResult.DroppedCrossSourceDuplicate
+                }
+
+                val crossTxShort = transactionDao.findCrossSourceDuplicateInTransactions(
+                    type = type.dbValue,
+                    amountCents = amountCents,
+                    minOccurredAt = shortMin,
+                    maxOccurredAt = shortMax,
+                    excludeExternalIdPrefix = "auto:$effectivePackage:%",
+                )
+                if (crossTxShort != null) {
+                    val canEnrich = crossTxShort.source == TransactionSource.AUTO_NOTIFICATION.dbValue &&
+                        isBankAutoExternalId(crossTxShort.externalId) &&
+                        isRicherMerchantSource(effectivePackage)
+                    if (canEnrich) {
+                        val enriched = computeEnrichment(
+                            type = type,
+                            existingNote = crossTxShort.note,
+                            existingCategoryId = crossTxShort.categoryId,
+                            incomingNote = note.trim().take(MAX_NOTE_LENGTH),
+                            incomingCategoryId = suggestedCategoryId,
+                        )
+                        if (enriched.improved && enriched.categoryId != null) {
+                            transactionDao.update(
+                                crossTxShort.copy(
+                                    note = enriched.note,
+                                    categoryId = enriched.categoryId,
+                                    updatedAt = now,
+                                ),
+                            )
+                            crossTxShort.externalId?.let { extId ->
+                                pendingCaptureDao.getByExternalId(extId)?.let { linked ->
+                                    pendingCaptureDao.updateEnrichment(
+                                        id = linked.id,
+                                        note = enriched.note,
+                                        suggestedCategoryId = enriched.categoryId,
+                                        sourceAppLabel = sourceAppLabel,
+                                    )
+                                }
+                            }
+                            val catName = categoryDao.getById(enriched.categoryId)?.name
+                            return@withTransaction IngestCaptureResult.EnrichedExistingTransaction(
+                                transactionId = crossTxShort.id,
+                                sourceAppLabel = sourceAppLabel,
+                                amountCents = crossTxShort.amountCents,
+                                type = type,
+                                categoryName = catName,
+                                note = enriched.note,
+                            )
+                        }
+                    }
+                    return@withTransaction IngestCaptureResult.DroppedCrossSourceDuplicate
+                }
+            }
+
+            // Layer 2B: 3-minute cross-source same-amount suspected duplicate check (manual review)
             val minOccurred = occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
             val maxOccurred = occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
             val crossPending = pendingCaptureDao.findCrossSourceDuplicateInPending(
@@ -333,6 +442,91 @@ class PendingCaptureRepository(
             if (capture.status != PendingCaptureEntity.STATUS_PENDING) return@withTransaction false
             pendingCaptureDao.updateStatus(captureId, PendingCaptureEntity.STATUS_DISMISSED) > 0
         }
+    }
+
+    /**
+     * Deletes an auto-committed transaction triggered via notification `撤销` action.
+     * Strictly refuses to delete non-`AUTO_NOTIFICATION` records (e.g. manual or AI records).
+     */
+    suspend fun undoAutoCommittedTransaction(transactionId: Long): Boolean = mutex.withLock {
+        database.withTransaction {
+            val tx = transactionDao.getEntityById(transactionId) ?: return@withTransaction false
+            if (tx.source != TransactionSource.AUTO_NOTIFICATION.dbValue) {
+                return@withTransaction false
+            }
+            val deleted = transactionDao.deleteById(transactionId) > 0
+            if (deleted && tx.externalId != null) {
+                pendingCaptureDao.getByExternalId(tx.externalId)?.let { linked ->
+                    pendingCaptureDao.updateStatus(linked.id, PendingCaptureEntity.STATUS_DISMISSED)
+                }
+            }
+            deleted
+        }
+    }
+
+    private data class EnrichmentResult(
+        val note: String,
+        val categoryId: Long?,
+        val improved: Boolean,
+    )
+
+    private suspend fun computeEnrichment(
+        type: TransactionType,
+        existingNote: String,
+        existingCategoryId: Long?,
+        incomingNote: String,
+        incomingCategoryId: Long?,
+    ): EnrichmentResult {
+        var nextNote = existingNote
+        var nextCategoryId = existingCategoryId
+        var improved = false
+
+        if (isGenericBankNote(existingNote) && incomingNote.isNotBlank() && !isGenericBankNote(incomingNote)) {
+            nextNote = incomingNote
+            improved = true
+        }
+
+        if (incomingCategoryId != null && incomingCategoryId != existingCategoryId) {
+            val existingCat = existingCategoryId?.let { categoryDao.getById(it) }
+            val incomingCat = categoryDao.getById(incomingCategoryId)
+            val existingIsGeneric = existingCat == null || existingCat.name == "其他"
+            val incomingIsSpecificValid = incomingCat != null &&
+                !incomingCat.isArchived &&
+                incomingCat.type == type.dbValue &&
+                incomingCat.name != "其他"
+            if (existingIsGeneric && incomingIsSpecificValid) {
+                nextCategoryId = incomingCat.id
+                improved = true
+            }
+        }
+
+        return EnrichmentResult(
+            note = nextNote,
+            categoryId = nextCategoryId,
+            improved = improved,
+        )
+    }
+
+    private fun isRicherMerchantSource(effectivePackage: String): Boolean =
+        effectivePackage == PaymentSourceRegistry.PKG_WECHAT ||
+            effectivePackage == PaymentSourceRegistry.PKG_ALIPAY ||
+            effectivePackage == PaymentSourceRegistry.PKG_UNIONPAY ||
+            effectivePackage in PaymentSourceRegistry.ECOMMERCE_AND_LIFE_PACKAGES
+
+    private fun isBankAutoExternalId(externalId: String?): Boolean {
+        if (externalId.isNullOrBlank() || !externalId.startsWith("auto:")) return false
+        val afterPrefix = externalId.removePrefix("auto:")
+        val pkg = afterPrefix.substringBefore(':')
+        return pkg in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
+    }
+
+    private fun isGenericBankNote(note: String): Boolean {
+        val trimmed = note.trim()
+        return trimmed.isEmpty() ||
+            trimmed.endsWith("银行消费") ||
+            trimmed.endsWith("银行入账") ||
+            trimmed.endsWith("银行与短信支出") ||
+            trimmed.endsWith("银行与短信收款")
     }
 
     suspend fun confirmAllNonDuplicatePending(): BatchConfirmResult {

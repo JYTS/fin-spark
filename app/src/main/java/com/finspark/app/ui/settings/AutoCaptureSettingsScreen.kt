@@ -12,6 +12,7 @@ import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +75,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.finspark.app.capture.InstalledAppItem
 import com.finspark.app.capture.InstalledAppScanner
 import com.finspark.app.capture.NotificationPermissionHelper
+import com.finspark.app.data.local.prefs.AutoCaptureConfig
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +147,8 @@ fun AutoCaptureSettingsRoute(
         onRemoveCustomPackage = viewModel::removeCustomPackage,
         onToggleAiFallback = viewModel::setAiFallbackEnabled,
         onToggleQuickActions = viewModel::setShowNotificationQuickActions,
+        onToggleAutoCommitLocalRule = viewModel::setAutoCommitLocalRule,
+        onSelectAutoDropSeconds = viewModel::setCrossSourceAutoDropSeconds,
         onCopyDeepLinkTemplate = {
             clipboard.setText(AnnotatedString(DEEPLINK_TEMPLATE))
             Toast.makeText(context, "已复制 DeepLink 模板", Toast.LENGTH_SHORT).show()
@@ -170,6 +175,8 @@ fun AutoCaptureSettingsScreen(
     onRemoveCustomPackage: (String) -> Unit,
     onToggleAiFallback: (Boolean) -> Unit,
     onToggleQuickActions: (Boolean) -> Unit,
+    onToggleAutoCommitLocalRule: (Boolean) -> Unit,
+    onSelectAutoDropSeconds: (Int) -> Unit,
     onCopyDeepLinkTemplate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -420,8 +427,49 @@ fun AutoCaptureSettingsScreen(
             // Confirmation & Parsing Behavior
             SettingsSectionCard(title = "确认方式与解析策略") {
                 ToggleRow(
+                    title = "本地规则高置信自动入账",
+                    subtitle = "默认关闭。开启后仅「本地规则命中且非疑似重复」直接入账，并发通知附带「撤销 / 修改」；AI 兜底、DeepLink 与疑似重复仍进待确认箱",
+                    checked = config.autoCommitLocalRule,
+                    onCheckedChange = onToggleAutoCommitLocalRule,
+                )
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "跨源短时间自动去重",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "窗口内同金额跨源通知自动合并（若先到银行短信、后到微信/支付宝/美团，会自动补全商户与分类）；超出窗口至 3 分钟内仍标黄人工核对",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AutoCaptureConfig.ALLOWED_AUTO_DROP_SECONDS.forEach { seconds ->
+                            FilterChip(
+                                selected = config.crossSourceAutoDropSeconds == seconds,
+                                onClick = { onSelectAutoDropSeconds(seconds) },
+                                label = {
+                                    Text(if (seconds == 0) "关闭" else "${seconds} 秒")
+                                },
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                ToggleRow(
                     title = "通知栏显示「确认入账 / 忽略」快捷按钮",
-                    subtitle = "默认关闭。开启后仅非重复记录显示快捷按钮；疑似重复记录仍须进入应用核对",
+                    subtitle = "默认关闭。开启后仅非重复待确认记录显示快捷按钮；疑似重复记录仍须进入应用核对",
                     checked = config.showNotificationQuickActions,
                     onCheckedChange = onToggleQuickActions,
                 )

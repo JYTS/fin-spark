@@ -12,15 +12,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Handles opt-in notification quick-action buttons (`确认入账` / `忽略`).
+ * Handles notification quick-action buttons (`确认入账` / `忽略` / `撤销`).
  * Registered with `android:exported="false"`.
  */
 class AutoCaptureActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        val captureId = intent.getLongExtra(AutoCaptureNotificationHelper.EXTRA_PENDING_CAPTURE_ID, -1L)
-        if (captureId <= 0L) return
+        val targetId = if (action == AutoCaptureNotificationHelper.ACTION_UNDO_COMMITTED) {
+            intent.getLongExtra(AutoCaptureNotificationHelper.EXTRA_EDIT_TRANSACTION_ID, -1L)
+        } else {
+            intent.getLongExtra(AutoCaptureNotificationHelper.EXTRA_PENDING_CAPTURE_ID, -1L)
+        }
+        if (targetId <= 0L) return
 
         val app = context.applicationContext as? FinSparkApp ?: return
         val handler = app.container.autoCaptureActionHandler
@@ -29,7 +33,7 @@ class AutoCaptureActionReceiver : BroadcastReceiver() {
         RECEIVER_SCOPE.launch {
             try {
                 withTimeoutOrNull(TIMEOUT_MILLIS) {
-                    handler.handle(action = action, captureId = captureId)
+                    handler.handle(action = action, targetId = targetId)
                 }
             } catch (e: CancellationException) {
                 throw e

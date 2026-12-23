@@ -7,6 +7,7 @@ import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.ConfirmCaptureResult
 import com.finspark.app.data.repository.IngestCaptureResult
 import com.finspark.app.data.repository.PendingCaptureRepository
 import com.finspark.app.domain.model.Category
@@ -24,6 +25,9 @@ sealed interface AutoCaptureProcessOutcome {
     data object IgnoredSource : AutoCaptureProcessOutcome
     data object IgnoredNoMatch : AutoCaptureProcessOutcome
     data class Staged(val entity: PendingCaptureEntity) : AutoCaptureProcessOutcome
+    data class AutoCommitted(val transactionId: Long, val captureId: Long) : AutoCaptureProcessOutcome
+    data class EnrichedPending(val entity: PendingCaptureEntity) : AutoCaptureProcessOutcome
+    data class EnrichedTransaction(val transactionId: Long) : AutoCaptureProcessOutcome
     data class Deduplicated(val result: IngestCaptureResult) : AutoCaptureProcessOutcome
 }
 
@@ -114,15 +118,66 @@ class AutoCaptureProcessor(
             rawContent = content,
             occurredAt = occurredAt,
             parseEngine = candidate.parseEngine,
+            crossSourceAutoDropSeconds = config.crossSourceAutoDropSeconds,
         )
 
         return when (ingestResult) {
             is IngestCaptureResult.Created -> {
+                val created = ingestResult.entity
+                val canAutoCommit = config.autoCommitLocalRule &&
+                    created.parseEngine == PendingCaptureEntity.ENGINE_LOCAL_RULE &&
+                    !created.isSuspectedDuplicate
+                if (canAutoCommit) {
+                    val confirmResult = pendingCaptureRepository.confirmCapture(
+                        captureId = created.id,
+                        allowSuspectedDuplicate = false,
+                    )
+                    if (confirmResult is ConfirmCaptureResult.Confirmed) {
+                        val categoryPool = if (candidate.type == TransactionType.EXPENSE) {
+                            activeExpenseCategories
+                        } else {
+                            activeIncomeCategories
+                        }
+                        val categoryName = created.suggestedCategoryId?.let { id ->
+                            categoryPool.firstOrNull { it.id == id }?.name
+                        }
+                        notifier.notifyAutoCommitted(
+                            transactionId = confirmResult.transactionId,
+                            sourceLabel = created.sourceAppLabel,
+                            amountCents = created.amountCents,
+                            type = candidate.type,
+                            categoryName = categoryName,
+                            note = created.note,
+                        )
+                        return AutoCaptureProcessOutcome.AutoCommitted(
+                            transactionId = confirmResult.transactionId,
+                            captureId = created.id,
+                        )
+                    }
+                }
+                notifier.notifyPendingCapture(
+                    capture = created,
+                    showQuickActions = config.showNotificationQuickActions,
+                )
+                AutoCaptureProcessOutcome.Staged(created)
+            }
+            is IngestCaptureResult.EnrichedExistingPending -> {
                 notifier.notifyPendingCapture(
                     capture = ingestResult.entity,
                     showQuickActions = config.showNotificationQuickActions,
                 )
-                AutoCaptureProcessOutcome.Staged(ingestResult.entity)
+                AutoCaptureProcessOutcome.EnrichedPending(ingestResult.entity)
+            }
+            is IngestCaptureResult.EnrichedExistingTransaction -> {
+                notifier.notifyAutoCommitted(
+                    transactionId = ingestResult.transactionId,
+                    sourceLabel = ingestResult.sourceAppLabel,
+                    amountCents = ingestResult.amountCents,
+                    type = ingestResult.type,
+                    categoryName = ingestResult.categoryName,
+                    note = ingestResult.note,
+                )
+                AutoCaptureProcessOutcome.EnrichedTransaction(ingestResult.transactionId)
             }
             else -> AutoCaptureProcessOutcome.Deduplicated(ingestResult)
         }

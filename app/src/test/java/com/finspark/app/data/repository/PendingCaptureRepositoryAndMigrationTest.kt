@@ -408,4 +408,140 @@ class PendingCaptureRepositoryAndMigrationTest {
         assertNull(db.pendingCaptureDao().getById(old.entity.id))
         assertEquals(PendingCaptureEntity.STATUS_PENDING, db.pendingCaptureDao().getById(pending.entity.id)!!.status)
     }
+
+    @Test
+    fun `cross-source 10s window auto-drops duplicate and enriches generic bank pending row`() = runTest {
+        // Bank arrives first with generic note & "其他" category
+        val bank = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "短信/银行通知",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = otherExpenseCategoryId,
+            note = "招商银行 · 银行消费",
+            rawTitle = "招商银行",
+            rawContent = "消费人民币28.50元",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        ) as IngestCaptureResult.Created
+
+        // WeChat arrives 4s later with richer merchant note & specific category -> enriches bank row
+        currentMillis += 4_000L
+        val enriched = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "微信支付",
+            rawContent = "已向瑞幸咖啡付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        )
+        assertTrue(enriched is IngestCaptureResult.EnrichedExistingPending)
+        assertEquals(1, db.pendingCaptureDao().getPendingOnce().size)
+        val updated = db.pendingCaptureDao().getById(bank.entity.id)!!
+        assertEquals("瑞幸咖啡", updated.note)
+        assertEquals(foodCategoryId, updated.suggestedCategoryId)
+        assertEquals("微信支付", updated.sourceAppLabel)
+
+        // Alipay arrives 2s later -> auto-dropped without creating a second row
+        currentMillis += 2_000L
+        val dropped = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "支付宝支出",
+            rawTitle = "支付宝",
+            rawContent = "付款¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        )
+        assertEquals(IngestCaptureResult.DroppedCrossSourceDuplicate, dropped)
+        assertEquals(1, db.pendingCaptureDao().getPendingOnce().size)
+
+        // UnionPay arrives 20s later (> 10s, < 3 min) -> staged as suspected duplicate for manual check
+        currentMillis += 20_000L
+        val manualCheck = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_UNIONPAY,
+            sourceAppLabel = "云闪付",
+            amountCents = 2850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "瑞幸咖啡",
+            rawTitle = "云闪付",
+            rawContent = "消费¥28.50",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        ) as IngestCaptureResult.Created
+        assertTrue(manualCheck.entity.isSuspectedDuplicate)
+    }
+
+    @Test
+    fun `enriches just-auto-committed bank transaction and undo refuses manual transactions`() = runTest {
+        val bank = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "短信/银行通知",
+            amountCents = 3280L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = otherExpenseCategoryId,
+            note = "招商银行 · 银行消费",
+            rawTitle = "招商银行",
+            rawContent = "消费人民币32.80元",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        ) as IngestCaptureResult.Created
+        val confirmed = repository.confirmCapture(bank.entity.id) as ConfirmCaptureResult.Confirmed
+
+        currentMillis += 5_000L
+        val enrichTx = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_MEITUAN,
+            sourceAppLabel = "美团",
+            amountCents = 3280L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "老乡鸡",
+            rawTitle = "美团",
+            rawContent = "美团支付成功，已付款¥32.80，商户：老乡鸡",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        )
+        assertTrue(enrichTx is IngestCaptureResult.EnrichedExistingTransaction)
+        val txAfter = db.transactionDao().getEntityById(confirmed.transactionId)!!
+        assertEquals("老乡鸡", txAfter.note)
+        assertEquals(foodCategoryId, txAfter.categoryId)
+
+        // Manual transaction must never be deleted by undoAutoCommittedTransaction
+        val manualTxId = db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 1000L,
+                type = "EXPENSE",
+                categoryId = foodCategoryId,
+                note = "手动",
+                occurredAt = currentMillis,
+                createdAt = currentMillis,
+                updatedAt = currentMillis,
+                source = TransactionSource.MANUAL.dbValue,
+            ),
+        )
+        assertFalse(repository.undoAutoCommittedTransaction(manualTxId))
+        assertNotNull(db.transactionDao().getEntityById(manualTxId))
+
+        // Auto-committed transaction IS undone and its pending row is marked DISMISSED
+        assertTrue(repository.undoAutoCommittedTransaction(confirmed.transactionId))
+        assertNull(db.transactionDao().getEntityById(confirmed.transactionId))
+        assertEquals(
+            PendingCaptureEntity.STATUS_DISMISSED,
+            db.pendingCaptureDao().getById(bank.entity.id)!!.status,
+        )
+    }
 }

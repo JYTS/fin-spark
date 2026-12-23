@@ -409,7 +409,54 @@ class AutoCapturePipelineViewModelTest {
         assertTrue(decoded.enabled)
         assertTrue(!decoded.enableWeChat)
         assertTrue(decoded.enableEcommerceAndLife)
+        assertTrue(!decoded.autoCommitLocalRule)
+        assertEquals(10, decoded.crossSourceAutoDropSeconds)
         assertTrue(decoded.customPackages.isEmpty())
+    }
+
+    @Test
+    fun `autoCommitLocalRule commits only local non-duplicate and supports notification undo`() = runTest {
+        settingsStore.saveAutoCaptureConfig(
+            AutoCaptureConfig(
+                enabled = true,
+                autoCommitLocalRule = true,
+                crossSourceAutoDropSeconds = 10,
+            ),
+        )
+
+        val autoOutcome = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_WECHAT,
+            tag = null,
+            title = "微信支付",
+            content = "微信支付凭证：已向瑞幸咖啡付款¥28.50",
+            postTimeMillis = fixedInstant.toEpochMilli(),
+            isDebuggable = false,
+        )
+        assertTrue(autoOutcome is AutoCaptureProcessOutcome.AutoCommitted)
+        val committedTxId = (autoOutcome as AutoCaptureProcessOutcome.AutoCommitted).transactionId
+        assertTrue(fakeNotifier.committedNotifiedIds.contains(committedTxId))
+        assertEquals(0, db.pendingCaptureDao().getPendingOnce().size)
+
+        // Bank > 10s later MUST still stage as suspected duplicate (never auto-commit!)
+        val dupOutcome = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            tag = null,
+            title = "招商银行",
+            content = "您尾号8848卡12月23日消费人民币28.50元，余额9820.00元",
+            postTimeMillis = fixedInstant.toEpochMilli() + 20_000L,
+            isDebuggable = false,
+        )
+        assertTrue(dupOutcome is AutoCaptureProcessOutcome.Staged)
+        assertTrue((dupOutcome as AutoCaptureProcessOutcome.Staged).entity.isSuspectedDuplicate)
+
+        // Undo action deletes auto-committed transaction and cancels committed notification
+        val undoOutcome = actionHandler.handle(
+            action = AutoCaptureNotificationHelper.ACTION_UNDO_COMMITTED,
+            targetId = committedTxId,
+        )
+        assertEquals(AutoCaptureActionOutcome.Undone, undoOutcome)
+        assertTrue(fakeNotifier.committedCancelledIds.contains(committedTxId))
+        assertEquals(null, db.transactionDao().getEntityById(committedTxId))
     }
 
     @Test
@@ -504,11 +551,30 @@ class AutoCapturePipelineViewModelTest {
     private class FakeNotifier : AutoCaptureNotifier {
         val notifiedIds = mutableListOf<Long>()
         val cancelledIds = mutableListOf<Long>()
+        val committedNotifiedIds = mutableListOf<Long>()
+        val committedCancelledIds = mutableListOf<Long>()
+
         override fun notifyPendingCapture(capture: PendingCaptureEntity, showQuickActions: Boolean) {
             notifiedIds.add(capture.id)
         }
+
         override fun cancelCaptureNotification(captureId: Long) {
             cancelledIds.add(captureId)
+        }
+
+        override fun notifyAutoCommitted(
+            transactionId: Long,
+            sourceLabel: String,
+            amountCents: Long,
+            type: com.finspark.app.domain.model.TransactionType,
+            categoryName: String?,
+            note: String,
+        ) {
+            committedNotifiedIds.add(transactionId)
+        }
+
+        override fun cancelCommittedNotification(transactionId: Long) {
+            committedCancelledIds.add(transactionId)
         }
     }
 

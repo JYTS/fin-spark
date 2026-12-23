@@ -149,8 +149,15 @@ data class AutoCaptureConfig(
     val enableEcommerceAndLife: Boolean = true,
     val enableAiFallback: Boolean = false,
     val showNotificationQuickActions: Boolean = false,
+    val autoCommitLocalRule: Boolean = false,
+    val crossSourceAutoDropSeconds: Int = DEFAULT_CROSS_SOURCE_AUTO_DROP_SECONDS,
     val customPackages: Map<String, String> = emptyMap(),
-)
+) {
+    companion object {
+        const val DEFAULT_CROSS_SOURCE_AUTO_DROP_SECONDS: Int = 10
+        val ALLOWED_AUTO_DROP_SECONDS: List<Int> = listOf(0, 10, 15, 30)
+    }
+}
 
 /**
  * Encrypted local configuration store using Jetpack DataStore + Google Tink AES256_GCM.

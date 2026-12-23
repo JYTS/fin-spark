@@ -349,6 +349,22 @@ interface PendingCaptureDao {
 
     @Query(
         """
+        UPDATE pending_captures
+        SET note = :note,
+            suggestedCategoryId = :suggestedCategoryId,
+            sourceAppLabel = :sourceAppLabel
+        WHERE id = :id AND status = 'PENDING'
+        """,
+    )
+    suspend fun updateEnrichment(
+        id: Long,
+        note: String,
+        suggestedCategoryId: Long?,
+        sourceAppLabel: String,
+    ): Int
+
+    @Query(
+        """
         DELETE FROM pending_captures
         WHERE status IN ('CONFIRMED', 'DISMISSED') AND capturedAt < :cutoffMillis
         """,

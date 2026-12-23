@@ -6,14 +6,15 @@ import com.finspark.app.data.repository.PendingCaptureRepository
 sealed interface AutoCaptureActionOutcome {
     data object Confirmed : AutoCaptureActionOutcome
     data object Dismissed : AutoCaptureActionOutcome
+    data object Undone : AutoCaptureActionOutcome
     data object RequiresInAppReview : AutoCaptureActionOutcome
     data object Ignored : AutoCaptureActionOutcome
 }
 
 /**
- * Pure DI action handler for notification quick-action buttons (`确认入账` / `忽略`).
- * Always passes `allowSuspectedDuplicate = false` so suspected duplicates can never be
- * committed via a notification button.
+ * Pure DI action handler for notification quick-action buttons:
+ * - Pending notifications: `确认入账` / `忽略` (always passes `allowSuspectedDuplicate = false`).
+ * - Auto-committed notifications: `撤销` (deletes only `AUTO_NOTIFICATION` rows).
  */
 class AutoCaptureActionHandler(
     private val pendingCaptureRepository: PendingCaptureRepository,
@@ -21,27 +22,27 @@ class AutoCaptureActionHandler(
 ) {
     suspend fun handle(
         action: String?,
-        captureId: Long,
+        targetId: Long,
     ): AutoCaptureActionOutcome {
-        if (captureId <= 0L) return AutoCaptureActionOutcome.Ignored
+        if (targetId <= 0L) return AutoCaptureActionOutcome.Ignored
         return when (action) {
             AutoCaptureNotificationHelper.ACTION_CONFIRM -> {
                 when (
                     pendingCaptureRepository.confirmCapture(
-                        captureId = captureId,
+                        captureId = targetId,
                         allowSuspectedDuplicate = false,
                     )
                 ) {
                     is ConfirmCaptureResult.Confirmed,
                     ConfirmCaptureResult.AlreadyCommitted,
                     -> {
-                        notifier.cancelCaptureNotification(captureId)
+                        notifier.cancelCaptureNotification(targetId)
                         AutoCaptureActionOutcome.Confirmed
                     }
                     ConfirmCaptureResult.AlreadyHandled,
                     ConfirmCaptureResult.NotFound,
                     -> {
-                        notifier.cancelCaptureNotification(captureId)
+                        notifier.cancelCaptureNotification(targetId)
                         AutoCaptureActionOutcome.Ignored
                     }
                     ConfirmCaptureResult.RequiresInAppReview -> AutoCaptureActionOutcome.RequiresInAppReview
@@ -49,9 +50,14 @@ class AutoCaptureActionHandler(
                 }
             }
             AutoCaptureNotificationHelper.ACTION_DISMISS -> {
-                pendingCaptureRepository.dismissCapture(captureId)
-                notifier.cancelCaptureNotification(captureId)
+                pendingCaptureRepository.dismissCapture(targetId)
+                notifier.cancelCaptureNotification(targetId)
                 AutoCaptureActionOutcome.Dismissed
+            }
+            AutoCaptureNotificationHelper.ACTION_UNDO_COMMITTED -> {
+                val undone = pendingCaptureRepository.undoAutoCommittedTransaction(targetId)
+                notifier.cancelCommittedNotification(targetId)
+                if (undone) AutoCaptureActionOutcome.Undone else AutoCaptureActionOutcome.Ignored
             }
             else -> AutoCaptureActionOutcome.Ignored
         }

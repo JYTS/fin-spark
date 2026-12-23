@@ -74,6 +74,14 @@ class AutoCaptureSettingsViewModel(
     fun setShowNotificationQuickActions(show: Boolean) =
         updateConfig { it.copy(showNotificationQuickActions = show) }
 
+    fun setAutoCommitLocalRule(enabled: Boolean) =
+        updateConfig { it.copy(autoCommitLocalRule = enabled) }
+
+    fun setCrossSourceAutoDropSeconds(seconds: Int) {
+        if (seconds !in AutoCaptureConfig.ALLOWED_AUTO_DROP_SECONDS) return
+        updateConfig { it.copy(crossSourceAutoDropSeconds = seconds) }
+    }
+
     fun addCustomPackage(packageName: String, label: String): Boolean {
         val cleanPkg = packageName.trim()
         if (!isValidCustomPackage(cleanPkg)) {

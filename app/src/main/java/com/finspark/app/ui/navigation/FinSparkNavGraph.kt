@@ -152,6 +152,28 @@ fun FinSparkAppRoot(
                         launchSingleTop = true
                     }
                 }
+                is AppEntryEvent.EditTransaction -> {
+                    app.container.autoCaptureNotifier.cancelCommittedNotification(event.transactionId)
+                    val tx = app.container.transactionRepository.getById(event.transactionId)
+                    if (tx != null) {
+                        val txMonth = java.time.YearMonth.from(
+                            java.time.Instant.ofEpochMilli(tx.occurredAt).atZone(app.container.zoneId),
+                        )
+                        if (txMonth != ledgerHomeViewModel.uiState.value.selectedMonth) {
+                            ledgerHomeViewModel.selectMonth(txMonth)
+                        }
+                        navController.navigate(FinSparkRoutes.LEDGER) {
+                            launchSingleTop = true
+                        }
+                        quickRecordViewModel.openForEdit(tx)
+                        quickRecordEntryTab = QuickRecordEntryTab.MANUAL
+                        showQuickRecordSheet = true
+                    } else {
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("该笔自动入账流水已撤销或删除")
+                        }
+                    }
+                }
                 is AppEntryEvent.HandleDeepLink -> {
                     pendingCaptureViewModel.ingestDeepLink(event.uri) { outcome ->
                         when (outcome) {
