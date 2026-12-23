@@ -414,7 +414,38 @@ class AutoCapturePipelineViewModelTest {
         assertTrue(decoded.enableEcommerceAndLife)
         assertTrue(!decoded.autoCommitLocalRule)
         assertEquals(10, decoded.crossSourceAutoDropSeconds)
+        assertTrue(!decoded.enableKeepAliveForegroundService)
         assertTrue(decoded.customPackages.isEmpty())
+    }
+
+    @Test
+    fun `keep-alive toggle syncs foreground service only when master switch is ON`() = runTest {
+        val vm = com.finspark.app.ui.settings.AutoCaptureSettingsViewModel(
+            encryptedSettingsStore = settingsStore,
+            pendingCaptureRepository = pendingCaptureRepository,
+        )
+        val syncHistory = mutableListOf<Boolean>()
+        val firstDeferred = CompletableDeferred<Boolean>()
+        vm.setKeepAliveForegroundServiceEnabled(true) {
+            syncHistory.add(it)
+            firstDeferred.complete(it)
+        }
+        assertTrue(!awaitWithDrain(firstDeferred))
+
+        val secondDeferred = CompletableDeferred<Boolean>()
+        vm.setEnabled(true) {
+            syncHistory.add(it)
+            secondDeferred.complete(it)
+        }
+        assertTrue(awaitWithDrain(secondDeferred))
+
+        val thirdDeferred = CompletableDeferred<Boolean>()
+        vm.setEnabled(false) {
+            syncHistory.add(it)
+            thirdDeferred.complete(it)
+        }
+        assertTrue(!awaitWithDrain(thirdDeferred))
+        assertEquals(listOf(false, true, false), syncHistory)
     }
 
     @Test

@@ -71,7 +71,7 @@ class LedgerViewModelsTest {
 
     @Test
     fun quickRecordAndHomeViewModels_saveExpressionKeepOpenAndEditDeleteFlow() = runTest(testDispatcher) {
-        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone)
+        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
         val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
 
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
@@ -170,7 +170,7 @@ class LedgerViewModelsTest {
     @Test
     fun quickRecordViewModel_immediateTypeSwitchAndSaveUsesIncomeCategoryWithoutRace() = runTest(testDispatcher) {
         val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
-        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone)
+        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
 
         // Do NOT call advanceUntilIdle() between selectType(INCOME) and save()
@@ -193,7 +193,7 @@ class LedgerViewModelsTest {
 
     @Test
     fun viewModels_handleValidationErrorsDateShortcutsMonthSteppingAndTagToggle() = runTest(testDispatcher) {
-        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone)
+        val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
         val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
         advanceUntilIdle()

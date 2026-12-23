@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -31,6 +33,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -222,13 +226,30 @@ fun StatsBarChart(
                 .weight(1f)
                 .then(if (isLandscape) Modifier.fillMaxHeight() else Modifier),
         ) {
-            BoxWithConstraints(
+            val density = LocalDensity.current
+            var landscapeMaxHeight by remember { mutableStateOf(chartHeight) }
+            val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+            val effectiveMaxHeight = if (isLandscape) landscapeMaxHeight else chartHeight
+            val gridHeight = (effectiveMaxHeight - topLabelHeadroom).coerceAtLeast(48.dp)
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (isLandscape) Modifier.weight(1f) else Modifier.height(chartHeight)),
+                    .then(
+                        if (isLandscape) {
+                            Modifier
+                                .weight(1f)
+                                .onSizeChanged { size ->
+                                    val measured = with(density) { size.height.toDp() }
+                                    if (measured > 0.dp && measured != landscapeMaxHeight) {
+                                        landscapeMaxHeight = measured
+                                    }
+                                }
+                        } else {
+                            Modifier.height(chartHeight)
+                        },
+                    ),
             ) {
-                val gridHeight = (maxHeight - topLabelHeadroom).coerceAtLeast(48.dp)
-
                 // Horizontal dashed reference lines + solid zero baseline
                 Canvas(
                     modifier = Modifier
@@ -236,7 +257,6 @@ fun StatsBarChart(
                         .padding(top = topLabelHeadroom),
                 ) {
                     val lineCount = ticksTopDown.size
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                     if (lineCount >= 2) {
                         for (i in 0 until lineCount) {
                             val y = size.height * (i.toFloat() / (lineCount - 1).toFloat())

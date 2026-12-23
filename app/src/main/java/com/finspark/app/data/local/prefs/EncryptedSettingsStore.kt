@@ -8,10 +8,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -151,6 +154,7 @@ data class AutoCaptureConfig(
     val showNotificationQuickActions: Boolean = false,
     val autoCommitLocalRule: Boolean = false,
     val crossSourceAutoDropSeconds: Int = DEFAULT_CROSS_SOURCE_AUTO_DROP_SECONDS,
+    val enableKeepAliveForegroundService: Boolean = false,
     val customPackages: Map<String, String> = emptyMap(),
 ) {
     companion object {
@@ -166,6 +170,7 @@ data class AutoCaptureConfig(
 class EncryptedSettingsStore(
     private val dataStore: DataStore<Preferences>,
     private val cryptoProvider: CryptoProvider,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     constructor(
         context: Context,
@@ -211,7 +216,7 @@ class EncryptedSettingsStore(
                     wasClearedDueToDecryptionFailure = true,
                 )
             }
-        }
+        }.flowOn(ioDispatcher)
 
     suspend fun getWebDavConfig(): WebDavConfigState {
         val current = observeWebDavConfig().first()
@@ -304,7 +309,7 @@ class EncryptedSettingsStore(
                     wasClearedDueToDecryptionFailure = true,
                 )
             }
-        }
+        }.flowOn(ioDispatcher)
 
     suspend fun getAiProfiles(): AiProfilesState {
         val current = observeAiProfiles().first()

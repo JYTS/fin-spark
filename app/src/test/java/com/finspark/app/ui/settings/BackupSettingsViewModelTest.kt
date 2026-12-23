@@ -79,7 +79,7 @@ class BackupSettingsViewModelTest {
     @Test
     fun backupViewModel_enforcesHttpsMasksToStringAndRestoresLocalJson() = runTest(testDispatcher) {
         val dataStore = InMemoryPreferencesDataStore()
-        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         val jsonManager = JsonBackupManager(database, fixedClock, zone)
         val csvExporter = CsvExporter(database, fixedClock, zone)
         val webDavClient = WebDavClient()
@@ -129,7 +129,7 @@ class BackupSettingsViewModelTest {
     @Test
     fun backupViewModel_webDavConnectUploadListRestoreAndPreserveLastBackupAt() = runTest(testDispatcher) {
         val dataStore = InMemoryPreferencesDataStore()
-        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         val jsonManager = JsonBackupManager(database, fixedClock, zone)
         val csvExporter = CsvExporter(database, fixedClock, zone)
         val webDavClient = WebDavClient(WebDavClient.defaultHttpClient(), allowHttpForTesting = true)
@@ -200,7 +200,7 @@ class BackupSettingsViewModelTest {
     @Test
     fun backupViewModel_handlesCorruptedKeyResetBannerAndClearConfig() = runTest(testDispatcher) {
         val dataStore = InMemoryPreferencesDataStore()
-        val originalStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val originalStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         originalStore.saveWebDavConfig(
             WebDavConfig(
                 serverUrl = "https://dav.example.com/dav/",
@@ -211,7 +211,7 @@ class BackupSettingsViewModelTest {
         )
 
         // New Tink key simulates Keystore wipe
-        val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         val vm = BackupSettingsViewModel(
             rotatedStore,
             JsonBackupManager(database, fixedClock, zone),

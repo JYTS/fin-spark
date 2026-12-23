@@ -370,12 +370,14 @@ private fun DayLedgerGroupCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = formatDayHeader(group.date),
+                    text = androidx.compose.runtime.remember(group.date) { formatDayHeader(group.date) },
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = formatDaySubtotal(group.expenseCents, group.incomeCents),
+                    text = androidx.compose.runtime.remember(group.expenseCents, group.incomeCents) {
+                        formatDaySubtotal(group.expenseCents, group.incomeCents)
+                    },
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -409,9 +411,11 @@ private fun TransactionRow(
     onClick: () -> Unit,
 ) {
     val isIncome = transaction.type == TransactionType.INCOME
-    val timeText = Instant.ofEpochMilli(transaction.occurredAt)
-        .atZone(zoneId)
-        .format(TIME_FORMATTER)
+    val timeText = androidx.compose.runtime.remember(transaction.occurredAt, zoneId) {
+        Instant.ofEpochMilli(transaction.occurredAt)
+            .atZone(zoneId)
+            .format(TIME_FORMATTER)
+    }
     val subtitle = if (transaction.note.isNotBlank()) {
         "${transaction.note} · $timeText"
     } else {

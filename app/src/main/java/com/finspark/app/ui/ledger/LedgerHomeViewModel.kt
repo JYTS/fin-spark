@@ -9,11 +9,14 @@ import com.finspark.app.domain.calculator.LedgerPeriodCalculator
 import java.time.Clock
 import java.time.YearMonth
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -31,6 +34,7 @@ class LedgerHomeViewModel(
     private val transactionRepository: TransactionRepository,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val selectedMonth = MutableStateFlow(
@@ -52,6 +56,7 @@ class LedgerHomeViewModel(
                 )
             }
         }
+        .flowOn(computeDispatcher)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),

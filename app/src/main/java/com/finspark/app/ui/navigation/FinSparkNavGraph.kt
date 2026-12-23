@@ -1,5 +1,8 @@
 package com.finspark.app.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -130,6 +133,7 @@ fun FinSparkAppRoot(
 
     val app = LocalContext.current.applicationContext as FinSparkApp
     val ledgerHomeViewModel: LedgerHomeViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val statsViewModel: StatsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val quickRecordViewModel: QuickRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val aiRecordViewModel: AiRecordViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val aiChatViewModel: AiChatViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
@@ -277,6 +281,10 @@ fun FinSparkAppRoot(
         NavHost(
             navController = navController,
             startDestination = FinSparkRoutes.LEDGER,
+            enterTransition = { fadeIn(animationSpec = tween(durationMillis = 130)) },
+            exitTransition = { fadeOut(animationSpec = tween(durationMillis = 90)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(durationMillis = 130)) },
+            popExitTransition = { fadeOut(animationSpec = tween(durationMillis = 90)) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = bottomBarPadding)
@@ -309,7 +317,6 @@ fun FinSparkAppRoot(
             }
 
             composable(FinSparkRoutes.STATS) {
-                val statsViewModel: StatsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
                 val statsState by statsViewModel.uiState.collectAsStateWithLifecycle()
                 StatsScreen(
                     uiState = statsState,

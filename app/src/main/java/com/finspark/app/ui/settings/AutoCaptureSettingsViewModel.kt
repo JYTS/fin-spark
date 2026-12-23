@@ -2,6 +2,8 @@ package com.finspark.app.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.finspark.app.capture.PaymentNotificationListener
+import com.finspark.app.capture.PaymentSourceRegistry
 import com.finspark.app.data.local.prefs.AutoCaptureConfig
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.PendingCaptureRepository
@@ -16,8 +18,16 @@ data class AutoCaptureSettingsUiState(
     val config: AutoCaptureConfig = AutoCaptureConfig(),
     val pendingCount: Int = 0,
     val isListenerGranted: Boolean = false,
+    val isListenerConnected: Boolean = false,
     val isPostNotificationsGranted: Boolean = true,
+    val isBatteryOptimizationIgnored: Boolean = false,
     val hasConfiguredAiProfile: Boolean = false,
+)
+
+private data class AutoCapturePermissionSnapshot(
+    val listenerGranted: Boolean = false,
+    val postNotificationsGranted: Boolean = true,
+    val batteryOptimizationIgnored: Boolean = false,
 )
 
 class AutoCaptureSettingsViewModel(
@@ -25,21 +35,22 @@ class AutoCaptureSettingsViewModel(
     pendingCaptureRepository: PendingCaptureRepository,
 ) : ViewModel() {
 
-    private val listenerGrantedFlow = MutableStateFlow(false)
-    private val postNotificationsGrantedFlow = MutableStateFlow(true)
+    private val permissionSnapshotFlow = MutableStateFlow(AutoCapturePermissionSnapshot())
 
     val uiState: StateFlow<AutoCaptureSettingsUiState> = combine(
         encryptedSettingsStore.observeAutoCaptureConfig(),
         pendingCaptureRepository.observePendingCount(),
         encryptedSettingsStore.observeAiProfiles(),
-        listenerGrantedFlow,
-        postNotificationsGrantedFlow,
-    ) { config, pendingCount, aiState, listenerGranted, postGranted ->
+        permissionSnapshotFlow,
+        PaymentNotificationListener.isConnected,
+    ) { config, pendingCount, aiState, permissions, listenerConnected ->
         AutoCaptureSettingsUiState(
             config = config,
             pendingCount = pendingCount,
-            isListenerGranted = listenerGranted,
-            isPostNotificationsGranted = postGranted,
+            isListenerGranted = permissions.listenerGranted,
+            isListenerConnected = listenerConnected,
+            isPostNotificationsGranted = permissions.postNotificationsGranted,
+            isBatteryOptimizationIgnored = permissions.batteryOptimizationIgnored,
             hasConfiguredAiProfile = aiState.config.resolveTextProfile()?.isConfigured == true,
         )
     }.stateIn(
@@ -51,12 +62,24 @@ class AutoCaptureSettingsViewModel(
     fun refreshPermissionStatus(
         listenerGranted: Boolean,
         postNotificationsGranted: Boolean,
+        batteryOptimizationIgnored: Boolean = false,
     ) {
-        listenerGrantedFlow.value = listenerGranted
-        postNotificationsGrantedFlow.value = postNotificationsGranted
+        permissionSnapshotFlow.value = AutoCapturePermissionSnapshot(
+            listenerGranted = listenerGranted,
+            postNotificationsGranted = postNotificationsGranted,
+            batteryOptimizationIgnored = batteryOptimizationIgnored,
+        )
     }
 
-    fun setEnabled(enabled: Boolean) = updateConfig { it.copy(enabled = enabled) }
+    fun setEnabled(
+        enabled: Boolean,
+        onSyncKeepAlive: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val updated = encryptedSettingsStore.updateAutoCaptureConfig { it.copy(enabled = enabled) }
+            onSyncKeepAlive(updated.enabled && updated.enableKeepAliveForegroundService)
+        }
+    }
 
     fun setWeChatEnabled(enabled: Boolean) = updateConfig { it.copy(enableWeChat = enabled) }
 
@@ -80,6 +103,18 @@ class AutoCaptureSettingsViewModel(
     fun setCrossSourceAutoDropSeconds(seconds: Int) {
         if (seconds !in AutoCaptureConfig.ALLOWED_AUTO_DROP_SECONDS) return
         updateConfig { it.copy(crossSourceAutoDropSeconds = seconds) }
+    }
+
+    fun setKeepAliveForegroundServiceEnabled(
+        enabled: Boolean,
+        onSyncKeepAlive: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val updated = encryptedSettingsStore.updateAutoCaptureConfig {
+                it.copy(enableKeepAliveForegroundService = enabled)
+            }
+            onSyncKeepAlive(updated.enabled && updated.enableKeepAliveForegroundService)
+        }
     }
 
     fun addCustomPackage(packageName: String, label: String): Boolean {
@@ -120,7 +155,7 @@ class AutoCaptureSettingsViewModel(
             val clean = packageName.trim()
             if (clean.isEmpty() || !ANDROID_PACKAGE_REGEX.matches(clean)) return false
             if (clean == SELF_PACKAGE_NAME) return false
-            if (clean in com.finspark.app.capture.PaymentSourceRegistry.ALL_BUILTIN_PACKAGES) return false
+            if (clean in PaymentSourceRegistry.ALL_BUILTIN_PACKAGES) return false
             return true
         }
     }

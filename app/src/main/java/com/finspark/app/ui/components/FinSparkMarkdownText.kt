@@ -320,6 +320,21 @@ internal object FinSparkMarkdownParser {
 }
 
 @Composable
+private fun rememberInlineAnnotated(
+    text: String,
+    codeBg: Color,
+    codeFg: Color,
+    boldColor: Color,
+): AnnotatedString = remember(text, codeBg, codeFg, boldColor) {
+    buildInlineAnnotatedString(
+        text = text,
+        codeBg = codeBg,
+        codeFg = codeFg,
+        boldColor = boldColor,
+    )
+}
+
+@Composable
 fun FinSparkMarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
@@ -346,7 +361,7 @@ fun FinSparkMarkdownText(
                         else -> MaterialTheme.typography.labelLarge
                     }
                     Text(
-                        text = buildInlineAnnotatedString(
+                        text = rememberInlineAnnotated(
                             text = block.text,
                             codeBg = codeBg,
                             codeFg = codeFg,
@@ -361,7 +376,7 @@ fun FinSparkMarkdownText(
 
                 is MarkdownBlock.Paragraph -> {
                     Text(
-                        text = buildInlineAnnotatedString(
+                        text = rememberInlineAnnotated(
                             text = block.text,
                             codeBg = codeBg,
                             codeFg = codeFg,
@@ -386,7 +401,7 @@ fun FinSparkMarkdownText(
                             color = primaryColor,
                         )
                         Text(
-                            text = buildInlineAnnotatedString(
+                            text = rememberInlineAnnotated(
                                 text = block.text,
                                 codeBg = codeBg,
                                 codeFg = codeFg,
@@ -413,7 +428,7 @@ fun FinSparkMarkdownText(
                             color = primaryColor,
                         )
                         Text(
-                            text = buildInlineAnnotatedString(
+                            text = rememberInlineAnnotated(
                                 text = block.text,
                                 codeBg = codeBg,
                                 codeFg = codeFg,
@@ -451,7 +466,7 @@ fun FinSparkMarkdownText(
                             ) {
                                 block.lines.forEach { qLine ->
                                     Text(
-                                        text = buildInlineAnnotatedString(
+                                        text = rememberInlineAnnotated(
                                             text = qLine,
                                             codeBg = codeBg,
                                             codeFg = codeFg,
@@ -520,7 +535,7 @@ fun FinSparkMarkdownText(
                             ) {
                                 block.headers.forEachIndexed { colIdx, header ->
                                     Text(
-                                        text = buildInlineAnnotatedString(
+                                        text = rememberInlineAnnotated(
                                             text = header,
                                             codeBg = codeBg,
                                             codeFg = codeFg,
@@ -554,7 +569,7 @@ fun FinSparkMarkdownText(
                                 ) {
                                     cells.forEachIndexed { colIdx, cell ->
                                         Text(
-                                            text = buildInlineAnnotatedString(
+                                            text = rememberInlineAnnotated(
                                                 text = cell,
                                                 codeBg = codeBg,
                                                 codeFg = codeFg,

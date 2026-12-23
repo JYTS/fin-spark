@@ -1,6 +1,8 @@
 package com.finspark.app.capture
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
@@ -12,6 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -25,6 +30,27 @@ import kotlinx.coroutines.launch
 class PaymentNotificationListener : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _isConnected.value = true
+        val app = applicationContext as? FinSparkApp ?: return
+        serviceScope.launch {
+            runCatching {
+                val config = app.container.encryptedSettingsStore.getAutoCaptureConfig()
+                AutoCaptureKeepAliveService.syncServiceState(
+                    context = applicationContext,
+                    enabled = config.enabled && config.enableKeepAliveForegroundService,
+                )
+            }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        _isConnected.value = false
+        requestRebindSafely(applicationContext)
+        super.onListenerDisconnected()
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
@@ -67,6 +93,7 @@ class PaymentNotificationListener : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        _isConnected.value = false
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -97,5 +124,16 @@ class PaymentNotificationListener : NotificationListenerService() {
             .extractMessagingStyleFromNotification(notification)
         val lastMessage = messagingStyle?.messages?.lastOrNull()?.text?.toString()
         return lastMessage.orEmpty()
+    }
+
+    companion object {
+        private val _isConnected = MutableStateFlow(false)
+        val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        fun requestRebindSafely(context: Context): Boolean = runCatching {
+            val appContext = context.applicationContext ?: context
+            requestRebind(ComponentName(appContext, PaymentNotificationListener::class.java))
+            true
+        }.getOrDefault(false)
     }
 }

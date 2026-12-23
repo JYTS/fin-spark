@@ -10,6 +10,7 @@ import com.finspark.app.ai.tools.AiMutationEngine
 import com.finspark.app.ai.tools.LedgerToolExecutor
 import com.finspark.app.capture.AutoCaptureActionHandler
 import com.finspark.app.capture.AutoCaptureDeepLinkParser
+import com.finspark.app.capture.AutoCaptureKeepAliveService
 import com.finspark.app.capture.AutoCaptureNotificationHelper
 import com.finspark.app.capture.AutoCaptureNotifier
 import com.finspark.app.capture.AutoCaptureProcessor
@@ -29,6 +30,7 @@ import com.finspark.app.data.repository.TransactionRepository
 import com.finspark.app.domain.calculator.SpendingPatternAnalyzer
 import java.time.Clock
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 data class TimeConfig(
     val clock: Clock = Clock.systemDefaultZone(),
@@ -199,8 +201,20 @@ class FinSparkApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    private val appScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
+
     override fun onCreate() {
         super.onCreate()
         container = DefaultAppContainer(this)
+        appScope.launch {
+            runCatching {
+                val config = container.encryptedSettingsStore.getAutoCaptureConfig()
+                if (config.enabled && config.enableKeepAliveForegroundService) {
+                    AutoCaptureKeepAliveService.syncServiceState(this@FinSparkApp, true)
+                }
+            }
+        }
     }
 }

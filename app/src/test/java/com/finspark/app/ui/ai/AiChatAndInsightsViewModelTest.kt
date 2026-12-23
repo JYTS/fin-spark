@@ -37,6 +37,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -96,7 +97,7 @@ class AiChatAndInsightsViewModelTest {
             .setTransactionExecutor { it.run() }
             .allowMainThreadQueries()
             .build()
-        store = EncryptedSettingsStore(InMemoryPrefsDataStore(), InMemoryTinkCryptoProvider())
+        store = EncryptedSettingsStore(InMemoryPrefsDataStore(), InMemoryTinkCryptoProvider(), testDispatcher)
         aiRepo = AiRepository(database, store, fixedClock)
         categoryRepo = CategoryRepository(database)
         tagRepo = TagRepository(database)
@@ -140,6 +141,7 @@ class AiChatAndInsightsViewModelTest {
         aiMutationEngine = mutationEngine,
         clock = fixedClock,
         zoneId = zone,
+        computeDispatcher = testDispatcher,
     )
 
     @Test
@@ -150,6 +152,7 @@ class AiChatAndInsightsViewModelTest {
         val txId = (txRepo.createTransaction(2_500L, TransactionType.EXPENSE, food.id, "瑞幸咖啡", dec10) as SaveTransactionResult.Success).transactionId
 
         val vm = newChatVm()
+        backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
         // Round 1: search_transactions with reasoning_content
@@ -266,6 +269,7 @@ class AiChatAndInsightsViewModelTest {
     fun chatVm_round4AppendsToolResultsBeforeWrapUpAndRound1BadRequestFallsBack() = runTest(testDispatcher) {
         seedDefaultProfile()
         val vm = newChatVm()
+        backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
         // 4 consecutive tool_calls rounds -> round 4 MUST append tool result before 5th wrap-up with tools=null
@@ -354,6 +358,7 @@ class AiChatAndInsightsViewModelTest {
 
         // Chat with contextWindowMessages = 0 MUST send strictly [system, currentUser]
         val chatVm = newChatVm()
+        backgroundScope.launch { chatVm.uiState.collect {} }
         advanceUntilIdle()
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
@@ -410,7 +415,9 @@ class AiChatAndInsightsViewModelTest {
             reportPromptBuilder = AiReportPromptBuilder(),
             clock = fixedClock,
             zoneId = zone,
+            computeDispatcher = testDispatcher,
         )
+        backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
         // THIS_MONTH sees only Dec expense (1800 cents), yet wider lookback detects multi-month subscription!
@@ -508,6 +515,7 @@ class AiChatAndInsightsViewModelTest {
         val tx2Id = (txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "小食2", ts) as SaveTransactionResult.Success).transactionId
 
         val vm = newChatVm()
+        backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
         // 1. Verify normalizeHistoryForModel drops leading assistant & coalesces consecutive assistant messages

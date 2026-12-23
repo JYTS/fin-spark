@@ -264,7 +264,7 @@ class StatsCalculatorAndViewModelTest {
         txRepo.createTransaction(1_200_000L, TransactionType.INCOME, salary.id, "工资", dec21)
         txRepo.createTransaction(2_400L, TransactionType.EXPENSE, food.id, "上月面条", nov10)
 
-        val vm = StatsViewModel(txRepo, categoryRepo, fixedClock, zone)
+        val vm = StatsViewModel(txRepo, categoryRepo, fixedClock, zone, testDispatcher)
         val collector = backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 

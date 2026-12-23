@@ -72,9 +72,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.finspark.app.capture.AutoCaptureKeepAliveService
 import com.finspark.app.capture.InstalledAppItem
 import com.finspark.app.capture.InstalledAppScanner
 import com.finspark.app.capture.NotificationPermissionHelper
+import com.finspark.app.capture.PaymentNotificationListener
 import com.finspark.app.data.local.prefs.AutoCaptureConfig
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
@@ -104,6 +106,7 @@ fun AutoCaptureSettingsRoute(
         viewModel.refreshPermissionStatus(
             listenerGranted = listenerGranted,
             postNotificationsGranted = postGranted,
+            batteryOptimizationIgnored = NotificationPermissionHelper.isIgnoringBatteryOptimizations(context),
         )
         if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val activity = context.findActivity()
@@ -119,6 +122,7 @@ fun AutoCaptureSettingsRoute(
         viewModel.refreshPermissionStatus(
             listenerGranted = NotificationPermissionHelper.isNotificationListenerGranted(context),
             postNotificationsGranted = NotificationPermissionHelper.isPostNotificationsGranted(context),
+            batteryOptimizationIgnored = NotificationPermissionHelper.isIgnoringBatteryOptimizations(context),
         )
     }
 
@@ -135,9 +139,36 @@ fun AutoCaptureSettingsRoute(
                 postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         },
+        onRebindListener = {
+            val ok = PaymentNotificationListener.requestRebindSafely(context)
+            Toast.makeText(
+                context,
+                if (ok) "已向系统请求重新连接通知监听" else "请求重连失败，请重新授权通知使用权",
+                Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onOpenBatteryOptimization = {
+            runCatching {
+                context.startActivity(NotificationPermissionHelper.buildRequestIgnoreBatteryOptimizationsIntent(context))
+            }
+        },
+        onOpenAutoStart = {
+            runCatching {
+                context.startActivity(NotificationPermissionHelper.buildOemAutoStartIntent(context))
+            }
+        },
         onOpenPendingCaptures = onOpenPendingCaptures,
         onOpenAiModelSettings = onOpenAiModelSettings,
-        onToggleEnabled = viewModel::setEnabled,
+        onToggleEnabled = { enabled ->
+            viewModel.setEnabled(enabled) { shouldRun ->
+                AutoCaptureKeepAliveService.syncServiceState(context, shouldRun)
+            }
+        },
+        onToggleKeepAliveService = { enabled ->
+            viewModel.setKeepAliveForegroundServiceEnabled(enabled) { shouldRun ->
+                AutoCaptureKeepAliveService.syncServiceState(context, shouldRun)
+            }
+        },
         onToggleWeChat = viewModel::setWeChatEnabled,
         onToggleAlipay = viewModel::setAlipayEnabled,
         onToggleUnionPay = viewModel::setUnionPayEnabled,
@@ -163,9 +194,13 @@ fun AutoCaptureSettingsScreen(
     onBack: () -> Unit,
     onOpenListenerSettings: () -> Unit,
     onRequestPostNotifications: () -> Unit,
+    onRebindListener: () -> Unit,
+    onOpenBatteryOptimization: () -> Unit,
+    onOpenAutoStart: () -> Unit,
     onOpenPendingCaptures: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
+    onToggleKeepAliveService: (Boolean) -> Unit,
     onToggleWeChat: (Boolean) -> Unit,
     onToggleAlipay: (Boolean) -> Unit,
     onToggleUnionPay: (Boolean) -> Unit,
@@ -234,6 +269,75 @@ fun AutoCaptureSettingsScreen(
                     granted = uiState.isPostNotificationsGranted,
                     actionLabel = if (uiState.isPostNotificationsGranted) "管理" else "去开启",
                     onAction = onRequestPostNotifications,
+                )
+            }
+
+            // Background Keep-Alive (Tier 1 + optional Tier 2)
+            SettingsSectionCard(title = "后台保活与运行状态") {
+                PermissionRow(
+                    title = "通知监听连接状态",
+                    subtitle = if (uiState.isListenerConnected) {
+                        "服务实时运行中，断连时会自动尝试重连"
+                    } else if (uiState.isListenerGranted) {
+                        "当前未连接，可尝试重连或在系统设置重开授权"
+                    } else {
+                        "尚未授予通知使用权"
+                    },
+                    granted = uiState.isListenerConnected,
+                    grantedBadge = "已连接",
+                    deniedBadge = "未连接",
+                    actionLabel = "尝试重连",
+                    onAction = onRebindListener,
+                )
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                PermissionRow(
+                    title = "省电策略 / 电池优化",
+                    subtitle = if (uiState.isBatteryOptimizationIgnored) {
+                        "已豁免后台省电限制，息屏监听更稳定"
+                    } else {
+                        "建议设为「无限制」，避免锁屏后被系统冻结"
+                    },
+                    granted = uiState.isBatteryOptimizationIgnored,
+                    grantedBadge = "已豁免",
+                    deniedBadge = "受限制",
+                    actionLabel = if (uiState.isBatteryOptimizationIgnored) "管理" else "去设置",
+                    onAction = onOpenBatteryOptimization,
+                )
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (NotificationPermissionHelper.isXiaomiDevice()) {
+                                "HyperOS 自启动与加锁"
+                            } else {
+                                "自启动与后台加锁"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "建议三步：① 开启自启动 ② 省电无限制 ③ 在最近任务卡片给 FinSpark 加锁",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenAutoStart) {
+                        Text("去开启")
+                    }
+                }
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                ToggleRow(
+                    title = "常驻静默保活通知（可选）",
+                    subtitle = "默认关闭。开启后在通知栏底部挂载无声折叠通知，进一步降低极端情况下被系统杀后台的概率",
+                    checked = config.enableKeepAliveForegroundService,
+                    enabled = config.enabled,
+                    onCheckedChange = onToggleKeepAliveService,
                 )
             }
 
@@ -792,6 +896,8 @@ private fun PermissionRow(
     granted: Boolean,
     actionLabel: String,
     onAction: () -> Unit,
+    grantedBadge: String = "已授权",
+    deniedBadge: String = "未授权",
 ) {
     Row(
         modifier = Modifier
@@ -819,7 +925,7 @@ private fun PermissionRow(
                     },
                 ) {
                     Text(
-                        text = if (granted) "已授权" else "未授权",
+                        text = if (granted) grantedBadge else deniedBadge,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (granted) {
                             MaterialTheme.colorScheme.primary

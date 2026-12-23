@@ -54,7 +54,7 @@ class AiModelSettingsViewModelTest {
         Dispatchers.setMain(testDispatcher)
         server = MockWebServer()
         server.start()
-        store = EncryptedSettingsStore(InMemoryPrefsDataStore(), InMemoryTinkCryptoProvider())
+        store = EncryptedSettingsStore(InMemoryPrefsDataStore(), InMemoryTinkCryptoProvider(), testDispatcher)
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
@@ -169,7 +169,7 @@ class AiModelSettingsViewModelTest {
     @Test
     fun viewModel_handlesEditorTestCancellationEditVisionUnbindInvalidKeyAndCorruptionReset() = runTest(testDispatcher) {
         val dataStore = InMemoryPrefsDataStore()
-        val initialStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val initialStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         initialStore.upsertAiProfile(
             AiModelProfile(
                 id = "p1",
@@ -182,7 +182,7 @@ class AiModelSettingsViewModelTest {
         )
 
         // Rotated key simulates Keystore corruption -> ViewModel init clears & raises reset notice
-        val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+        val rotatedStore = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider(), testDispatcher)
         val vm = AiModelSettingsViewModel(rotatedStore, client, fixedClock)
         advanceUntilIdle()
         assertTrue(vm.uiState.value.showDecryptionResetNotice)
