@@ -314,8 +314,11 @@ class AutoCapturePipelineViewModelTest {
         val rc1 = AutoCaptureNotificationHelper.requestCodeFor(10L, 1)
         val rc2 = AutoCaptureNotificationHelper.requestCodeFor(10L, 2)
         val other = AutoCaptureNotificationHelper.requestCodeFor(11L, 0)
-        assertEquals(4, setOf(rc0, rc1, rc2, other).size)
+        val crc0 = AutoCaptureNotificationHelper.committedRequestCodeFor(10L, 0)
+        val crc1 = AutoCaptureNotificationHelper.committedRequestCodeFor(10L, 1)
+        assertEquals(6, setOf(rc0, rc1, rc2, other, crc0, crc1).size)
         assertTrue(AutoCaptureNotificationHelper.notificationIdFor(10L) != AutoCaptureNotificationHelper.notificationIdFor(11L))
+        assertTrue(AutoCaptureNotificationHelper.notificationIdFor(10L) != AutoCaptureNotificationHelper.committedNotificationIdFor(10L))
     }
 
     @Test
@@ -460,6 +463,56 @@ class AutoCapturePipelineViewModelTest {
     }
 
     @Test
+    fun `autoCommitLocalRule falls back to Staged when notifications denied and refreshes enriched bank tx`() = runTest {
+        settingsStore.saveAutoCaptureConfig(
+            AutoCaptureConfig(
+                enabled = true,
+                autoCommitLocalRule = true,
+                crossSourceAutoDropSeconds = 10,
+            ),
+        )
+
+        // When notification permission is denied, must NOT silently commit
+        fakeNotifier.canPost = false
+        val deniedOutcome = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_WECHAT,
+            tag = null,
+            title = "微信支付",
+            content = "微信支付凭证：已向星巴克付款¥42.00",
+            postTimeMillis = fixedInstant.toEpochMilli(),
+            isDebuggable = false,
+        )
+        assertTrue(deniedOutcome is AutoCaptureProcessOutcome.Staged)
+        assertTrue(fakeNotifier.committedNotifiedIds.isEmpty())
+
+        // With notification permission granted: bank SMS auto-commits, then Meituan 4s later enriches it in-place
+        fakeNotifier.canPost = true
+        val bankOutcome = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            tag = null,
+            title = "招商银行",
+            content = "您尾号8848卡12月23日消费人民币32.80元，余额9820.00元",
+            postTimeMillis = fixedInstant.toEpochMilli() + 60_000L,
+            isDebuggable = false,
+        )
+        assertTrue(bankOutcome is AutoCaptureProcessOutcome.AutoCommitted)
+        val bankTxId = (bankOutcome as AutoCaptureProcessOutcome.AutoCommitted).transactionId
+        fakeNotifier.committedNotifiedIds.clear()
+
+        val enrichOutcome = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_MEITUAN,
+            tag = null,
+            title = "美团",
+            content = "美团支付成功，已付款¥32.80，商户：老乡鸡",
+            postTimeMillis = fixedInstant.toEpochMilli() + 64_000L,
+            isDebuggable = false,
+        )
+        assertTrue(enrichOutcome is AutoCaptureProcessOutcome.EnrichedTransaction)
+        assertEquals(bankTxId, (enrichOutcome as AutoCaptureProcessOutcome.EnrichedTransaction).transactionId)
+        assertTrue(fakeNotifier.committedNotifiedIds.contains(bankTxId))
+    }
+
+    @Test
     fun `InstalledAppScanner safely returns list without crashing`() {
         val apps = InstalledAppScanner.loadSelectableApps(context)
         assertTrue(apps.none { it.packageName == context.packageName })
@@ -549,10 +602,13 @@ class AutoCapturePipelineViewModelTest {
     }
 
     private class FakeNotifier : AutoCaptureNotifier {
+        var canPost: Boolean = true
         val notifiedIds = mutableListOf<Long>()
         val cancelledIds = mutableListOf<Long>()
         val committedNotifiedIds = mutableListOf<Long>()
         val committedCancelledIds = mutableListOf<Long>()
+
+        override fun canPostNotifications(): Boolean = canPost
 
         override fun notifyPendingCapture(capture: PendingCaptureEntity, showQuickActions: Boolean) {
             notifiedIds.add(capture.id)

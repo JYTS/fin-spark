@@ -18,6 +18,8 @@ import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.TransactionType
 
 interface AutoCaptureNotifier {
+    fun canPostNotifications(): Boolean = true
+
     fun notifyPendingCapture(
         capture: PendingCaptureEntity,
         showQuickActions: Boolean,
@@ -51,6 +53,14 @@ class AutoCaptureNotificationHelper(
 ) : AutoCaptureNotifier {
 
     private val appContext: Context = context.applicationContext
+
+    override fun canPostNotifications(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     override fun notifyPendingCapture(
         capture: PendingCaptureEntity,

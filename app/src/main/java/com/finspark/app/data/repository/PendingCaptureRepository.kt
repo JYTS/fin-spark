@@ -197,16 +197,6 @@ class PendingCaptureRepository(
                                     updatedAt = now,
                                 ),
                             )
-                            crossTxShort.externalId?.let { extId ->
-                                pendingCaptureDao.getByExternalId(extId)?.let { linked ->
-                                    pendingCaptureDao.updateEnrichment(
-                                        id = linked.id,
-                                        note = enriched.note,
-                                        suggestedCategoryId = enriched.categoryId,
-                                        sourceAppLabel = sourceAppLabel,
-                                    )
-                                }
-                            }
                             val catName = categoryDao.getById(enriched.categoryId)?.name
                             return@withTransaction IngestCaptureResult.EnrichedExistingTransaction(
                                 transactionId = crossTxShort.id,

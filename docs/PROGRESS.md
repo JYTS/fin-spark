@@ -11,7 +11,7 @@
 - **当前阶段**：Phase 1 — **M0–M5 全部里程碑已完成实现、单测、审查与模拟器端到端验收**，后续按优先级进入真机验收与视觉对比度/色彩层次打磨
 - **当前状态**：已完成 M5 全链路（Room v2 `pending_captures` + `MIGRATION_1_2` 无损升级、免 Root `NotificationListenerService` + 5 组内置白名单与自定义 App 选择器 + 本地正则秒解/防余额误判/退款优先收入 + 可选默认关闭的 AI 文本兜底与防噪声闸门 + 分级跨源自动去重（默认 10s 内自动合并并用微信/支付宝/美团补全银行短信商户与分类，10s~3 分钟仍标黄人工核对）+ 可选默认关闭的「本地规则高置信 + 非疑似重复」自动入账（附带「撤销 / 修改」通知）+ 可选待确认快捷按钮 + `finspark://record` DeepLink 热/冷启动 `Channel(BUFFERED)` 路由 + 待确认记账箱/首页横幅/编辑确认弹窗）。
 - **当前分支**：`main`（M5-A `1a001ed`、M5-B `5a3f589`、M5-C `9a0adc9`、`246a4f5`、白名单扩充 `ab49aa8`/`cdc13b9` 已推送 `origin/main`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **102/102**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk` 并已安装至真机 `659e2218`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **103/103**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功产出 `app-debug.apk` 并已安装至真机 `659e2218`）
 
 ---
 
@@ -24,7 +24,7 @@
 | **M2** | Tink + DataStore 加密底座 + Stats 页（Vico + Compose 占比条 + 下钻）+ JSON/CSV/WebDAV 快照备份 | 已完成（含模拟器验收） | `testDebugUnitTest` (36/36)、`lintDebug` (0 errors)、`assembleDebug`、M2-A/B/C Review `No findings`、`medium_phone` API 36 模拟器浅/深色统计页、分类下钻与备份页实测通过（0 crash） |
 | **M3** | 多模型 AI Profile 管理（默认 + 识图专用 + 思考强度 + 自动拉取 `/models`）与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡 + 刘海屏适配 + AI 标签复用与可取消 | 已完成（真机验收通过，已推 `e6a412b`） | `testDebugUnitTest` (54/54)、`lintDebug` (0 errors)、`assembleDebug`、真机实测通过 |
 | **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
-| **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (102/102)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
+| **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
 
 ---
 

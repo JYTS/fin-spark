@@ -428,7 +428,11 @@ fun AutoCaptureSettingsScreen(
             SettingsSectionCard(title = "确认方式与解析策略") {
                 ToggleRow(
                     title = "本地规则高置信自动入账",
-                    subtitle = "默认关闭。开启后仅「本地规则命中且非疑似重复」直接入账，并发通知附带「撤销 / 修改」；AI 兜底、DeepLink 与疑似重复仍进待确认箱",
+                    subtitle = if (!uiState.isPostNotificationsGranted && config.autoCommitLocalRule) {
+                        "当前未开启发送通知权限，为避免静默入库，捕获记录将暂存待确认箱"
+                    } else {
+                        "默认关闭。开启后仅「本地规则命中且非疑似重复」直接入账，并发通知附带「撤销 / 修改」；AI 兜底、DeepLink 与疑似重复仍进待确认箱"
+                    },
                     checked = config.autoCommitLocalRule,
                     onCheckedChange = onToggleAutoCommitLocalRule,
                 )

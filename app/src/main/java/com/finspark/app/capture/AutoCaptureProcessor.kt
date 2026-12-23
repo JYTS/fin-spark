@@ -126,7 +126,8 @@ class AutoCaptureProcessor(
                 val created = ingestResult.entity
                 val canAutoCommit = config.autoCommitLocalRule &&
                     created.parseEngine == PendingCaptureEntity.ENGINE_LOCAL_RULE &&
-                    !created.isSuspectedDuplicate
+                    !created.isSuspectedDuplicate &&
+                    notifier.canPostNotifications()
                 if (canAutoCommit) {
                     val confirmResult = pendingCaptureRepository.confirmCapture(
                         captureId = created.id,

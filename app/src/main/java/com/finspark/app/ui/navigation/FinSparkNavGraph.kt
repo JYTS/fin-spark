@@ -163,7 +163,11 @@ fun FinSparkAppRoot(
                             ledgerHomeViewModel.selectMonth(txMonth)
                         }
                         navController.navigate(FinSparkRoutes.LEDGER) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
                             launchSingleTop = true
+                            restoreState = true
                         }
                         quickRecordViewModel.openForEdit(tx)
                         quickRecordEntryTab = QuickRecordEntryTab.MANUAL
