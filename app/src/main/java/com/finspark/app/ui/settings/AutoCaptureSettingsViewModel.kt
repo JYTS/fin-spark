@@ -66,10 +66,38 @@ class AutoCaptureSettingsViewModel(
 
     fun setBankAndSmsEnabled(enabled: Boolean) = updateConfig { it.copy(enableBankAndSms = enabled) }
 
+    fun setEcommerceAndLifeEnabled(enabled: Boolean) =
+        updateConfig { it.copy(enableEcommerceAndLife = enabled) }
+
     fun setAiFallbackEnabled(enabled: Boolean) = updateConfig { it.copy(enableAiFallback = enabled) }
 
     fun setShowNotificationQuickActions(show: Boolean) =
         updateConfig { it.copy(showNotificationQuickActions = show) }
+
+    fun addCustomPackage(packageName: String, label: String) {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isEmpty() ||
+            cleanPkg == "com.finspark.app" ||
+            cleanPkg in com.finspark.app.capture.PaymentSourceRegistry.ALL_BUILTIN_PACKAGES
+        ) {
+            return
+        }
+        val cleanLabel = label.trim().ifBlank { cleanPkg }.take(40)
+        updateConfig { current ->
+            current.copy(customPackages = current.customPackages + (cleanPkg to cleanLabel))
+        }
+    }
+
+    fun removeCustomPackage(packageName: String) {
+        val cleanPkg = packageName.trim()
+        updateConfig { current ->
+            if (cleanPkg !in current.customPackages) {
+                current
+            } else {
+                current.copy(customPackages = current.customPackages - cleanPkg)
+            }
+        }
+    }
 
     private fun updateConfig(transform: (AutoCaptureConfig) -> AutoCaptureConfig) {
         viewModelScope.launch {

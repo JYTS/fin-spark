@@ -76,13 +76,21 @@ class PaymentRuleParser {
         NOISE_KEYWORDS.any { keyword -> text.contains(keyword, ignoreCase = true) }
 
     private fun hasTransactionSignal(sourceGroup: PaymentSourceGroup, text: String): Boolean {
-        if (ANY_PAYMENT_VERB_REGEX.containsMatchIn(text)) return true
-        // For WeChat/Alipay, ignore ordinary chat messages that lack payment/currency cues
+        val hasVerb = ANY_PAYMENT_VERB_REGEX.containsMatchIn(text)
+        val hasCurrency = CURRENCY_HINT_REGEX.containsMatchIn(text)
+        // Require BOTH payment verb and explicit currency hint for e-commerce / custom apps
+        // to avoid false positives from order updates, promos, or social notifications.
         return when (sourceGroup) {
-            PaymentSourceGroup.WECHAT -> text.contains("微信支付") || text.contains("二维码收款") || text.contains("转账")
-            PaymentSourceGroup.ALIPAY -> text.contains("支付宝") && CURRENCY_HINT_REGEX.containsMatchIn(text)
-            PaymentSourceGroup.UNIONPAY -> text.contains("云闪付") && CURRENCY_HINT_REGEX.containsMatchIn(text)
-            PaymentSourceGroup.BANK_AND_SMS -> false
+            PaymentSourceGroup.WECHAT ->
+                hasVerb || text.contains("微信支付") || text.contains("二维码收款") || text.contains("转账")
+            PaymentSourceGroup.ALIPAY ->
+                hasVerb || (text.contains("支付宝") && hasCurrency)
+            PaymentSourceGroup.UNIONPAY ->
+                hasVerb || (text.contains("云闪付") && hasCurrency)
+            PaymentSourceGroup.BANK_AND_SMS -> hasVerb
+            PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+            PaymentSourceGroup.CUSTOM,
+            -> hasVerb && hasCurrency
         }
     }
 
@@ -153,6 +161,14 @@ class PaymentRuleParser {
             return if (title.contains("银行")) "$title · $bankPrefix" else bankPrefix
         }
 
+        if ((sourceGroup == PaymentSourceGroup.ECOMMERCE_AND_LIFE || sourceGroup == PaymentSourceGroup.CUSTOM) &&
+            title.isNotBlank() &&
+            !NOISE_MERCHANT_REGEX.matches(title)
+        ) {
+            val suffix = if (type == TransactionType.INCOME) "退款/入账" else "支出"
+            return "${title.take(18)} · $suffix"
+        }
+
         return when (type) {
             TransactionType.INCOME -> "${sourceGroup.displayName}收款"
             TransactionType.EXPENSE -> "${sourceGroup.displayName}支出"
@@ -185,6 +201,22 @@ class PaymentRuleParser {
             "广告",
             "退订回T",
             "退订回复",
+            "满减",
+            "立减",
+            "秒杀",
+            "限时抢购",
+            "开抢",
+            "已送达",
+            "已发货",
+            "已签收",
+            "骑手",
+            "配送中",
+            "物流",
+            "快递已",
+            "直播间",
+            "点赞",
+            "评论了",
+            "关注了",
         )
 
         private val INCOME_VERB_REGEX = Regex(

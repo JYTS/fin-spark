@@ -61,10 +61,13 @@ class AutoCaptureProcessor(
             rawPackage = rawPackage,
             tag = tag,
             isDebuggable = isDebuggable,
+            customPackages = config.customPackages,
         ) ?: return AutoCaptureProcessOutcome.IgnoredSource
 
-        val sourceGroup = PaymentSourceRegistry.resolveSourceGroup(effectivePackage)
-            ?: return AutoCaptureProcessOutcome.IgnoredSource
+        val sourceGroup = PaymentSourceRegistry.resolveSourceGroup(
+            effectivePackage = effectivePackage,
+            customPackages = config.customPackages,
+        ) ?: return AutoCaptureProcessOutcome.IgnoredSource
 
         if (!PaymentSourceRegistry.isEnabled(sourceGroup, config)) {
             return AutoCaptureProcessOutcome.IgnoredDisabled
@@ -95,7 +98,10 @@ class AutoCaptureProcessor(
         } ?: return AutoCaptureProcessOutcome.IgnoredNoMatch
 
         val occurredAt = postTimeMillis.takeIf { it > 0L } ?: clock.millis()
-        val sourceLabel = PaymentSourceRegistry.displayLabelFor(effectivePackage)
+        val sourceLabel = PaymentSourceRegistry.displayLabelFor(
+            effectivePackage = effectivePackage,
+            customPackages = config.customPackages,
+        )
 
         val ingestResult = pendingCaptureRepository.ingestNotification(
             effectivePackage = effectivePackage,

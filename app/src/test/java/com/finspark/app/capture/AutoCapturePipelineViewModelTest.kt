@@ -319,6 +319,76 @@ class AutoCapturePipelineViewModelTest {
     }
 
     @Test
+    fun `supports ecommerce toggle and custom package add remove with master gate`() = runTest {
+        settingsStore.saveAutoCaptureConfig(
+            AutoCaptureConfig(
+                enabled = true,
+                enableEcommerceAndLife = false,
+                customPackages = mapOf("com.example.localbank" to "地方农商行"),
+            ),
+        )
+
+        val ecOff = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_MEITUAN,
+            tag = null,
+            title = "美团",
+            content = "美团支付成功，已付款¥32.80，商户：老乡鸡",
+            postTimeMillis = fixedInstant.toEpochMilli(),
+            isDebuggable = false,
+        )
+        assertEquals(AutoCaptureProcessOutcome.IgnoredDisabled, ecOff)
+
+        val customStaged = processor.processNotification(
+            rawPackage = "com.example.localbank",
+            tag = null,
+            title = "地方农商行",
+            content = "您尾号6611卡消费人民币58.00元",
+            postTimeMillis = fixedInstant.toEpochMilli(),
+            isDebuggable = false,
+        )
+        assertTrue(customStaged is AutoCaptureProcessOutcome.Staged)
+        assertEquals("地方农商行", (customStaged as AutoCaptureProcessOutcome.Staged).entity.sourceAppLabel)
+        assertEquals(5800L, customStaged.entity.amountCents)
+
+        // Turn master switch OFF -> custom package also blocked
+        settingsStore.updateAutoCaptureConfig { it.copy(enabled = false) }
+        val masterOff = processor.processNotification(
+            rawPackage = "com.example.localbank",
+            tag = null,
+            title = "地方农商行",
+            content = "您尾号6611卡消费人民币99.00元",
+            postTimeMillis = fixedInstant.toEpochMilli() + 60_000L,
+            isDebuggable = false,
+        )
+        assertEquals(AutoCaptureProcessOutcome.IgnoredDisabled, masterOff)
+
+        // Remove custom package with master ON -> ignored as unknown source
+        settingsStore.updateAutoCaptureConfig {
+            it.copy(enabled = true, enableEcommerceAndLife = true, customPackages = emptyMap())
+        }
+        val removed = processor.processNotification(
+            rawPackage = "com.example.localbank",
+            tag = null,
+            title = "地方农商行",
+            content = "您尾号6611卡消费人民币99.00元",
+            postTimeMillis = fixedInstant.toEpochMilli() + 120_000L,
+            isDebuggable = false,
+        )
+        assertEquals(AutoCaptureProcessOutcome.IgnoredSource, removed)
+
+        val ecOn = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_MEITUAN,
+            tag = null,
+            title = "美团",
+            content = "美团支付成功，已付款¥32.80，商户：老乡鸡",
+            postTimeMillis = fixedInstant.toEpochMilli() + 180_000L,
+            isDebuggable = false,
+        )
+        assertTrue(ecOn is AutoCaptureProcessOutcome.Staged)
+        assertEquals("美团", (ecOn as AutoCaptureProcessOutcome.Staged).entity.sourceAppLabel)
+    }
+
+    @Test
     fun `action handler confirms non-duplicate and blocks suspected duplicate`() = runTest {
         settingsStore.saveAutoCaptureConfig(
             AutoCaptureConfig(enabled = true, showNotificationQuickActions = true),

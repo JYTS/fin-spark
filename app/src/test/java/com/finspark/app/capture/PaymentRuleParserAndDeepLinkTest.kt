@@ -195,6 +195,96 @@ class PaymentRuleParserAndDeepLinkTest {
     }
 
     @Test
+    fun `parses e-commerce payment notifications and rejects promos or logistics`() {
+        val meituan = parser.parse(
+            sourceGroup = PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+            title = "美团",
+            content = "美团支付成功，已付款¥32.80，商户：老乡鸡",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(meituan)
+        assertEquals(3280L, meituan!!.amountCents)
+        assertEquals(TransactionType.EXPENSE, meituan.type)
+        assertEquals("老乡鸡", meituan.note)
+
+        val jd = parser.parse(
+            sourceGroup = PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+            title = "京东",
+            content = "您已成功付款人民币129.00元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(jd)
+        assertEquals(12900L, jd!!.amountCents)
+        assertEquals("京东 · 支出", jd.note)
+
+        // Noise rejections
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+                "京东",
+                "满300减50限时抢购，点击立即付款¥250.00",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+                "美团外卖",
+                "您的订单已送达，骑手已将餐品放至门口",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+        assertNull(
+            parser.parse(
+                PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+                "抖音",
+                "张三点赞了你的评论",
+                expenseCategories,
+                incomeCategories,
+            ),
+        )
+    }
+
+    @Test
+    fun `resolves expanded banks ecommerce apps custom packages and debug ec prefix`() {
+        assertEquals(
+            PaymentSourceGroup.BANK_AND_SMS,
+            PaymentSourceRegistry.resolveSourceGroup("cn.com.spdb.mobilebank.per"),
+        )
+        assertEquals(
+            PaymentSourceGroup.BANK_AND_SMS,
+            PaymentSourceRegistry.resolveSourceGroup("com.cmbchina.ccd.pluto.cmbActivity"),
+        )
+        assertEquals(
+            PaymentSourceGroup.ECOMMERCE_AND_LIFE,
+            PaymentSourceRegistry.resolveSourceGroup("com.jingdong.app.mall"),
+        )
+        assertEquals(
+            PaymentSourceRegistry.PKG_MEITUAN,
+            PaymentSourceRegistry.resolveEffectivePackage(
+                rawPackage = PaymentSourceRegistry.PKG_SHELL,
+                tag = "finspark_test_ec1",
+                isDebuggable = true,
+            ),
+        )
+
+        val custom = mapOf("com.example.localbank" to "地方银行")
+        assertEquals(
+            PaymentSourceGroup.CUSTOM,
+            PaymentSourceRegistry.resolveSourceGroup("com.example.localbank", custom),
+        )
+        assertEquals(
+            "地方银行",
+            PaymentSourceRegistry.displayLabelFor("com.example.localbank", custom),
+        )
+        assertNull(PaymentSourceRegistry.resolveSourceGroup("com.example.localbank", emptyMap()))
+    }
+
+    @Test
     fun `debug shell mapping only activates when debuggable and prefix matches`() {
         assertEquals(
             PaymentSourceRegistry.PKG_WECHAT,

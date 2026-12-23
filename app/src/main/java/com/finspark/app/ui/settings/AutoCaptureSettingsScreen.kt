@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,19 +32,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,12 +66,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.finspark.app.capture.InstalledAppItem
+import com.finspark.app.capture.InstalledAppScanner
 import com.finspark.app.capture.NotificationPermissionHelper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val DEEPLINK_TEMPLATE =
     "finspark://record?type=EXPENSE&amount=28.50&category=餐饮&note=瑞幸咖啡"
@@ -118,6 +139,9 @@ fun AutoCaptureSettingsRoute(
         onToggleAlipay = viewModel::setAlipayEnabled,
         onToggleUnionPay = viewModel::setUnionPayEnabled,
         onToggleBankAndSms = viewModel::setBankAndSmsEnabled,
+        onToggleEcommerceAndLife = viewModel::setEcommerceAndLifeEnabled,
+        onAddCustomPackage = viewModel::addCustomPackage,
+        onRemoveCustomPackage = viewModel::removeCustomPackage,
         onToggleAiFallback = viewModel::setAiFallbackEnabled,
         onToggleQuickActions = viewModel::setShowNotificationQuickActions,
         onCopyDeepLinkTemplate = {
@@ -141,12 +165,17 @@ fun AutoCaptureSettingsScreen(
     onToggleAlipay: (Boolean) -> Unit,
     onToggleUnionPay: (Boolean) -> Unit,
     onToggleBankAndSms: (Boolean) -> Unit,
+    onToggleEcommerceAndLife: (Boolean) -> Unit,
+    onAddCustomPackage: (String, String) -> Unit,
+    onRemoveCustomPackage: (String) -> Unit,
     onToggleAiFallback: (Boolean) -> Unit,
     onToggleQuickActions: (Boolean) -> Unit,
     onCopyDeepLinkTemplate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val config = uiState.config
+    val context = LocalContext.current
+    var showCustomAppPicker by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -300,11 +329,92 @@ fun AutoCaptureSettingsScreen(
                 HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
                     title = "银行与短信通知",
-                    subtitle = "含主流银行 App 与系统短信（自动过滤验证码与广告）",
+                    subtitle = "含 20+ 家主流银行/信用卡 App 与系统短信（自动过滤验证码与广告）",
                     checked = config.enableBankAndSms,
                     enabled = config.enabled,
                     onCheckedChange = onToggleBankAndSms,
                 )
+                HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
+                ToggleRow(
+                    title = "电商与生活服务",
+                    subtitle = "美团、京东、拼多多、抖音、淘宝、12306、携程、饿了么、滴滴等（自动过滤促销与物流）",
+                    checked = config.enableEcommerceAndLife,
+                    enabled = config.enabled,
+                    onCheckedChange = onToggleEcommerceAndLife,
+                )
+            }
+
+            // Custom Whitelist Apps
+            SettingsSectionCard(title = "自定义监听 App") {
+                val sortedCustomApps = remember(config.customPackages) {
+                    config.customPackages.entries.sortedBy { it.value.lowercase() }
+                }
+                if (sortedCustomApps.isEmpty()) {
+                    Text(
+                        text = "未添加自定义 App。如有小众银行或消费 App 直接绑卡扣款，可在此添加（仅匹配含金额与交易词的通知）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                } else {
+                    sortedCustomApps.forEachIndexed { index, (pkg, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = pkg,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(onClick = { onRemoveCustomPackage(pkg) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "移除 $label",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (index < sortedCustomApps.lastIndex) {
+                            HorizontalDivider(
+                                thickness = FinSparkDesign.BorderWidth,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                OutlinedButton(
+                    onClick = { showCustomAppPicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("添加自定义 App")
+                }
             }
 
             // Confirmation & Parsing Behavior
@@ -395,6 +505,185 @@ fun AutoCaptureSettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+
+    if (showCustomAppPicker) {
+        CustomAppPickerDialog(
+            context = context,
+            selectedPackages = config.customPackages.keys,
+            onToggleApp = { pkg, label, currentlySelected ->
+                if (currentlySelected) {
+                    onRemoveCustomPackage(pkg)
+                } else {
+                    onAddCustomPackage(pkg, label)
+                }
+            },
+            onDismiss = { showCustomAppPicker = false },
+        )
+    }
+}
+
+@Composable
+private fun CustomAppPickerDialog(
+    context: Context,
+    selectedPackages: Set<String>,
+    onToggleApp: (packageName: String, label: String, currentlySelected: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(true) }
+    var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        isLoading = true
+        apps = withContext(Dispatchers.IO) {
+            InstalledAppScanner.loadSelectableApps(context)
+        }
+        isLoading = false
+    }
+
+    val trimmedQuery = searchQuery.trim()
+    val filteredApps = remember(apps, trimmedQuery, selectedPackages) {
+        val base = if (trimmedQuery.isEmpty()) {
+            apps
+        } else {
+            apps.filter {
+                it.appLabel.contains(trimmedQuery, ignoreCase = true) ||
+                    it.packageName.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        base.sortedWith(
+            compareByDescending<InstalledAppItem> { it.packageName in selectedPackages }
+                .thenBy { it.appLabel.lowercase() },
+        )
+    }
+    val looksLikeManualPackage = trimmedQuery.contains('.') &&
+        !trimmedQuery.contains(' ') &&
+        trimmedQuery.length >= 4 &&
+        apps.none { it.packageName.equals(trimmedQuery, ignoreCase = true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加自定义监听 App") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索应用名称或包名") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (looksLikeManualPackage) {
+                    val alreadyAdded = trimmedQuery in selectedPackages
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onToggleApp(trimmedQuery, trimmedQuery, alreadyAdded)
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (alreadyAdded) Icons.Rounded.Check else Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (alreadyAdded) "已添加包名：$trimmedQuery" else "手动添加包名：$trimmedQuery",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (filteredApps.isEmpty()) {
+                    Text(
+                        text = "未找到匹配的应用，可直接输入完整包名手动添加。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                    ) {
+                        items(items = filteredApps, key = { it.packageName }) { item ->
+                            val isSelected = item.packageName in selectedPackages
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onToggleApp(item.packageName, item.appLabel, isSelected)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.appLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = item.packageName,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已添加",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                thickness = FinSparkDesign.BorderWidth,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("完成")
+            }
+        },
+    )
 }
 
 @Composable

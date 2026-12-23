@@ -146,8 +146,10 @@ data class AutoCaptureConfig(
     val enableAlipay: Boolean = true,
     val enableUnionPay: Boolean = true,
     val enableBankAndSms: Boolean = true,
+    val enableEcommerceAndLife: Boolean = true,
     val enableAiFallback: Boolean = false,
     val showNotificationQuickActions: Boolean = false,
+    val customPackages: Map<String, String> = emptyMap(),
 )
 
 /**
