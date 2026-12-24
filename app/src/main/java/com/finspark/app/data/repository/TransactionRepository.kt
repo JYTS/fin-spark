@@ -50,6 +50,7 @@ private class BatchRollbackException(
 class TransactionRepository(
     private val database: FinSparkDatabase,
     private val clock: Clock,
+    private val onLedgerChanged: () -> Unit = {},
 ) {
     private val transactionDao = database.transactionDao()
     private val categoryDao = database.categoryDao()
@@ -122,6 +123,7 @@ class TransactionRepository(
                     )
                 }
             }
+            onLedgerChanged()
             SaveBatchResult.Success(insertedIds)
         } catch (rollback: BatchRollbackException) {
             SaveBatchResult.Failure(rollback.failedIndex, rollback.reason)
@@ -207,11 +209,17 @@ class TransactionRepository(
             )
             replaceTagsInTransaction(id, tagIds)
             SaveTransactionResult.Success(id)
+        }.also { result ->
+            if (result is SaveTransactionResult.Success) {
+                onLedgerChanged()
+            }
         }
     }
 
     suspend fun deleteTransaction(id: Long): Boolean =
-        transactionDao.deleteById(id) > 0
+        (transactionDao.deleteById(id) > 0).also { deleted ->
+            if (deleted) onLedgerChanged()
+        }
 
     private suspend fun replaceTagsInTransaction(
         transactionId: Long,

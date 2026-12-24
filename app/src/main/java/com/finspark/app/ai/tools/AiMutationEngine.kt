@@ -27,6 +27,7 @@ private class UndoConflictException(val userMessage: String) : RuntimeException(
 class AiMutationEngine(
     private val database: FinSparkDatabase,
     private val clock: Clock,
+    private val onLedgerChanged: () -> Unit = {},
 ) {
     private val categoryDao = database.categoryDao()
     private val tagDao = database.tagDao()
@@ -74,6 +75,7 @@ class AiMutationEngine(
                 undoList
             }
 
+            onLedgerChanged()
             val summaryText = buildExecutionSummary(ordered)
             MutationExecutionResult.Success(
                 appliedCount = ordered.size,
@@ -104,6 +106,7 @@ class AiMutationEngine(
                     applySingleUndo(reverse)
                 }
             }
+            onLedgerChanged()
             UndoExecutionResult.Success(
                 revertedCount = snapshot.appliedCount,
                 summaryText = "已撤销先前批准的 ${snapshot.appliedCount} 项变更（${snapshot.summary}）",

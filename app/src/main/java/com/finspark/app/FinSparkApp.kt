@@ -15,6 +15,10 @@ import com.finspark.app.capture.AutoCaptureNotificationHelper
 import com.finspark.app.capture.AutoCaptureNotifier
 import com.finspark.app.capture.AutoCaptureProcessor
 import com.finspark.app.capture.PaymentRuleParser
+import com.finspark.app.quickentry.PersistentBarCoordinator
+import com.finspark.app.quickentry.QuickEntrySummaryProvider
+import com.finspark.app.quickentry.QuickReplyProcessor
+import com.finspark.app.quickentry.QuickTextRecordParser
 import com.finspark.app.data.local.backup.CsvExporter
 import com.finspark.app.data.local.backup.JsonBackupManager
 import com.finspark.app.data.local.backup.WebDavClient
@@ -61,6 +65,10 @@ interface AppContainer {
     val autoCaptureNotifier: AutoCaptureNotifier
     val autoCaptureProcessor: AutoCaptureProcessor
     val autoCaptureActionHandler: AutoCaptureActionHandler
+    val quickEntrySummaryProvider: QuickEntrySummaryProvider
+    val quickTextRecordParser: QuickTextRecordParser
+    val persistentBarCoordinator: PersistentBarCoordinator
+    val quickReplyProcessor: QuickReplyProcessor
 }
 
 class DefaultAppContainer(
@@ -88,8 +96,16 @@ class DefaultAppContainer(
         TagRepository(database)
     }
 
+    private val onLedgerChanged: () -> Unit = {
+        persistentBarCoordinator.scheduleSummaryRefresh()
+    }
+
     override val transactionRepository: TransactionRepository by lazy {
-        TransactionRepository(database = database, clock = clock)
+        TransactionRepository(
+            database = database,
+            clock = clock,
+            onLedgerChanged = onLedgerChanged,
+        )
     }
 
     override val encryptedSettingsStore: EncryptedSettingsStore by lazy {
@@ -97,7 +113,12 @@ class DefaultAppContainer(
     }
 
     override val jsonBackupManager: JsonBackupManager by lazy {
-        JsonBackupManager(database = database, clock = clock, zoneId = zoneId)
+        JsonBackupManager(
+            database = database,
+            clock = clock,
+            zoneId = zoneId,
+            onLedgerChanged = onLedgerChanged,
+        )
     }
 
     override val csvExporter: CsvExporter by lazy {
@@ -136,6 +157,7 @@ class DefaultAppContainer(
         AiMutationEngine(
             database = database,
             clock = clock,
+            onLedgerChanged = onLedgerChanged,
         )
     }
 
@@ -157,6 +179,7 @@ class DefaultAppContainer(
             database = database,
             clock = clock,
             zoneId = zoneId,
+            onLedgerChanged = onLedgerChanged,
         )
     }
 
@@ -195,6 +218,41 @@ class DefaultAppContainer(
             notifier = autoCaptureNotifier,
         )
     }
+
+    override val quickEntrySummaryProvider: QuickEntrySummaryProvider by lazy {
+        QuickEntrySummaryProvider(
+            database = database,
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
+
+    override val quickTextRecordParser: QuickTextRecordParser by lazy {
+        QuickTextRecordParser()
+    }
+
+    override val persistentBarCoordinator: PersistentBarCoordinator by lazy {
+        PersistentBarCoordinator(
+            context = appContext,
+            encryptedSettingsStore = encryptedSettingsStore,
+            summaryProvider = quickEntrySummaryProvider,
+        )
+    }
+
+    override val quickReplyProcessor: QuickReplyProcessor by lazy {
+        QuickReplyProcessor(
+            encryptedSettingsStore = encryptedSettingsStore,
+            categoryRepository = categoryRepository,
+            pendingCaptureRepository = pendingCaptureRepository,
+            quickTextRecordParser = quickTextRecordParser,
+            openAiCompatibleClient = openAiCompatibleClient,
+            aiRecordParser = aiRecordParser,
+            notifier = autoCaptureNotifier,
+            fallbackNotifier = persistentBarCoordinator,
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
 }
 
 class FinSparkApp : Application() {
@@ -210,10 +268,7 @@ class FinSparkApp : Application() {
         container = DefaultAppContainer(this)
         appScope.launch {
             runCatching {
-                val config = container.encryptedSettingsStore.getAutoCaptureConfig()
-                if (config.enabled && config.enableKeepAliveForegroundService) {
-                    AutoCaptureKeepAliveService.syncServiceState(this@FinSparkApp, true)
-                }
+                container.persistentBarCoordinator.sync(allowStartFgs = true)
             }
         }
     }

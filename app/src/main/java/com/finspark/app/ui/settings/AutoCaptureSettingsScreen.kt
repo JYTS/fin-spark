@@ -72,7 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.finspark.app.capture.AutoCaptureKeepAliveService
+import androidx.compose.runtime.rememberCoroutineScope
+import com.finspark.app.FinSparkApp
 import com.finspark.app.capture.InstalledAppItem
 import com.finspark.app.capture.InstalledAppScanner
 import com.finspark.app.capture.NotificationPermissionHelper
@@ -81,6 +82,7 @@ import com.finspark.app.data.local.prefs.AutoCaptureConfig
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val DEEPLINK_TEMPLATE =
@@ -96,6 +98,15 @@ fun AutoCaptureSettingsRoute(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val syncPersistentBar: () -> Unit = {
+        val app = context.applicationContext as? FinSparkApp
+        if (app != null) {
+            coroutineScope.launch(Dispatchers.IO) {
+                runCatching { app.container.persistentBarCoordinator.sync(allowStartFgs = true) }
+            }
+        }
+    }
     val clipboard = LocalClipboardManager.current
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
@@ -156,13 +167,13 @@ fun AutoCaptureSettingsRoute(
         onOpenPendingCaptures = onOpenPendingCaptures,
         onOpenAiModelSettings = onOpenAiModelSettings,
         onToggleEnabled = { enabled ->
-            viewModel.setEnabled(enabled) { shouldRun ->
-                AutoCaptureKeepAliveService.syncServiceState(context, shouldRun)
+            viewModel.setEnabled(enabled) { _ ->
+                syncPersistentBar()
             }
         },
         onToggleKeepAliveService = { enabled ->
-            viewModel.setKeepAliveForegroundServiceEnabled(enabled) { shouldRun ->
-                AutoCaptureKeepAliveService.syncServiceState(context, shouldRun)
+            viewModel.setKeepAliveForegroundServiceEnabled(enabled) { _ ->
+                syncPersistentBar()
             }
         },
         onToggleWeChat = viewModel::setWeChatEnabled,

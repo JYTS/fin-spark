@@ -30,10 +30,8 @@ class AutoCaptureBootReceiver : BroadcastReceiver() {
                     val config = app.container.encryptedSettingsStore.getAutoCaptureConfig()
                     if (config.enabled) {
                         PaymentNotificationListener.requestRebindSafely(app)
-                        if (config.enableKeepAliveForegroundService) {
-                            AutoCaptureKeepAliveService.syncServiceState(app, true)
-                        }
                     }
+                    app.container.persistentBarCoordinator.sync(allowStartFgs = true)
                 }
             } catch (e: CancellationException) {
                 throw e

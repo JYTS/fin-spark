@@ -37,11 +37,7 @@ class PaymentNotificationListener : NotificationListenerService() {
         val app = applicationContext as? FinSparkApp ?: return
         serviceScope.launch {
             runCatching {
-                val config = app.container.encryptedSettingsStore.getAutoCaptureConfig()
-                AutoCaptureKeepAliveService.syncServiceState(
-                    context = applicationContext,
-                    enabled = config.enabled && config.enableKeepAliveForegroundService,
-                )
+                app.container.persistentBarCoordinator.sync(allowStartFgs = true)
             }
         }
     }

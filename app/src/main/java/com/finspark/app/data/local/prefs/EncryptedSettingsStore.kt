@@ -163,6 +163,25 @@ data class AutoCaptureConfig(
     }
 }
 
+@Serializable
+data class QuickEntryConfig(
+    val enableQuickRecordBar: Boolean = false,
+    val enableEveningReminder: Boolean = false,
+    val eveningReminderHour: Int = DEFAULT_EVENING_HOUR,
+    val eveningReminderMinute: Int = DEFAULT_EVENING_MINUTE,
+    val enableQuickScreenshot: Boolean = false,
+) {
+    fun normalized(): QuickEntryConfig = copy(
+        eveningReminderHour = eveningReminderHour.coerceIn(0, 23),
+        eveningReminderMinute = eveningReminderMinute.coerceIn(0, 59),
+    )
+
+    companion object {
+        const val DEFAULT_EVENING_HOUR: Int = 21
+        const val DEFAULT_EVENING_MINUTE: Int = 30
+    }
+}
+
 /**
  * Encrypted local configuration store using Jetpack DataStore + Google Tink AES256_GCM.
  * Gracefully clears corrupted credentials on Keystore/decryption errors without crashing.
@@ -521,6 +540,54 @@ class EncryptedSettingsStore(
 
     // endregion
 
+    // region Quick-Entry Config (non-sensitive preferences)
+
+    fun observeQuickEntryConfig(): Flow<QuickEntryConfig> =
+        dataStore.data.map { prefs -> decodeQuickEntryConfig(prefs) }
+
+    suspend fun getQuickEntryConfig(): QuickEntryConfig =
+        observeQuickEntryConfig().first()
+
+    suspend fun saveQuickEntryConfig(config: QuickEntryConfig): QuickEntryConfig {
+        val normalized = config.normalized()
+        dataStore.edit { prefs ->
+            prefs[KEY_QUICK_ENTRY_CONFIG] = json.encodeToString(normalized)
+        }
+        return normalized
+    }
+
+    suspend fun updateQuickEntryConfig(
+        transform: (QuickEntryConfig) -> QuickEntryConfig,
+    ): QuickEntryConfig {
+        var updated = QuickEntryConfig()
+        dataStore.edit { prefs ->
+            val current = decodeQuickEntryConfig(prefs)
+            updated = transform(current).normalized()
+            prefs[KEY_QUICK_ENTRY_CONFIG] = json.encodeToString(updated)
+        }
+        return updated
+    }
+
+    suspend fun getEveningReminderLastFiredDate(): String? =
+        dataStore.data.map { prefs -> prefs[KEY_EVENING_REMINDER_LAST_FIRED] }.first()
+
+    suspend fun setEveningReminderLastFiredDate(isoDate: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_EVENING_REMINDER_LAST_FIRED] = isoDate
+        }
+    }
+
+    private fun decodeQuickEntryConfig(prefs: Preferences): QuickEntryConfig {
+        val raw = prefs[KEY_QUICK_ENTRY_CONFIG] ?: return QuickEntryConfig()
+        return try {
+            json.decodeFromString<QuickEntryConfig>(raw).normalized()
+        } catch (_: Exception) {
+            QuickEntryConfig()
+        }
+    }
+
+    // endregion
+
     private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
         val list = config.profiles
         if (list.isEmpty()) return AiProfilesConfig()
@@ -577,6 +644,8 @@ class EncryptedSettingsStore(
         internal val KEY_AI_CHAT_MAX_SAVED = intPreferencesKey("ai_chat_max_saved_v1")
         internal val KEY_AI_CHAT_CONTEXT_WINDOW = intPreferencesKey("ai_chat_context_window_v1")
         internal val KEY_AUTO_CAPTURE_CONFIG = stringPreferencesKey("auto_capture_config_v1")
+        internal val KEY_QUICK_ENTRY_CONFIG = stringPreferencesKey("quick_entry_config_v1")
+        internal val KEY_EVENING_REMINDER_LAST_FIRED = stringPreferencesKey("evening_reminder_last_fired_date_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
         private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }

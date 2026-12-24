@@ -57,16 +57,47 @@ data class BatchConfirmResult(
     val confirmedIds: List<Long> = emptyList(),
 )
 
+sealed interface QuickReplyCommitResult {
+    data class Committed(
+        val transactionId: Long,
+        val amountCents: Long,
+        val type: TransactionType,
+        val categoryName: String?,
+        val note: String,
+    ) : QuickReplyCommitResult
+
+    data class StagedDuplicate(
+        val entity: PendingCaptureEntity,
+    ) : QuickReplyCommitResult
+
+    data class Failed(
+        val reason: String,
+    ) : QuickReplyCommitResult
+}
+
+data class QuickReplyDraftInput(
+    val amountCents: Long,
+    val type: TransactionType,
+    val categoryId: Long?,
+    val note: String,
+    val occurredAt: Long,
+    val source: TransactionSource,
+    val parseEngine: String,
+    val rawContent: String,
+)
+
 /**
  * Coordinates staged auto-captured records (`pending_captures`), dual-layer deduplication,
  * and explicit transactional confirmation into `transactions`.
  *
- * Redline: NEVER writes to `transactions` without an explicit confirmation call.
+ * Redline: NEVER writes to `transactions` without an explicit confirmation call,
+ * except for explicit user-initiated `RemoteInput` quick-reply submissions.
  */
 class PendingCaptureRepository(
     private val database: FinSparkDatabase,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    private val onLedgerChanged: () -> Unit = {},
 ) {
     private val pendingCaptureDao = database.pendingCaptureDao()
     private val transactionDao = database.transactionDao()
@@ -413,6 +444,10 @@ class PendingCaptureRepository(
 
                 val yearMonth = YearMonth.from(Instant.ofEpochMilli(finalOccurredAt).atZone(zoneId))
                 ConfirmCaptureResult.Confirmed(transactionId = txId, yearMonth = yearMonth)
+            }.also { result ->
+                if (result is ConfirmCaptureResult.Confirmed) {
+                    onLedgerChanged()
+                }
             }
         } catch (e: SQLiteConstraintException) {
             // Re-check idempotency so a concurrent externalId race never leaves a zombie PENDING row
@@ -435,23 +470,202 @@ class PendingCaptureRepository(
     }
 
     /**
+     * Atomically checks 3-minute bidirectional deduplication under the same [mutex] as
+     * [ingestNotification], committing single non-duplicate user-initiated quick replies
+     * directly to `transactions` or staging suspected duplicates in `pending_captures`.
+     */
+    suspend fun commitOrStageQuickReply(
+        amountCents: Long,
+        type: TransactionType,
+        categoryId: Long?,
+        note: String,
+        occurredAt: Long,
+        source: TransactionSource,
+        parseEngine: String,
+        rawContent: String,
+    ): QuickReplyCommitResult = mutex.withLock {
+        if (amountCents !in 1L..com.finspark.app.domain.calculator.AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+            return@withLock QuickReplyCommitResult.Failed("金额超出有效范围")
+        }
+        val now = clock.millis()
+        val normContent = rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
+        val normNote = note.trim().take(MAX_NOTE_LENGTH)
+        val fingerprint = computeFingerprint(SOURCE_PACKAGE_QUICK_REPLY, "", "$normContent|$type|$amountCents")
+
+        val outcome = database.withTransaction {
+            pendingCaptureDao.deleteTerminalOlderThan(now - TERMINAL_RETENTION_MILLIS)
+
+            val resolvedCategoryId = resolveValidCategoryId(type, categoryId)
+                ?: return@withTransaction QuickReplyCommitResult.Failed("未找到可用的记账分类")
+
+            val minOccurred = occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
+            val maxOccurred = occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
+
+            // Do NOT self-exclude so both cross-source duplicates and rapid double-submissions are caught.
+            val crossPending = pendingCaptureDao.findCrossSourceDuplicateInPending(
+                type = type.dbValue,
+                amountCents = amountCents,
+                minOccurredAt = minOccurred,
+                maxOccurredAt = maxOccurred,
+                excludeSourcePackage = NEVER_MATCH_EXCLUDE,
+            )
+            val crossTx = if (crossPending == null) {
+                transactionDao.findCrossSourceDuplicateInTransactions(
+                    type = type.dbValue,
+                    amountCents = amountCents,
+                    minOccurredAt = minOccurred,
+                    maxOccurredAt = maxOccurred,
+                    excludeExternalIdPrefix = NEVER_MATCH_EXCLUDE,
+                )
+            } else {
+                null
+            }
+
+            val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now"
+            if (crossPending != null || crossTx != null) {
+                val hint = if (crossPending != null) {
+                    "3 分钟内与「${crossPending.sourceAppLabel}」待确认记录同金额，请核对"
+                } else {
+                    "3 分钟内账本已有同金额记录，请核对是否重复"
+                }
+                val entity = PendingCaptureEntity(
+                    externalId = externalId,
+                    contentFingerprint = fingerprint,
+                    sourceAppPackage = SOURCE_PACKAGE_QUICK_REPLY,
+                    sourceAppLabel = QUICK_REPLY_SOURCE_LABEL,
+                    captureSource = source.dbValue,
+                    amountCents = amountCents,
+                    type = type.dbValue,
+                    suggestedCategoryId = resolvedCategoryId,
+                    note = normNote,
+                    rawTitle = "",
+                    rawContent = normContent,
+                    occurredAt = occurredAt,
+                    capturedAt = now,
+                    status = PendingCaptureEntity.STATUS_PENDING,
+                    parseEngine = parseEngine,
+                    isSuspectedDuplicate = true,
+                    duplicateHint = hint,
+                )
+                val id = pendingCaptureDao.insert(entity)
+                return@withTransaction QuickReplyCommitResult.StagedDuplicate(entity.copy(id = id))
+            }
+
+            val txId = transactionDao.insert(
+                TransactionEntity(
+                    amountCents = amountCents,
+                    type = type.dbValue,
+                    categoryId = resolvedCategoryId,
+                    note = normNote,
+                    occurredAt = occurredAt,
+                    createdAt = now,
+                    updatedAt = now,
+                    source = source.dbValue,
+                    rawContent = null,
+                    externalId = externalId,
+                ),
+            )
+            val categoryName = categoryDao.getById(resolvedCategoryId)?.name
+            QuickReplyCommitResult.Committed(
+                transactionId = txId,
+                amountCents = amountCents,
+                type = type,
+                categoryName = categoryName,
+                note = normNote,
+            )
+        }
+        if (outcome is QuickReplyCommitResult.Committed) {
+            onLedgerChanged()
+        }
+        outcome
+    }
+
+    /**
+     * Stages multi-draft AI quick-reply results into `pending_captures` for explicit review
+     * instead of silently bulk-committing multiple records from a notification reply.
+     */
+    suspend fun stageQuickReplyDrafts(
+        drafts: List<QuickReplyDraftInput>,
+    ): List<PendingCaptureEntity> = mutex.withLock {
+        if (drafts.isEmpty()) return@withLock emptyList()
+        val now = clock.millis()
+        database.withTransaction {
+            drafts.mapIndexedNotNull { index, draft ->
+                val resolvedCategoryId = resolveValidCategoryId(draft.type, draft.categoryId)
+                    ?: return@mapIndexedNotNull null
+                val normContent = draft.rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
+                val normNote = draft.note.trim().take(MAX_NOTE_LENGTH)
+                val fingerprint = computeFingerprint(
+                    SOURCE_PACKAGE_QUICK_REPLY,
+                    "multi:$index",
+                    "$normContent|${draft.type}|${draft.amountCents}",
+                )
+                val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$index"
+                val minOccurred = draft.occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
+                val maxOccurred = draft.occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
+                val hasDup = pendingCaptureDao.findCrossSourceDuplicateInPending(
+                    type = draft.type.dbValue,
+                    amountCents = draft.amountCents,
+                    minOccurredAt = minOccurred,
+                    maxOccurredAt = maxOccurred,
+                    excludeSourcePackage = NEVER_MATCH_EXCLUDE,
+                ) != null || transactionDao.findCrossSourceDuplicateInTransactions(
+                    type = draft.type.dbValue,
+                    amountCents = draft.amountCents,
+                    minOccurredAt = minOccurred,
+                    maxOccurredAt = maxOccurred,
+                    excludeExternalIdPrefix = NEVER_MATCH_EXCLUDE,
+                ) != null
+                val entity = PendingCaptureEntity(
+                    externalId = externalId,
+                    contentFingerprint = fingerprint,
+                    sourceAppPackage = SOURCE_PACKAGE_QUICK_REPLY,
+                    sourceAppLabel = QUICK_REPLY_SOURCE_LABEL,
+                    captureSource = draft.source.dbValue,
+                    amountCents = draft.amountCents,
+                    type = draft.type.dbValue,
+                    suggestedCategoryId = resolvedCategoryId,
+                    note = normNote,
+                    rawTitle = "",
+                    rawContent = normContent,
+                    occurredAt = draft.occurredAt,
+                    capturedAt = now,
+                    status = PendingCaptureEntity.STATUS_PENDING,
+                    parseEngine = draft.parseEngine,
+                    isSuspectedDuplicate = hasDup,
+                    duplicateHint = if (hasDup) "3 分钟内已有同金额记录，请核对是否重复" else null,
+                )
+                val id = pendingCaptureDao.insert(entity)
+                entity.copy(id = id)
+            }
+        }
+    }
+
+    /**
      * Deletes an auto-committed transaction triggered via notification `撤销` action.
-     * Strictly refuses to delete non-`AUTO_NOTIFICATION` records (e.g. manual or AI records).
+     * Allows `AUTO_NOTIFICATION` records and user-initiated `quick_reply:` notification records;
+     * strictly refuses regular manual/AI records.
      */
     suspend fun undoAutoCommittedTransaction(transactionId: Long): Boolean = mutex.withLock {
-        database.withTransaction {
+        val deleted = database.withTransaction {
             val tx = transactionDao.getEntityById(transactionId) ?: return@withTransaction false
-            if (tx.source != TransactionSource.AUTO_NOTIFICATION.dbValue) {
+            val isAutoNotification = tx.source == TransactionSource.AUTO_NOTIFICATION.dbValue
+            val isQuickReply = tx.externalId?.startsWith(QUICK_REPLY_EXTERNAL_ID_PREFIX) == true
+            if (!isAutoNotification && !isQuickReply) {
                 return@withTransaction false
             }
-            val deleted = transactionDao.deleteById(transactionId) > 0
-            if (deleted && tx.externalId != null) {
+            val removed = transactionDao.deleteById(transactionId) > 0
+            if (removed && tx.externalId != null) {
                 pendingCaptureDao.getByExternalId(tx.externalId)?.let { linked ->
                     pendingCaptureDao.updateStatus(linked.id, PendingCaptureEntity.STATUS_DISMISSED)
                 }
             }
-            deleted
+            removed
         }
+        if (deleted) {
+            onLedgerChanged()
+        }
+        deleted
     }
 
     private data class EnrichmentResult(
@@ -574,6 +788,10 @@ class PendingCaptureRepository(
 
     companion object {
         const val DEEPLINK_SOURCE_PACKAGE: String = "deeplink"
+        const val SOURCE_PACKAGE_QUICK_REPLY: String = "com.finspark.quick_reply"
+        const val QUICK_REPLY_SOURCE_LABEL: String = "通知栏速记"
+        const val QUICK_REPLY_EXTERNAL_ID_PREFIX: String = "quick_reply:"
+        private const val NEVER_MATCH_EXCLUDE: String = "__NEVER_MATCH_EXCLUDE__"
         const val SAME_SOURCE_DEDUP_WINDOW_MILLIS: Long = 5 * 60_000L
         const val CROSS_SOURCE_DUP_WINDOW_MILLIS: Long = 3 * 60_000L
         const val TERMINAL_RETENTION_MILLIS: Long = 7 * 24 * 60 * 60_000L

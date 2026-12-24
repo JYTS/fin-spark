@@ -8,6 +8,11 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class ExpenseRangeSummary(
+    val expenseCents: Long,
+    val recordCount: Int,
+)
+
 @Dao
 interface CategoryDao {
     @Query(
@@ -173,6 +178,19 @@ interface TransactionDao {
 
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
     suspend fun countByCategoryId(categoryId: Long): Int
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amountCents ELSE 0 END), 0) AS expenseCents,
+               COUNT(*) AS recordCount
+        FROM transactions
+        WHERE occurredAt >= :startInclusive AND occurredAt < :endExclusive
+        """,
+    )
+    suspend fun getExpenseRangeSummary(
+        startInclusive: Long,
+        endExclusive: Long,
+    ): ExpenseRangeSummary
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: TransactionEntity): Long

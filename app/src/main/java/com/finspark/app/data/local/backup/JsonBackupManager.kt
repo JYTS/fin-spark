@@ -97,6 +97,7 @@ class JsonBackupManager(
     private val database: FinSparkDatabase,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    private val onLedgerChanged: () -> Unit = {},
 ) {
     private val backupDao = database.backupDao()
 
@@ -197,6 +198,7 @@ class JsonBackupManager(
                     backupDao.insertTransactionTags(entities.transactionTags)
                 }
             }
+            onLedgerChanged()
             RestoreBackupResult.Success(
                 categoryCount = entities.categories.size,
                 tagCount = entities.tags.size,
