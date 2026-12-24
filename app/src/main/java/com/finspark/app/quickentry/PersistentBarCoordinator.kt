@@ -445,10 +445,12 @@ class PersistentBarCoordinator(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            // Compact RemoteViews so HyperOS shows all 3 buttons directly without requiring expand
+            // Full-width RemoteViews matching the FinSpark card design (no DecoratedCustomViewStyle indent/whitespace)
+            val statusLabel = if (PaymentNotificationListener.isConnected.value) "监听连接中" else "快捷记账"
             val compactViews = RemoteViews(context.packageName, R.layout.notification_quick_bar).apply {
-                setTextViewText(R.id.tv_notif_today, "今日 $todayFormatted · 本月 $monthFormatted")
-                setTextViewText(R.id.tv_notif_month, "${summary.todayRecordCount} 笔")
+                setTextViewText(R.id.tv_notif_brand, "FinSpark · 今日 ${summary.todayRecordCount} 笔")
+                setTextViewText(R.id.tv_notif_status, statusLabel)
+                setTextViewText(R.id.tv_notif_today, "今日 $todayFormatted · 本月支出 $monthFormatted")
                 setTextViewText(R.id.btn_quick_shot, thirdLabel)
                 setOnClickPendingIntent(R.id.btn_quick_text, textOverlayPendingIntent)
                 setOnClickPendingIntent(R.id.btn_quick_manual, manualPendingIntent)
@@ -459,7 +461,6 @@ class PersistentBarCoordinator(
                 .setSmallIcon(R.drawable.ic_qs_quick_record)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setCustomContentView(compactViews)
                 .setCustomBigContentView(compactViews)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
