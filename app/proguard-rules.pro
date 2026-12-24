@@ -51,6 +51,7 @@
 -keep public class com.finspark.app.capture.AutoCaptureBootReceiver { *; }
 -keep public class com.finspark.app.quickentry.QuickRecordOverlayActivity { *; }
 -keep public class com.finspark.app.quickentry.QuickRecordTileService { *; }
+-keep public class com.finspark.app.quickentry.QuickScreenshotTileService { *; }
 -keep public class com.finspark.app.quickentry.QuickEntryActionReceiver { *; }
 -keep public class com.finspark.app.quickentry.EveningReminderReceiver { *; }
 -keep public class com.finspark.app.quickentry.QuickScreenshotAccessibilityService { *; }

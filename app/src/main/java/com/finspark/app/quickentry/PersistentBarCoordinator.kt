@@ -265,7 +265,8 @@ class PersistentBarCoordinator(
     companion object {
         const val NOTIFICATION_ID_BAR: Int = 60_001
         const val CHANNEL_KEEP_ALIVE: String = "finspark_keep_alive_v1"
-        const val CHANNEL_QUICK_BAR: String = "finspark_quick_bar_v1"
+        const val CHANNEL_QUICK_BAR: String = "finspark_quick_bar_v2"
+        private const val LEGACY_CHANNEL_QUICK_BAR_V1: String = "finspark_quick_bar_v1"
         private const val SUMMARY_REFRESH_DEBOUNCE_MILLIS: Long = 250L
 
         @Volatile
@@ -293,13 +294,16 @@ class PersistentBarCoordinator(
         fun ensureQuickBarChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (manager.getNotificationChannel(LEGACY_CHANNEL_QUICK_BAR_V1) != null) {
+                manager.deleteNotificationChannel(LEGACY_CHANNEL_QUICK_BAR_V1)
+            }
             if (manager.getNotificationChannel(CHANNEL_QUICK_BAR) != null) return
             val channel = NotificationChannel(
                 CHANNEL_QUICK_BAR,
                 "快捷记账常驻条",
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "解锁下拉显示今日/本月支出与快捷记账按钮，锁屏完全隐藏"
+                description = "解锁下拉直接显示今日/本月支出与快捷记账按钮，无声无震动且锁屏隐藏"
                 setShowBadge(false)
                 enableLights(false)
                 enableVibration(false)
@@ -430,13 +434,12 @@ class PersistentBarCoordinator(
             }
 
             return NotificationCompat.Builder(context, CHANNEL_QUICK_BAR)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_qs_quick_record)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setOngoing(true)
-                .setSilent(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setContentIntent(contentIntent)

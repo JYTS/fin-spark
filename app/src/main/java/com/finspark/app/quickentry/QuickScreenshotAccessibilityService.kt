@@ -170,7 +170,7 @@ class QuickScreenshotAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val SHADE_DISMISS_DELAY_MILLIS: Long = 380L
+        private const val SHADE_DISMISS_DELAY_MILLIS: Long = 450L
         private const val JPEG_QUALITY: Int = 90
 
         @Volatile
