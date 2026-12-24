@@ -7,4 +7,6 @@
     <string name="tab_stats">统计</string>
     <string name="tab_ai">AI</string>
     <string name="tab_settings">设置</string>
+    <string name="qs_quick_record_label">FinSpark 速记</string>
+    <string name="quick_screenshot_service_desc">仅在您主动点击通知栏「截屏记」时调用系统单次截屏供 AI 识别记账。本服务不读取屏幕文字与控件树，不监听任何后台应用事件。</string>
 </resources>

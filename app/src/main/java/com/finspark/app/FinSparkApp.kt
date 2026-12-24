@@ -15,9 +15,12 @@ import com.finspark.app.capture.AutoCaptureNotificationHelper
 import com.finspark.app.capture.AutoCaptureNotifier
 import com.finspark.app.capture.AutoCaptureProcessor
 import com.finspark.app.capture.PaymentRuleParser
+import com.finspark.app.quickentry.EveningReminderScheduler
 import com.finspark.app.quickentry.PersistentBarCoordinator
+import com.finspark.app.quickentry.QuickEntryActionReceiver
 import com.finspark.app.quickentry.QuickEntrySummaryProvider
 import com.finspark.app.quickentry.QuickReplyProcessor
+import com.finspark.app.quickentry.QuickScreenshotAccessibilityService
 import com.finspark.app.quickentry.QuickTextRecordParser
 import com.finspark.app.data.local.backup.CsvExporter
 import com.finspark.app.data.local.backup.JsonBackupManager
@@ -69,6 +72,7 @@ interface AppContainer {
     val quickTextRecordParser: QuickTextRecordParser
     val persistentBarCoordinator: PersistentBarCoordinator
     val quickReplyProcessor: QuickReplyProcessor
+    val eveningReminderScheduler: EveningReminderScheduler
 }
 
 class DefaultAppContainer(
@@ -253,6 +257,14 @@ class DefaultAppContainer(
             zoneId = zoneId,
         )
     }
+
+    override val eveningReminderScheduler: EveningReminderScheduler by lazy {
+        EveningReminderScheduler(
+            context = appContext,
+            clock = clock,
+            zoneId = zoneId,
+        )
+    }
 }
 
 class FinSparkApp : Application() {
@@ -266,9 +278,17 @@ class FinSparkApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = DefaultAppContainer(this)
+        PersistentBarCoordinator.quickScreenshotAvailabilityProvider = {
+            QuickScreenshotAccessibilityService.isAvailable()
+        }
+        QuickEntryActionReceiver.onQuickScreenshotTriggered = { app ->
+            QuickScreenshotAccessibilityService.triggerFromReceiver(app)
+        }
         appScope.launch {
             runCatching {
                 container.persistentBarCoordinator.sync(allowStartFgs = true)
+                val quickConfig = container.encryptedSettingsStore.getQuickEntryConfig()
+                container.eveningReminderScheduler.sync(quickConfig)
             }
         }
     }

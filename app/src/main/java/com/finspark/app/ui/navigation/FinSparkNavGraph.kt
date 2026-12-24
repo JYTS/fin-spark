@@ -103,6 +103,7 @@ object FinSparkRoutes {
     const val SETTINGS_BACKUP = "settings/backup"
     const val SETTINGS_AI_MODELS = "settings/ai_models"
     const val SETTINGS_AUTO_CAPTURE = "settings/auto_capture"
+    const val SETTINGS_QUICK_ENTRY = "settings/quick_entry"
     const val PENDING_CAPTURES = "capture/pending"
 
     const val DEEPLINK_RECORD_URI = "finspark://record"
@@ -195,6 +196,16 @@ fun FinSparkAppRoot(
                                     snackbarHostState.showSnackbar(outcome.message)
                                 }
                             }
+                        }
+                    }
+                }
+                is AppEntryEvent.OpenRoute -> {
+                    when (event.route) {
+                        FinSparkRoutes.SETTINGS_AI_MODELS,
+                        FinSparkRoutes.PENDING_CAPTURES,
+                        FinSparkRoutes.SETTINGS_QUICK_ENTRY,
+                        -> navController.navigate(event.route) {
+                            launchSingleTop = true
                         }
                     }
                 }

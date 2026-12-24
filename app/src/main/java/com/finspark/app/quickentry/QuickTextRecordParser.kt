@@ -134,7 +134,7 @@ class QuickTextRecordParser {
         )
 
         private val DATE_EXPRESSION_REGEX = Regex(
-            "昨天|前天|大前天|上周|上个月|上月|去年|\\d{1,2}月\\d{1,2}[日号]|\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}",
+            "昨天|前天|大前天|上周|上星期|星期[一二三四五六日天]|周[一二三四五六日天]|上个月|上月|去年|\\d{1,2}月\\d{1,2}[日号]|\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}",
         )
 
         private val INCOME_KEYWORD_REGEX = Regex(

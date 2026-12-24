@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -367,6 +368,183 @@ class AiRecordViewModel(
             } finally {
                 if (parseSeq == mySeq) {
                     activeParseJob = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Cold-start-safe auto-parse for system `ACTION_SEND` `content://` image URIs.
+     * Suspends to load fresh AI profiles, categories, and tags instead of reading uninitialized `.value`.
+     */
+    fun selectAndAutoParseImage(uri: Uri) {
+        val mySeq = acquireParsingLock() ?: return
+        thumbnailJob?.cancel()
+        localState.update {
+            it.copy(
+                inputMode = AiRecordInputMode.IMAGE,
+                selectedImageUri = uri,
+                selectedImageThumbnail = null,
+                isLoadingThumbnail = true,
+                drafts = emptyList(),
+                errorMessage = null,
+                inlineNotice = null,
+            )
+        }
+        activeParseJob = viewModelScope.launch {
+            try {
+                val thumb = screenshotProcessor.decodeThumbnail(uri)
+                if (parseSeq == mySeq) {
+                    localState.update {
+                        it.copy(
+                            selectedImageThumbnail = thumb,
+                            isLoadingThumbnail = false,
+                        )
+                    }
+                }
+                val proc = screenshotProcessor.processUri(uri)
+                runAutoImageParse(mySeq = mySeq, proc = proc)
+            } catch (e: CancellationException) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, isLoadingThumbnail = false) }
+                }
+                throw e
+            } catch (_: Throwable) {
+                if (parseSeq == mySeq) {
+                    localState.update {
+                        it.copy(
+                            isParsing = false,
+                            isLoadingThumbnail = false,
+                            errorMessage = "截图解析发生异常，请重试",
+                        )
+                    }
+                }
+            } finally {
+                if (parseSeq == mySeq) {
+                    activeParseJob = null
+                }
+            }
+        }
+    }
+
+    /**
+     * Cold-start-safe auto-parse for in-memory screenshot JPEG bytes (Option C on-demand screenshot).
+     */
+    fun selectAndAutoParseImageBytes(rawBytes: ByteArray) {
+        val mySeq = acquireParsingLock() ?: return
+        thumbnailJob?.cancel()
+        localState.update {
+            it.copy(
+                inputMode = AiRecordInputMode.IMAGE,
+                selectedImageUri = null,
+                selectedImageThumbnail = null,
+                isLoadingThumbnail = true,
+                drafts = emptyList(),
+                errorMessage = null,
+                inlineNotice = null,
+            )
+        }
+        activeParseJob = viewModelScope.launch {
+            try {
+                val thumb = screenshotProcessor.decodeThumbnail(rawBytes)
+                if (parseSeq == mySeq) {
+                    localState.update {
+                        it.copy(
+                            selectedImageThumbnail = thumb,
+                            isLoadingThumbnail = false,
+                        )
+                    }
+                }
+                val proc = screenshotProcessor.processBytes(rawBytes)
+                runAutoImageParse(mySeq = mySeq, proc = proc)
+            } catch (e: CancellationException) {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, isLoadingThumbnail = false) }
+                }
+                throw e
+            } catch (_: Throwable) {
+                if (parseSeq == mySeq) {
+                    localState.update {
+                        it.copy(
+                            isParsing = false,
+                            isLoadingThumbnail = false,
+                            errorMessage = "截图解析发生异常，请重试",
+                        )
+                    }
+                }
+            } finally {
+                if (parseSeq == mySeq) {
+                    activeParseJob = null
+                }
+            }
+        }
+    }
+
+    private suspend fun runAutoImageParse(
+        mySeq: Long,
+        proc: ScreenshotProcessResult,
+    ) {
+        val processed = when (proc) {
+            is ScreenshotProcessResult.Success -> proc.screenshot
+            is ScreenshotProcessResult.Failure -> {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, errorMessage = proc.userMessage) }
+                }
+                return
+            }
+        }
+
+        val freshAiConfig = encryptedSettingsStore.getAiProfiles().config
+        val profile = freshAiConfig.resolveVisionProfile()
+        if (profile == null) {
+            if (parseSeq == mySeq) {
+                val hint = if (freshAiConfig.profiles.isEmpty()) {
+                    "尚未配置支持识图的 AI 模型，请前往「设置 → AI 模型配置」添加，或一键切到手动键盘补记"
+                } else {
+                    "当前默认模型未开启识图能力且未指定识图专用模型，请前往配置或切到手动键盘补记"
+                }
+                localState.update {
+                    it.copy(
+                        isParsing = false,
+                        errorMessage = null,
+                        inlineNotice = hint,
+                    )
+                }
+            }
+            return
+        }
+
+        val allExpenses = categoryRepository.observeAllByType(TransactionType.EXPENSE).first()
+        val allIncomes = categoryRepository.observeAllByType(TransactionType.INCOME).first()
+        val allTags = tagRepository.observeAll().first()
+        val activeExpenses = allExpenses.filter { !it.isArchived }
+        val activeIncomes = allIncomes.filter { !it.isArchived }
+        val today = currentLocalDate()
+        val messages = aiRecordParser.buildImageMessages(
+            imageDataUri = processed.base64DataUri,
+            optionalHint = localState.value.imageHintInput,
+            activeExpenseCategories = activeExpenses,
+            activeIncomeCategories = activeIncomes,
+            today = today,
+            existingTags = allTags,
+        )
+
+        when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
+            is AiClientResult.Failure -> {
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, errorMessage = result.userMessage) }
+                }
+            }
+            is AiClientResult.Success -> {
+                if (parseSeq == mySeq) {
+                    handleParseResponse(
+                        content = result.content,
+                        source = TransactionSource.AI_IMAGE,
+                        rawContent = null,
+                        allExpenses = allExpenses,
+                        allIncomes = allIncomes,
+                        today = today,
+                    )
                 }
             }
         }

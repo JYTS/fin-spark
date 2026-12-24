@@ -12,31 +12,44 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Rebinds [PaymentNotificationListener] and restores optional [AutoCaptureKeepAliveService]
- * after device reboot or app update.
+ * Restores [PaymentNotificationListener], merged persistent Quick-Record Bar / keep-alive FGS,
+ * and daily evening reminder after reboot or app upgrade.
+ * On `TIME_CHANGED` / `TIMEZONE_CHANGED`, only reschedules the evening reminder and refreshes
+ * the persistent bar summary WITHOUT rebinding [PaymentNotificationListener].
  */
 class AutoCaptureBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+        val isBootOrUpgrade = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED
+        val isTimeChange = action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        if (!isBootOrUpgrade && !isTimeChange) {
             return
         }
+
         val app = context.applicationContext as? FinSparkApp ?: return
         val pendingResult = goAsync()
         RECEIVER_SCOPE.launch {
             try {
                 withTimeoutOrNull(TIMEOUT_MILLIS) {
-                    val config = app.container.encryptedSettingsStore.getAutoCaptureConfig()
-                    if (config.enabled) {
-                        PaymentNotificationListener.requestRebindSafely(app)
+                    if (isBootOrUpgrade) {
+                        val autoConfig = app.container.encryptedSettingsStore.getAutoCaptureConfig()
+                        if (autoConfig.enabled) {
+                            PaymentNotificationListener.requestRebindSafely(app)
+                        }
+                        app.container.persistentBarCoordinator.sync(allowStartFgs = true)
+                    } else {
+                        app.container.persistentBarCoordinator.sync(allowStartFgs = false)
                     }
-                    app.container.persistentBarCoordinator.sync(allowStartFgs = true)
+                    val quickConfig = app.container.encryptedSettingsStore.getQuickEntryConfig()
+                    app.container.eveningReminderScheduler.sync(quickConfig)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Ignore safely on restricted background boot conditions
+                // Ignore safely on restricted background conditions
             } finally {
                 pendingResult.finish()
             }

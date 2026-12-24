@@ -210,8 +210,9 @@ class QuickReplyProcessor(
                 QuickReplyOutcome.StagedDuplicate(result.entity.id)
             }
             is QuickReplyCommitResult.Failed -> {
-                fallbackNotifier.notifyParseFallback(prefillText = rawContent, hasAiProfile = false)
-                QuickReplyOutcome.FallbackNeeded(hasAiProfile = false)
+                val fromAi = parseEngine == PendingCaptureEntity.ENGINE_AI_FALLBACK
+                fallbackNotifier.notifyParseFallback(prefillText = rawContent, hasAiProfile = fromAi)
+                QuickReplyOutcome.FallbackNeeded(hasAiProfile = fromAi)
             }
         }
     }

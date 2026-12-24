@@ -10,6 +10,7 @@ import com.finspark.app.data.local.db.TransactionEntity
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import java.security.MessageDigest
+import java.util.UUID
 import java.time.Clock
 import java.time.Instant
 import java.time.YearMonth
@@ -521,7 +522,8 @@ class PendingCaptureRepository(
                 null
             }
 
-            val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now"
+            val uniqueSuffix = UUID.randomUUID().toString().take(8)
+            val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$uniqueSuffix"
             if (crossPending != null || crossTx != null) {
                 val hint = if (crossPending != null) {
                     "3 分钟内与「${crossPending.sourceAppLabel}」待确认记录同金额，请核对"
@@ -591,6 +593,9 @@ class PendingCaptureRepository(
         val now = clock.millis()
         database.withTransaction {
             drafts.mapIndexedNotNull { index, draft ->
+                if (draft.amountCents !in 1L..com.finspark.app.domain.calculator.AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+                    return@mapIndexedNotNull null
+                }
                 val resolvedCategoryId = resolveValidCategoryId(draft.type, draft.categoryId)
                     ?: return@mapIndexedNotNull null
                 val normContent = draft.rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
@@ -600,7 +605,8 @@ class PendingCaptureRepository(
                     "multi:$index",
                     "$normContent|${draft.type}|${draft.amountCents}",
                 )
-                val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$index"
+                val uniqueSuffix = UUID.randomUUID().toString().take(8)
+                val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$index:$uniqueSuffix"
                 val minOccurred = draft.occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
                 val maxOccurred = draft.occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
                 val hasDup = pendingCaptureDao.findCrossSourceDuplicateInPending(

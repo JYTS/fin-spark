@@ -119,6 +119,53 @@ class ScreenshotProcessor(
         }
     }
 
+    suspend fun processBytes(rawBytes: ByteArray): ScreenshotProcessResult = withContext(Dispatchers.IO) {
+        if (rawBytes.isEmpty()) {
+            ScreenshotProcessResult.Failure(
+                kind = ScreenshotFailureKind.DECODE_FAILED,
+                userMessage = "截图数据为空，请重试",
+            )
+        } else {
+            processRawBytes(rawBytes)
+        }
+    }
+
+    suspend fun decodeThumbnail(
+        rawBytes: ByteArray,
+        maxSidePx: Int = DEFAULT_THUMBNAIL_MAX_SIDE,
+    ): ImageBitmap? = withContext(Dispatchers.IO) {
+        try {
+            if (rawBytes.isEmpty() || rawBytes.size > MAX_RAW_INPUT_BYTES) return@withContext null
+            val exifOrientation = readExifOrientation(rawBytes)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+            val sampleSize = computeInSampleSize(
+                srcWidth = bounds.outWidth,
+                srcHeight = bounds.outHeight,
+                maxShortSide = maxSidePx,
+                maxPixels = maxSidePx * maxSidePx,
+            )
+            val decoded = BitmapFactory.decodeByteArray(
+                rawBytes,
+                0,
+                rawBytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize },
+            ) ?: return@withContext null
+
+            val oriented = applyExifOrientation(decoded, exifOrientation)
+            if (oriented !== decoded) {
+                decoded.recycle()
+            }
+            oriented.asImageBitmap()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     internal fun processRawBytes(rawBytes: ByteArray): ScreenshotProcessResult {
         if (rawBytes.size > MAX_RAW_INPUT_BYTES) {
             return ScreenshotProcessResult.Failure(

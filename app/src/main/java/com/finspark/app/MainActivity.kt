@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.finspark.app.capture.AutoCaptureDeepLinkParser
 import com.finspark.app.capture.AutoCaptureNotificationHelper
+import com.finspark.app.quickentry.QuickEntryConstants
 import com.finspark.app.ui.navigation.FinSparkAppRoot
 import com.finspark.app.ui.theme.FinSparkTheme
 import kotlinx.coroutines.channels.Channel
@@ -17,6 +18,7 @@ sealed interface AppEntryEvent {
     data class OpenPendingCapture(val captureId: Long) : AppEntryEvent
     data class EditTransaction(val transactionId: Long) : AppEntryEvent
     data class HandleDeepLink(val uri: Uri) : AppEntryEvent
+    data class OpenRoute(val route: String) : AppEntryEvent
 }
 
 class MainActivity : ComponentActivity() {
@@ -57,6 +59,12 @@ class MainActivity : ComponentActivity() {
         if (editTxId > 0L) {
             intent.removeExtra(AutoCaptureNotificationHelper.EXTRA_EDIT_TRANSACTION_ID)
             entryEventChannel.trySend(AppEntryEvent.EditTransaction(editTxId))
+            return
+        }
+        val openRoute = intent.getStringExtra(QuickEntryConstants.EXTRA_OPEN_ROUTE)
+        if (!openRoute.isNullOrBlank()) {
+            intent.removeExtra(QuickEntryConstants.EXTRA_OPEN_ROUTE)
+            entryEventChannel.trySend(AppEntryEvent.OpenRoute(openRoute))
             return
         }
         val uri = intent.data ?: return

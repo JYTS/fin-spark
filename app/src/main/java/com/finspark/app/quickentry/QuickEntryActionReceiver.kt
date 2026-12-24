@@ -55,17 +55,24 @@ class QuickEntryActionReceiver : BroadcastReceiver() {
                     } catch (_: Exception) {
                         // Never log raw RemoteInput text
                     } finally {
-                        withContext(NonCancellable) {
-                            withTimeoutOrNull(SPINNER_CLEAR_TIMEOUT_MILLIS) {
-                                if (sourceNotificationId == QuickEntryConstants.NOTIFICATION_ID_EVENING_REMINDER) {
-                                    NotificationManagerCompat.from(app)
-                                        .cancel(QuickEntryConstants.NOTIFICATION_ID_EVENING_REMINDER)
-                                } else {
-                                    app.container.persistentBarCoordinator.refreshSummaryIfVisible()
+                        try {
+                            withContext(NonCancellable) {
+                                withTimeoutOrNull(SPINNER_CLEAR_TIMEOUT_MILLIS) {
+                                    if (sourceNotificationId == QuickEntryConstants.NOTIFICATION_ID_EVENING_REMINDER) {
+                                        NotificationManagerCompat.from(app)
+                                            .cancel(QuickEntryConstants.NOTIFICATION_ID_EVENING_REMINDER)
+                                    } else {
+                                        app.container.persistentBarCoordinator.refreshSummaryIfVisible()
+                                    }
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Never let cleanup errors skip pendingResult.finish()
+                        } finally {
+                            pendingResult.finish()
                         }
-                        pendingResult.finish()
                     }
                 }
             }
