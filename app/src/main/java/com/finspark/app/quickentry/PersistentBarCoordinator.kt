@@ -447,8 +447,8 @@ class PersistentBarCoordinator(
 
             // Compact RemoteViews so HyperOS shows all 3 buttons directly without requiring expand
             val compactViews = RemoteViews(context.packageName, R.layout.notification_quick_bar).apply {
-                setTextViewText(R.id.tv_notif_today, "今日 $todayFormatted")
-                setTextViewText(R.id.tv_notif_month, "本月 $monthFormatted · ${summary.todayRecordCount}笔")
+                setTextViewText(R.id.tv_notif_today, "今日 $todayFormatted · 本月 $monthFormatted")
+                setTextViewText(R.id.tv_notif_month, "${summary.todayRecordCount} 笔")
                 setTextViewText(R.id.btn_quick_shot, thirdLabel)
                 setOnClickPendingIntent(R.id.btn_quick_text, textOverlayPendingIntent)
                 setOnClickPendingIntent(R.id.btn_quick_manual, manualPendingIntent)
