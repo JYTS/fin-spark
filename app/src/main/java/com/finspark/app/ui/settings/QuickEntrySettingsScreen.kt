@@ -1,7 +1,10 @@
 package com.finspark.app.ui.settings
 
 import android.Manifest
+import android.app.Activity
 import android.app.TimePickerDialog
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,9 +37,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.finspark.app.FinSparkApp
@@ -88,6 +95,15 @@ fun QuickEntrySettingsRoute(
         viewModel.refreshPermissionStatus(granted)
         if (granted) {
             syncBar()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findHostActivity()
+            val canShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            if (!canShowRationale) {
+                runCatching {
+                    context.startActivity(NotificationPermissionHelper.buildAppNotificationSettingsIntent(context))
+                }
+            }
         }
     }
 
@@ -135,6 +151,7 @@ fun QuickEntrySettingsRoute(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickEntrySettingsScreen(
     uiState: QuickEntrySettingsUiState,
@@ -394,21 +411,21 @@ fun QuickEntrySettingsScreen(
                             thickness = FinSparkDesign.BorderWidth,
                             color = MaterialTheme.colorScheme.outlineVariant,
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "提醒时间",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            val presets = listOf(20 to 30, 21 to 30, 22 to 0)
+                            val matchesPreset = presets.any { (h, m) ->
+                                config.eveningReminderHour == h && config.eveningReminderMinute == m
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                listOf(20 to 30, 21 to 30, 22 to 0).forEach { (h, m) ->
+                                presets.forEach { (h, m) ->
                                     val selected = config.eveningReminderHour == h && config.eveningReminderMinute == m
                                     Surface(
                                         shape = CircleShape,
@@ -417,7 +434,9 @@ fun QuickEntrySettingsScreen(
                                         } else {
                                             MaterialTheme.colorScheme.surfaceVariant
                                         },
-                                        modifier = Modifier.clickable { onSelectEveningTime(h, m) },
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { onSelectEveningTime(h, m) },
                                     ) {
                                         Text(
                                             text = "%02d:%02d".format(h, m),
@@ -427,29 +446,35 @@ fun QuickEntrySettingsScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                         )
                                     }
                                 }
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable {
-                                        TimePickerDialog(
-                                            context,
-                                            { _, hour, minute -> onSelectEveningTime(hour, minute) },
-                                            config.eveningReminderHour,
-                                            config.eveningReminderMinute,
-                                            true,
-                                        ).show()
+                                    color = if (!matchesPreset) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     },
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            TimePickerDialog(
+                                                context,
+                                                { _, hour, minute -> onSelectEveningTime(hour, minute) },
+                                                config.eveningReminderHour,
+                                                config.eveningReminderMinute,
+                                                true,
+                                            ).show()
+                                        },
                                 ) {
                                     Text(
-                                        text = formattedTime,
+                                        text = if (matchesPreset) "自定义" else formattedTime,
                                         style = MaterialTheme.typography.labelMedium.tabularNums(),
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
                                 }
                             }
@@ -490,3 +515,10 @@ fun QuickEntrySettingsScreen(
         }
     }
 }
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+

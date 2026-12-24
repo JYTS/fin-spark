@@ -584,11 +584,9 @@ class AiRecordViewModel(
 
     fun clearDrafts() {
         if (localState.value.isCommitting) return
-        pendingImageBytes = null
         localState.update {
             it.copy(
                 drafts = emptyList(),
-                hasInMemoryImage = false,
                 errorMessage = null,
                 inlineNotice = null,
             )
@@ -869,6 +867,7 @@ class AiRecordViewModel(
                         if (hadImageSource) {
                             thumbnailJob?.cancel()
                             thumbnailJob = null
+                            pendingImageBytes = null
                         }
                         localState.update {
                             it.copy(
@@ -876,6 +875,7 @@ class AiRecordViewModel(
                                 drafts = emptyList(),
                                 textInput = if (hadTextSource) "" else it.textInput,
                                 selectedImageUri = if (hadImageSource) null else it.selectedImageUri,
+                                hasInMemoryImage = if (hadImageSource) false else it.hasInMemoryImage,
                                 selectedImageThumbnail = if (hadImageSource) null else it.selectedImageThumbnail,
                                 isLoadingThumbnail = if (hadImageSource) false else it.isLoadingThumbnail,
                                 imageHintInput = if (hadImageSource) "" else it.imageHintInput,

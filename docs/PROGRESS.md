@@ -11,7 +11,7 @@
 - **当前阶段**：Phase 2 — **v0.2.0「零打断记账体验」（方案 A + C）开发与验证收口中**
 - **当前状态**：已完成 v0.1.0 开源发布（https://github.com/JYTS/fin-spark，Release `v0.1.0`）；现已完成 v0.2.0 全部三阶段代码（v0.2-A 融合常驻条 + `RemoteInput` 一句话记 + 原子双向去重与撤销；v0.2-B 透明半屏弹窗 + `ACTION_SEND` 分享截图自动识图 + 方案 C 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒；v0.2-C 快捷记账设置页 + R8 规则 + `0.2.0` 版本号升级）。
 - **当前分支**：`main`（v0.2-A `08ed4ce`、v0.2-B `6122f4a` 已本地提交，v0.2-C 构建验收中，未推送）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **118/118**、`:app:lintDebug` **0 error**，正在执行 v0.2-C 全量 Debug/Release 构建与模拟器冒烟）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **118/118**、`:app:lintDebug` **0 error**、`:app:assembleRelease` **3.38 MB** v2 签名校验通过，API 36 模拟器冒烟 **0 crash**）
 
 ---
 
@@ -25,7 +25,7 @@
 | **M3** | 多模型 AI Profile 管理（默认 + 识图专用 + 思考强度 + 自动拉取 `/models`）与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡 + 刘海屏适配 + AI 标签复用与可取消 | 已完成（真机验收通过，已推 `e6a412b`） | `testDebugUnitTest` (54/54)、`lintDebug` (0 errors)、`assembleDebug`、真机实测通过 |
 | **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
 | **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
-| **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 构建验证中（本地未推送） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`)：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)，v0.2-C 全量构建验收中 |
+| **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 已完成（本地未推送，待确认真机安装/发版） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`) / v0.2-C (`655bd4a`) + review 收口：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)、R8 Release **3.38 MB**、`emulator-5554` 冒烟 **0 crash** |
 
 ---
 
