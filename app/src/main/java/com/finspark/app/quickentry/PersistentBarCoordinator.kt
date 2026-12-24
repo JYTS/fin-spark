@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -407,36 +408,60 @@ class PersistentBarCoordinator(
             )
 
             // Action 3: "截屏记" (when Option C ready) OR "识图记" (picker fallback)
-            val thirdAction = if (quickScreenshotReady) {
+            val thirdLabel = if (quickScreenshotReady) "截屏记" else "识图记"
+            val thirdPendingIntent = if (quickScreenshotReady) {
                 val shotIntent = Intent(context, QuickEntryActionReceiver::class.java).apply {
                     action = QuickEntryConstants.ACTION_QUICK_SCREENSHOT
                 }
-                val shotPendingIntent = PendingIntent.getBroadcast(
+                PendingIntent.getBroadcast(
                     context,
                     QuickEntryConstants.REQUEST_CODE_BAR_SCREENSHOT,
                     shotIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-                NotificationCompat.Action.Builder(0, "截屏记", shotPendingIntent).build()
             } else {
                 val pickIntent = Intent(context, QuickRecordOverlayActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra(QuickEntryConstants.EXTRA_START_TAB, QuickEntryConstants.TAB_AI_IMAGE)
                     putExtra(QuickEntryConstants.EXTRA_AUTO_LAUNCH_PICKER, true)
                 }
-                val pickPendingIntent = PendingIntent.getActivity(
+                PendingIntent.getActivity(
                     context,
                     QuickEntryConstants.REQUEST_CODE_BAR_IMAGE_PICK,
                     pickIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
-                NotificationCompat.Action.Builder(0, "识图记", pickPendingIntent).build()
+            }
+            val thirdAction = NotificationCompat.Action.Builder(0, thirdLabel, thirdPendingIntent).build()
+
+            val textOverlayIntent = Intent(context, QuickRecordOverlayActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(QuickEntryConstants.EXTRA_START_TAB, QuickEntryConstants.TAB_AI_TEXT)
+            }
+            val textOverlayPendingIntent = PendingIntent.getActivity(
+                context,
+                QuickEntryConstants.REQUEST_CODE_BAR_TEXT_OVERLAY,
+                textOverlayIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            // Compact RemoteViews so HyperOS shows all 3 buttons directly without requiring expand
+            val compactViews = RemoteViews(context.packageName, R.layout.notification_quick_bar).apply {
+                setTextViewText(R.id.tv_notif_today, "今日 $todayFormatted")
+                setTextViewText(R.id.tv_notif_month, "本月 $monthFormatted · ${summary.todayRecordCount}笔")
+                setTextViewText(R.id.btn_quick_shot, thirdLabel)
+                setOnClickPendingIntent(R.id.btn_quick_text, textOverlayPendingIntent)
+                setOnClickPendingIntent(R.id.btn_quick_manual, manualPendingIntent)
+                setOnClickPendingIntent(R.id.btn_quick_shot, thirdPendingIntent)
             }
 
             return NotificationCompat.Builder(context, CHANNEL_QUICK_BAR)
                 .setSmallIcon(R.drawable.ic_qs_quick_record)
                 .setContentTitle(title)
                 .setContentText(body)
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(compactViews)
+                .setCustomBigContentView(compactViews)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setOngoing(true)

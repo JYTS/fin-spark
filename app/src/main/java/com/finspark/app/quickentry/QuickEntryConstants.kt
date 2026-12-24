@@ -40,4 +40,5 @@ object QuickEntryConstants {
     const val REQUEST_CODE_EVENING_REPLY: Int = 1_900_000_011
     const val REQUEST_CODE_EVENING_OPEN: Int = 1_900_000_012
     const val REQUEST_CODE_TILE_LAUNCH: Int = 1_900_000_013
+    const val REQUEST_CODE_BAR_TEXT_OVERLAY: Int = 1_900_000_014
 }

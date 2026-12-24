@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notif_bar_title">#ECFDF5</color>
+    <color name="notif_bar_subtitle">#8CA39E</color>
+    <color name="notif_bar_chip_bg">#1D2B29</color>
+    <color name="notif_bar_chip_text">#ECFDF5</color>
+    <color name="notif_bar_primary_bg">#2DD4BF</color>
+    <color name="notif_bar_primary_text">#042F2E</color>
+</resources>
