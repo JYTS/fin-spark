@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 1 — **v0.1.0 正式收口（M0–M5 + 后台保活 1+2 档 + 性能优化 + R8 签名 Release + README + 准备公开仓库与发布 Release）**
-- **当前状态**：已完成 M0–M5 全量功能、后台保活两档（实时连接状态监测/自动重连/电池优化豁免/HyperOS 自启动引导/可选静默前台保活服务）、Compose 与 Flow 性能优化（主线程卸载 `flowOn(computeDispatcher)`、`NavHost` 短转场、`StatsViewModel` 提升、`FinSparkMarkdownText` 行内富文本缓存、`StatsBarChart` 移除 `BoxWithConstraints`、`LedgerHomeScreen` 预缓存日期文本），并已开启 R8 混淆与资源压缩配置本地签名 Release 包。
-- **当前分支**：`main`（`54c0e5d` 已提交保活与性能优化，Release 配置与 `README.md` 紧随其后）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **105/105**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 签名 APK 已生成并通过 v2 签名校验）
+- **当前阶段**：Phase 2 — **v0.2.0「零打断记账体验」（方案 A + C）开发与验证收口中**
+- **当前状态**：已完成 v0.1.0 开源发布（https://github.com/JYTS/fin-spark，Release `v0.1.0`）；现已完成 v0.2.0 全部三阶段代码（v0.2-A 融合常驻条 + `RemoteInput` 一句话记 + 原子双向去重与撤销；v0.2-B 透明半屏弹窗 + `ACTION_SEND` 分享截图自动识图 + 方案 C 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒；v0.2-C 快捷记账设置页 + R8 规则 + `0.2.0` 版本号升级）。
+- **当前分支**：`main`（v0.2-A `08ed4ce`、v0.2-B `6122f4a` 已本地提交，v0.2-C 构建验收中，未推送）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **118/118**、`:app:lintDebug` **0 error**，正在执行 v0.2-C 全量 Debug/Release 构建与模拟器冒烟）
 
 ---
 
@@ -25,6 +25,7 @@
 | **M3** | 多模型 AI Profile 管理（默认 + 识图专用 + 思考强度 + 自动拉取 `/models`）与连通性测试 + `OpenAiCompatibleClient` + AI 文字/截图记账 + 预览确认入账卡 + 刘海屏适配 + AI 标签复用与可取消 | 已完成（真机验收通过，已推 `e6a412b`） | `testDebugUnitTest` (54/54)、`lintDebug` (0 errors)、`assembleDebug`、真机实测通过 |
 | **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
 | **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
+| **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 构建验证中（本地未推送） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`)：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)，v0.2-C 全量构建验收中 |
 
 ---
 
@@ -55,3 +56,4 @@
 | 2026-12-23 | M5 白名单扩充与自定义监听 App | 按真机反馈补齐 20+ 家主流银行/信用卡 App、新增「电商与生活服务」组（美团/京东/拼多多/抖音/淘宝/12306/携程/饿了么/滴滴，严格要求支付动词+货币符号且过滤促销/物流/社交通知），并基于 `<queries>` + `InstalledAppScanner` 新增自定义已安装 App 选择器（支持手动输入包名）。 |
 | 2026-12-23 | M5 分级跨源去重与可选自动入账 | 按用户决策修订 `AGENTS.md`：允许显式开启「本地规则高置信 + 非疑似重复」自动入账（默认关、不限金额、强制发带「撤销/修改」通知；AI 兜底/DeepLink/疑似重复仍待确认）；跨源短窗口默认 `10 秒`（可选 `关闭/10/15/30 秒`），窗口内自动合并并用微信/支付宝/美团等更具体的商户与分类补全先到的银行短信记录，`10s~3 分钟` 仍标黄人工核对。 |
 | 2026-12-24 | 后台保活、性能优化与 v0.1.0 开源发布 | 新增后台保活第 1+2 档（实时连接状态/断连重连/电池优化/HyperOS 自启动引导 + 默认关静默前台服务）；完成主线程卸载与 Compose 性能优化（`105/105` 单测全过、Lint `0 error`）；配置本地签名与 R8 Release 包（3.34 MB，v2 签名校验通过），补齐 `README.md`，发布 GitHub Release `v0.1.0` 并转为 Public 仓库。 |
+| 2026-12-25 | v0.2.0 零打断记账体验（方案 A + C） | 经 `/grill-me` 与交互式 UI 预览确认：合并保活与常驻快捷条（共享 `60_001`、`VISIBILITY_SECRET`）；`RemoteInput` 一句话记走 `PendingCaptureRepository` 同把 `mutex` 原子双向去重（单笔非重复直入带撤销回执，疑似重复与 AI 多笔拦截待确认）；新增 `ACTION_SEND` `content://` 分享截图自动识图 + 默认关闭的纯按需 `QuickScreenshotAccessibilityService`（不读屏幕文字、不监听后台、内存单次缓冲不存相册）；控制中心单磁贴 + `setAndAllowWhileIdle` 每晚补记提醒；版本号升至 `0.2.0` (`versionCode = 2`)。 |

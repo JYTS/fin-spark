@@ -137,4 +137,16 @@ object NotificationPermissionHelper {
             runCatching { context.startActivity(buildAppDetailsSettingsIntent(context)) }
         }
     }
+
+    fun openAppDetailsSettings(context: Context) {
+        runCatching { context.startActivity(buildAppDetailsSettingsIntent(context)) }
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        val started = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        if (!started) {
+            runCatching { context.startActivity(buildAppDetailsSettingsIntent(context)) }
+        }
+    }
 }

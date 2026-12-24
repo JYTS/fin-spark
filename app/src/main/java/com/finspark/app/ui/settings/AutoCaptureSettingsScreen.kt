@@ -341,7 +341,7 @@ fun AutoCaptureSettingsScreen(
                 HorizontalDivider(thickness = FinSparkDesign.BorderWidth, color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
                     title = "常驻静默保活通知（可选）",
-                    subtitle = "默认关闭。开启后在通知栏底部挂载无声折叠通知，进一步降低极端情况下被系统杀后台的概率",
+                    subtitle = "默认关闭。开启后在通知栏底部挂载无声折叠通知，降低杀后台概率；若同时开启「快捷记账常驻条」，两者将合并为同一条通知不占双位置",
                     checked = config.enableKeepAliveForegroundService,
                     enabled = config.enabled,
                     onCheckedChange = onToggleKeepAliveService,

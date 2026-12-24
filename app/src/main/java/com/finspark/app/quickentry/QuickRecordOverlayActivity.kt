@@ -96,8 +96,13 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                     }
                 }
 
+                var formInitialized by rememberSaveable { mutableStateOf(false) }
+
                 LaunchedEffect(Unit) {
-                    quickRecordViewModel.openForCreate(LocalDate.now())
+                    if (!formInitialized) {
+                        formInitialized = true
+                        quickRecordViewModel.openForCreate(LocalDate.now())
+                    }
                 }
 
                 LaunchedEffect(requests) {

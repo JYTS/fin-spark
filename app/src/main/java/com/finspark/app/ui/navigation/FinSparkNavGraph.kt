@@ -86,6 +86,8 @@ import com.finspark.app.ui.settings.BackupSettingsRoute
 import com.finspark.app.ui.settings.BackupSettingsViewModel
 import com.finspark.app.ui.settings.CategoryTagManagementScreen
 import com.finspark.app.ui.settings.CategoryTagViewModel
+import com.finspark.app.ui.settings.QuickEntrySettingsRoute
+import com.finspark.app.ui.settings.QuickEntrySettingsViewModel
 import com.finspark.app.ui.settings.SettingsScreen
 import com.finspark.app.ui.stats.StatsScreen
 import com.finspark.app.ui.stats.StatsViewModel
@@ -417,6 +419,9 @@ fun FinSparkAppRoot(
                     onOpenAutoCaptureSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AUTO_CAPTURE)
                     },
+                    onOpenQuickEntrySettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_QUICK_ENTRY)
+                    },
                     pendingCaptureCount = pendingCaptureState.pendingCount,
                 )
             }
@@ -438,6 +443,18 @@ fun FinSparkAppRoot(
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
                     },
+                )
+            }
+
+            composable(FinSparkRoutes.SETTINGS_QUICK_ENTRY) {
+                val quickEntrySettingsViewModel: QuickEntrySettingsViewModel = viewModel(
+                    factory = FinSparkViewModelFactory.Factory,
+                )
+                val quickEntrySettingsState by quickEntrySettingsViewModel.uiState.collectAsStateWithLifecycle()
+                QuickEntrySettingsRoute(
+                    uiState = quickEntrySettingsState,
+                    viewModel = quickEntrySettingsViewModel,
+                    onBack = { navController.popBackStack() },
                 )
             }
 

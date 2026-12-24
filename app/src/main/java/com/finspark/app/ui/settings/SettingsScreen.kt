@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -47,6 +48,7 @@ fun SettingsScreen(
     onOpenBackupSettings: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     onOpenAutoCaptureSettings: () -> Unit = {},
+    onOpenQuickEntrySettings: () -> Unit = {},
     pendingCaptureCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
@@ -116,6 +118,17 @@ fun SettingsScreen(
                         "免 Root 通知监听与 AutoAccounting DeepLink"
                     },
                     onClick = onOpenAutoCaptureSettings,
+                )
+                HorizontalDivider(
+                    thickness = FinSparkDesign.BorderWidth,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(start = 68.dp),
+                )
+                ActiveSettingRow(
+                    icon = Icons.Rounded.Bolt,
+                    title = "快捷记账与通知栏",
+                    subtitle = "常驻快捷条、一句话记、一键截屏识图与每晚提醒",
+                    onClick = onOpenQuickEntrySettings,
                 )
             }
         }

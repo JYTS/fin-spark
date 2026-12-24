@@ -73,6 +73,7 @@ data class AiRecordUiState(
     val textInput: String = "",
     val imageHintInput: String = "",
     val selectedImageUri: Uri? = null,
+    val hasInMemoryImage: Boolean = false,
     val selectedImageThumbnail: ImageBitmap? = null,
     val isLoadingThumbnail: Boolean = false,
     val isParsing: Boolean = false,
@@ -100,6 +101,7 @@ private data class AiRecordLocalState(
     val textInput: String = "",
     val imageHintInput: String = "",
     val selectedImageUri: Uri? = null,
+    val hasInMemoryImage: Boolean = false,
     val selectedImageThumbnail: ImageBitmap? = null,
     val isLoadingThumbnail: Boolean = false,
     val isParsing: Boolean = false,
@@ -155,6 +157,7 @@ class AiRecordViewModel(
             textInput = local.textInput,
             imageHintInput = local.imageHintInput,
             selectedImageUri = local.selectedImageUri,
+            hasInMemoryImage = local.hasInMemoryImage,
             selectedImageThumbnail = local.selectedImageThumbnail,
             isLoadingThumbnail = local.isLoadingThumbnail,
             isParsing = local.isParsing,
@@ -191,12 +194,16 @@ class AiRecordViewModel(
         localState.update { it.copy(imageHintInput = text.take(200), errorMessage = null) }
     }
 
+    private var pendingImageBytes: ByteArray? = null
+
     fun selectScreenshotUri(uri: Uri?) {
         thumbnailJob?.cancel()
+        pendingImageBytes = null
         if (uri == null) {
             localState.update {
                 it.copy(
                     selectedImageUri = null,
+                    hasInMemoryImage = false,
                     selectedImageThumbnail = null,
                     isLoadingThumbnail = false,
                     errorMessage = null,
@@ -208,6 +215,7 @@ class AiRecordViewModel(
             it.copy(
                 inputMode = AiRecordInputMode.IMAGE,
                 selectedImageUri = uri,
+                hasInMemoryImage = false,
                 selectedImageThumbnail = null,
                 isLoadingThumbnail = true,
                 errorMessage = null,
@@ -293,7 +301,8 @@ class AiRecordViewModel(
 
     fun parseScreenshot() {
         val uri = localState.value.selectedImageUri
-        if (uri == null) {
+        val inMemoryBytes = pendingImageBytes
+        if (uri == null && inMemoryBytes == null) {
             localState.update { it.copy(errorMessage = "请先从相册选择一张账单或支付截图") }
             return
         }
@@ -313,7 +322,12 @@ class AiRecordViewModel(
         val optionalHint = localState.value.imageHintInput
         activeParseJob = viewModelScope.launch {
             try {
-                val processed = when (val proc = screenshotProcessor.processUri(uri)) {
+                val proc = if (uri != null) {
+                    screenshotProcessor.processUri(uri)
+                } else {
+                    screenshotProcessor.processBytes(inMemoryBytes!!)
+                }
+                val processed = when (proc) {
                     is ScreenshotProcessResult.Success -> proc.screenshot
                     is ScreenshotProcessResult.Failure -> {
                         if (parseSeq == mySeq) {
@@ -380,10 +394,12 @@ class AiRecordViewModel(
     fun selectAndAutoParseImage(uri: Uri) {
         val mySeq = acquireParsingLock() ?: return
         thumbnailJob?.cancel()
+        pendingImageBytes = null
         localState.update {
             it.copy(
                 inputMode = AiRecordInputMode.IMAGE,
                 selectedImageUri = uri,
+                hasInMemoryImage = false,
                 selectedImageThumbnail = null,
                 isLoadingThumbnail = true,
                 drafts = emptyList(),
@@ -433,10 +449,12 @@ class AiRecordViewModel(
     fun selectAndAutoParseImageBytes(rawBytes: ByteArray) {
         val mySeq = acquireParsingLock() ?: return
         thumbnailJob?.cancel()
+        pendingImageBytes = rawBytes
         localState.update {
             it.copy(
                 inputMode = AiRecordInputMode.IMAGE,
                 selectedImageUri = null,
+                hasInMemoryImage = true,
                 selectedImageThumbnail = null,
                 isLoadingThumbnail = true,
                 drafts = emptyList(),
@@ -544,6 +562,7 @@ class AiRecordViewModel(
                         allExpenses = allExpenses,
                         allIncomes = allIncomes,
                         today = today,
+                        existingTags = allTags,
                     )
                 }
             }
@@ -554,12 +573,26 @@ class AiRecordViewModel(
         parseSeq++
         activeParseJob?.cancel()
         activeParseJob = null
-        localState.update { it.copy(isParsing = false, inlineNotice = "已取消本次 AI 解析") }
+        localState.update {
+            it.copy(
+                isParsing = false,
+                isLoadingThumbnail = false,
+                inlineNotice = "已取消本次 AI 解析",
+            )
+        }
     }
 
     fun clearDrafts() {
         if (localState.value.isCommitting) return
-        localState.update { it.copy(drafts = emptyList(), errorMessage = null, inlineNotice = null) }
+        pendingImageBytes = null
+        localState.update {
+            it.copy(
+                drafts = emptyList(),
+                hasInMemoryImage = false,
+                errorMessage = null,
+                inlineNotice = null,
+            )
+        }
     }
 
     fun updateDraftType(draftKey: String, newType: TransactionType) {
@@ -901,13 +934,14 @@ class AiRecordViewModel(
         allExpenses: List<Category>,
         allIncomes: List<Category>,
         today: LocalDate,
+        existingTags: List<Tag> = allTagsFlow.value,
     ) {
         when (val parsed = aiRecordParser.parse(content, allExpenses, allIncomes, today)) {
             is AiParseResult.Failure -> {
                 localState.update { it.copy(isParsing = false, errorMessage = parsed.userMessage) }
             }
             is AiParseResult.Success -> {
-                val existingTagsByLower = allTagsFlow.value.associateBy { it.name.trim().lowercase() }
+                val existingTagsByLower = existingTags.associateBy { it.name.trim().lowercase() }
                 val editable = parsed.drafts.map { draft ->
                     toEditableDraft(draft, source, rawContent, existingTagsByLower)
                 }

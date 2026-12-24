@@ -105,12 +105,18 @@ class QuickScreenshotAccessibilityService : AccessibilityService() {
                             var softwareBitmap: Bitmap? = null
                             try {
                                 hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, colorSpace)
-                                    ?: return@launch
-                                softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                                    ?: return@launch
-                                val out = ByteArrayOutputStream()
-                                val ok = softwareBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                                if (!ok) null else out.toByteArray()
+                                if (hardwareBitmap == null) {
+                                    null
+                                } else {
+                                    softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                    if (softwareBitmap == null) {
+                                        null
+                                    } else {
+                                        val out = ByteArrayOutputStream()
+                                        val ok = softwareBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                                        if (!ok) null else out.toByteArray()
+                                    }
+                                }
                             } finally {
                                 softwareBitmap?.let { if (!it.isRecycled) it.recycle() }
                                 hardwareBitmap?.let { if (!it.isRecycled) it.recycle() }

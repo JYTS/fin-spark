@@ -498,7 +498,7 @@ private fun AiImageInputPanel(
     onCancel: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (uiState.selectedImageUri == null) {
+        if (uiState.selectedImageUri == null && !uiState.hasInMemoryImage) {
             Surface(
                 shape = RoundedCornerShape(FinSparkDesign.CardCorner),
                 color = MaterialTheme.colorScheme.background,
@@ -650,7 +650,7 @@ private fun AiImageInputPanel(
             } else {
                 Button(
                     onClick = onParse,
-                    enabled = uiState.hasVisionProfile && uiState.selectedImageUri != null,
+                    enabled = uiState.hasVisionProfile && (uiState.selectedImageUri != null || uiState.hasInMemoryImage),
                     shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
                 ) {
                     Icon(
