@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.finspark.app.R
+import com.finspark.app.data.local.prefs.HomeHeroDisplayMode
 import com.finspark.app.domain.calculator.DayLedgerGroup
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
@@ -50,7 +51,7 @@ import com.finspark.app.domain.model.LedgerTransaction
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
-import com.finspark.app.ui.theme.CategoryIconMapper
+import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.finSparkTopBarPadding
@@ -72,6 +73,7 @@ fun LedgerHomeScreen(
     onNextMonth: () -> Unit,
     onAddClick: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
+    onHeroModeChange: (HomeHeroDisplayMode) -> Unit = {},
     pendingCaptureCount: Int = 0,
     onOpenPendingCaptures: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -95,10 +97,15 @@ fun LedgerHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "summary_card") {
-                    MonthSummaryCard(
+                    MonthSummaryHeroCard(
+                        yearMonth = uiState.selectedMonth,
+                        today = uiState.today,
                         totalExpenseCents = uiState.totalExpenseCents,
                         totalIncomeCents = uiState.totalIncomeCents,
                         balanceCents = uiState.balanceCents,
+                        heroSummary = uiState.heroSummary,
+                        heroMode = uiState.heroMode,
+                        onHeroModeChange = onHeroModeChange,
                     )
                 }
 
@@ -196,79 +203,14 @@ private fun MonthHeaderBar(
 }
 
 @Composable
-private fun MonthSummaryCard(
-    totalExpenseCents: Long,
-    totalIncomeCents: Long,
-    balanceCents: Long,
-) {
-    Surface(
-        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                text = "本月支出",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = LedgerCurrency.formatCentsGrouped(totalExpenseCents),
-                style = MaterialTheme.typography.headlineLarge.tabularNums(),
-                color = FinSparkDesign.colors.expense,
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(
-                thickness = FinSparkDesign.BorderWidth,
-                color = MaterialTheme.colorScheme.outlineVariant,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text(
-                        text = "本月收入",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "+${LedgerCurrency.formatCentsGrouped(totalIncomeCents)}",
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        color = FinSparkDesign.colors.income,
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "本月结余",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = LedgerCurrency.formatCentsGrouped(balanceCents),
-                        style = MaterialTheme.typography.titleSmall.tabularNums(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun PendingCapturesBanner(
     count: Int,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
@@ -281,25 +223,25 @@ private fun PendingCapturesBanner(
             Icon(
                 imageVector = Icons.Rounded.NotificationsActive,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(20.dp),
             )
             Text(
                 text = "有 $count 笔自动捕获账单待确认",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = "去核对",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.SemiBold,
             )
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -365,6 +307,7 @@ private fun DayLedgerGroupCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -430,30 +373,13 @@ private fun TransactionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isIncome) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CategoryIconMapper.iconFor(transaction.category.iconKey),
-                contentDescription = transaction.category.name,
-                tint = if (isIncome) {
-                    FinSparkDesign.colors.income
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        CategoryIconBadge(
+            iconKey = transaction.category.iconKey,
+            type = transaction.type,
+            contentDescription = transaction.category.name,
+            size = 38.dp,
+            iconSize = 20.dp,
+        )
 
         Column(
             modifier = Modifier.weight(1f),

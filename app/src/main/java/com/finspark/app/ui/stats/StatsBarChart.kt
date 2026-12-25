@@ -47,41 +47,21 @@ import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsReport
 import com.finspark.app.domain.calculator.StatsViewMode
 import com.finspark.app.domain.model.Category
+import com.finspark.app.ui.theme.CategoryColorPalette
 import com.finspark.app.ui.theme.tabularNums
 
 /**
- * Curated soft mineral financial palette aligned with docs/DESIGN.md Emerald Crisp theme.
- * Avoids harsh saturated primaries while providing clear visual distinction across categories
- * and high warm-vs-cool contrast in Income/Expense dual-bar comparison mode.
+ * Curated Vivid-Soft financial palette aligned with docs/DESIGN.md Plan A theme.
+ * Delegates category colors to CategoryColorPalette so Home donut, category badges,
+ * and Stats charts share one consistent semantic color mapping.
  */
 object StatsChartPalette {
-    private val lightCategoryColors = listOf(
-        Color(0xFF0F766E), // Deep Emerald Teal
-        Color(0xFF3B82A6), // Sea-Mist Slate Blue
-        Color(0xFFD47A3E), // Warm Terracotta Amber
-        Color(0xFF4D8B6F), // Botanical Sage
-        Color(0xFF6D68B8), // Muted Indigo Violet
-        Color(0xFFC95B72), // Soft Rose Clay
-        Color(0xFF2A8B9C), // Deep Turquoise
-        Color(0xFF647D79), // Cool Stone Slate
-    )
-
-    private val darkCategoryColors = listOf(
-        Color(0xFF2DD4BF),
-        Color(0xFF60A8CC),
-        Color(0xFFEE9B62),
-        Color(0xFF6EB895),
-        Color(0xFF9893E0),
-        Color(0xFFE88499),
-        Color(0xFF52B8C9),
-        Color(0xFF90AAA5),
-    )
-
-    fun categoryColor(category: Category, isDark: Boolean): Color {
-        val palette = if (isDark) darkCategoryColors else lightCategoryColors
-        val seed = (category.sortOrder.coerceAtLeast(0) + category.id.toInt().coerceAtLeast(0))
-        return palette[Math.floorMod(seed, palette.size)]
-    }
+    fun categoryColor(category: Category, isDark: Boolean): Color =
+        CategoryColorPalette.styleFor(
+            iconKey = category.iconKey,
+            type = category.type,
+            isDark = isDark,
+        ).accentColor
 
     fun compareIncomeBrush(isDark: Boolean): Brush = Brush.verticalGradient(
         colors = if (isDark) {

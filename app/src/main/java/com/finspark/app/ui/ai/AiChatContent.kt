@@ -388,13 +388,13 @@ private fun AiChatEmptyGuideCard(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -632,8 +632,8 @@ private fun AiMutationProposalCard(
                 val (badgeLabel, badgeBg, badgeFg) = when (card.status) {
                     ProposalCardStatus.PENDING -> Triple(
                         "待审批",
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.onPrimaryContainer,
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     ProposalCardStatus.EXECUTED -> Triple(
                         "已执行",
@@ -647,8 +647,8 @@ private fun AiMutationProposalCard(
                     )
                     ProposalCardStatus.UNDONE -> Triple(
                         "已撤销",
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.onSecondaryContainer,
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Surface(shape = CircleShape, color = badgeBg) {

@@ -1,0 +1,176 @@
+package com.finspark.app.domain.calculator
+
+import com.finspark.app.domain.model.TransactionType
+import java.time.LocalDate
+import java.time.YearMonth
+
+data class HeroCategorySlice(
+    val categoryId: Long?,
+    val name: String,
+    val iconKey: String,
+    val amountCents: Long,
+    val sharePermille: Int,
+)
+
+data class HomeHeroSummary(
+    val expenseTransactionCount: Int = 0,
+    val topCategorySlices: List<HeroCategorySlice> = emptyList(),
+    val dailyExpenseCentsByDay: Map<Int, Long> = emptyMap(),
+    val heatmapLevelByDay: Map<Int, Int> = emptyMap(),
+    val activeExpenseDays: Int = 0,
+    val elapsedDaysInMonth: Int = 0,
+    val dailyAverageExpenseCents: Long = 0L,
+    val peakExpenseDay: Int? = null,
+    val peakExpenseCents: Long = 0L,
+)
+
+/**
+ * Computes monthly Home Hero card data (category donut & calendar heatmap)
+ * using integer Long cents arithmetic only (no floating point currency math).
+ */
+object HomeHeroCalculator {
+    private const val MAX_PRIMARY_SLICES = 4
+
+    fun build(
+        summary: MonthLedgerSummary,
+        today: LocalDate,
+    ): HomeHeroSummary {
+        val month = summary.yearMonth
+        val daysInMonth = month.lengthOfMonth()
+        val currentMonth = YearMonth.from(today)
+
+        val elapsedDays = when {
+            month < currentMonth -> daysInMonth
+            month == currentMonth -> today.dayOfMonth.coerceIn(1, daysInMonth)
+            else -> 0
+        }
+
+        val dailyExpenseCents = LinkedHashMap<Int, Long>(daysInMonth)
+        val categoryTotals = LinkedHashMap<Long, CategoryAccumulator>()
+        var expenseCount = 0
+
+        for (dayGroup in summary.dayGroups) {
+            val dayOfMonth = dayGroup.date.dayOfMonth
+            if (dayGroup.expenseCents > 0L && dayGroup.date.year == month.year && dayGroup.date.monthValue == month.monthValue) {
+                dailyExpenseCents[dayOfMonth] = (dailyExpenseCents[dayOfMonth] ?: 0L) + dayGroup.expenseCents
+            }
+            for (tx in dayGroup.transactions) {
+                if (tx.type == TransactionType.EXPENSE && tx.amountCents > 0L) {
+                    expenseCount += 1
+                    val acc = categoryTotals.getOrPut(tx.category.id) {
+                        CategoryAccumulator(
+                            categoryId = tx.category.id,
+                            name = tx.category.name,
+                            iconKey = tx.category.iconKey,
+                        )
+                    }
+                    acc.amountCents += tx.amountCents
+                }
+            }
+        }
+
+        val totalExpense = summary.totalExpenseCents
+        val topSlices = if (totalExpense <= 0L || categoryTotals.isEmpty()) {
+            emptyList()
+        } else {
+            val sorted = categoryTotals.values.sortedWith(
+                compareByDescending<CategoryAccumulator> { it.amountCents }
+                    .thenBy { it.categoryId },
+            )
+            if (sorted.size <= MAX_PRIMARY_SLICES) {
+                sorted.map { acc ->
+                    HeroCategorySlice(
+                        categoryId = acc.categoryId,
+                        name = acc.name,
+                        iconKey = acc.iconKey,
+                        amountCents = acc.amountCents,
+                        sharePermille = computePermille(acc.amountCents, totalExpense),
+                    )
+                }
+            } else {
+                val primary = sorted.take(MAX_PRIMARY_SLICES)
+                val otherAmount = sorted.drop(MAX_PRIMARY_SLICES).sumOf { it.amountCents }
+                primary.map { acc ->
+                    HeroCategorySlice(
+                        categoryId = acc.categoryId,
+                        name = acc.name,
+                        iconKey = acc.iconKey,
+                        amountCents = acc.amountCents,
+                        sharePermille = computePermille(acc.amountCents, totalExpense),
+                    )
+                } + HeroCategorySlice(
+                    categoryId = null,
+                    name = "其他",
+                    iconKey = "other_expense",
+                    amountCents = otherAmount,
+                    sharePermille = computePermille(otherAmount, totalExpense),
+                )
+            }
+        }
+
+        val activeExpenseDays = dailyExpenseCents.count { (day, amount) ->
+            amount > 0L && (elapsedDays == 0 || day <= elapsedDays || month == currentMonth)
+        }
+        val dailyAverage = if (elapsedDays > 0 && totalExpense > 0L) {
+            totalExpense / elapsedDays
+        } else {
+            0L
+        }
+
+        var peakDay: Int? = null
+        var peakCents = 0L
+        for (day in 1..daysInMonth) {
+            val amt = dailyExpenseCents[day] ?: 0L
+            if (amt > 0L && (amt > peakCents || (amt == peakCents && day > (peakDay ?: 0)))) {
+                peakCents = amt
+                peakDay = day
+            }
+        }
+
+        val heatmapLevels = LinkedHashMap<Int, Int>(daysInMonth)
+        for (day in 1..daysInMonth) {
+            val amt = dailyExpenseCents[day] ?: 0L
+            val isFuture = month > currentMonth || (month == currentMonth && day > today.dayOfMonth)
+            heatmapLevels[day] = when {
+                isFuture || amt <= 0L -> 0
+                activeExpenseDays == 1 -> 2
+                else -> levelForAmount(amt, dailyAverage)
+            }
+        }
+
+        return HomeHeroSummary(
+            expenseTransactionCount = expenseCount,
+            topCategorySlices = topSlices,
+            dailyExpenseCentsByDay = dailyExpenseCents,
+            heatmapLevelByDay = heatmapLevels,
+            activeExpenseDays = activeExpenseDays,
+            elapsedDaysInMonth = elapsedDays,
+            dailyAverageExpenseCents = dailyAverage,
+            peakExpenseDay = peakDay,
+            peakExpenseCents = peakCents,
+        )
+    }
+
+    private fun computePermille(partCents: Long, totalCents: Long): Int {
+        if (totalCents <= 0L || partCents <= 0L) return 0
+        return ((partCents * 1000L + totalCents / 2L) / totalCents).toInt().coerceIn(0, 1000)
+    }
+
+    private fun levelForAmount(amountCents: Long, averageCents: Long): Int {
+        val ref = maxOf(averageCents, 1L)
+        val ratioPercent = (amountCents * 100L) / ref
+        return when {
+            ratioPercent < 65L -> 1
+            ratioPercent < 130L -> 2
+            ratioPercent < 210L -> 3
+            else -> 4
+        }
+    }
+
+    private class CategoryAccumulator(
+        val categoryId: Long,
+        val name: String,
+        val iconKey: String,
+        var amountCents: Long = 0L,
+    )
+}

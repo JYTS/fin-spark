@@ -164,6 +164,18 @@ data class AutoCaptureConfig(
 }
 
 @Serializable
+enum class HomeHeroDisplayMode(val storageValue: String) {
+    DONUT("donut"),
+    HEATMAP("heatmap"),
+    ;
+
+    companion object {
+        fun fromStorageValue(raw: String?): HomeHeroDisplayMode =
+            entries.firstOrNull { it.storageValue == raw } ?: DONUT
+    }
+}
+
+@Serializable
 data class QuickEntryConfig(
     val enableQuickRecordBar: Boolean = false,
     val enableEveningReminder: Boolean = false,
@@ -588,6 +600,21 @@ class EncryptedSettingsStore(
 
     // endregion
 
+    // region Home Hero Display Mode
+
+    fun observeHomeHeroMode(): Flow<HomeHeroDisplayMode> =
+        dataStore.data
+            .map { prefs -> HomeHeroDisplayMode.fromStorageValue(prefs[KEY_HOME_HERO_MODE]) }
+            .flowOn(ioDispatcher)
+
+    suspend fun setHomeHeroMode(mode: HomeHeroDisplayMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HOME_HERO_MODE] = mode.storageValue
+        }
+    }
+
+    // endregion
+
     private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
         val list = config.profiles
         if (list.isEmpty()) return AiProfilesConfig()
@@ -646,6 +673,7 @@ class EncryptedSettingsStore(
         internal val KEY_AUTO_CAPTURE_CONFIG = stringPreferencesKey("auto_capture_config_v1")
         internal val KEY_QUICK_ENTRY_CONFIG = stringPreferencesKey("quick_entry_config_v1")
         internal val KEY_EVENING_REMINDER_LAST_FIRED = stringPreferencesKey("evening_reminder_last_fired_date_v1")
+        internal val KEY_HOME_HERO_MODE = stringPreferencesKey("home_hero_mode_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
         private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }
