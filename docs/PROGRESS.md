@@ -11,7 +11,7 @@
 - **当前阶段**：Phase 2 — **v0.2.0「零打断记账体验」（方案 A + C）开发与验证收口中**
 - **当前状态**：已完成 v0.1.0 开源发布（https://github.com/JYTS/fin-spark，Release `v0.1.0`）；现已完成 v0.2.0 全部三阶段代码（v0.2-A 融合常驻条 + `RemoteInput` 一句话记 + 原子双向去重与撤销；v0.2-B 透明半屏弹窗 + `ACTION_SEND` 分享截图自动识图 + 方案 C 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒；v0.2-C 快捷记账设置页 + R8 规则 + `0.2.0` 版本号升级）。
 - **当前分支**：`feature/ui-contrast-hero`（独立 worktree `D:\gemini-work\fin-spark-ui-contrast-hero`，基于 `main` `ebd774f`，已完成 UI 对比度升级与双态 Hero 卡，`5246577` + `1198419`，未推送/未合并）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **127/127**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，固定 SHA Review `No findings`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **129/129**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，固定 SHA Review `No findings`，API 36 模拟器浅/深色实测 **0 crash**）
 
 ---
 
@@ -26,7 +26,7 @@
 | **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
 | **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
 | **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 已完成（本地未推送，待确认真机安装/发版） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`) / v0.2-C (`655bd4a`) + review 收口：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)、R8 Release **3.38 MB**、`emulator-5554` 冒烟 **0 crash** |
-| **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（本地记忆）+ 中性支出金额色 | 已完成（独立分支 `feature/ui-contrast-hero`，待实机视觉验收与合并） | `5246577` + `1198419`：`testDebugUnitTest` (**127/127**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings` |
+| **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（`<5%` 极小分类自动合并「其他」、统计单柱对齐方案 A）+ 中性支出金额色 | 已完成（独立分支 `feature/ui-contrast-hero`，模拟器验收通过，待合并） | `5246577` + `1198419` + `fed9b8e`：`testDebugUnitTest` (**129/129**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings`、`emulator-5554` 浅/深色验收 **0 crash** |
 
 ---
 
