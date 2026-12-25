@@ -1,6 +1,11 @@
 package com.finspark.app.ui.ai
 
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -124,6 +129,12 @@ class AiRecordViewModel(
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AiRecordLocalState())
+    var textInputState by mutableStateOf("")
+        private set
+    var imageHintInputState by mutableStateOf("")
+        private set
+    val draftAmountStates: SnapshotStateMap<String, String> = mutableStateMapOf()
+    val draftNoteStates: SnapshotStateMap<String, String> = mutableStateMapOf()
     private var activeParseJob: Job? = null
     private var parseSeq: Long = 0L
     private var thumbnailJob: Job? = null
@@ -187,11 +198,15 @@ class AiRecordViewModel(
     }
 
     fun updateTextInput(text: String) {
-        localState.update { it.copy(textInput = text.take(1000), errorMessage = null, inlineNotice = null) }
+        val sanitized = text.take(1000)
+        textInputState = sanitized
+        localState.update { it.copy(textInput = sanitized, errorMessage = null, inlineNotice = null) }
     }
 
     fun updateImageHint(text: String) {
-        localState.update { it.copy(imageHintInput = text.take(200), errorMessage = null) }
+        val sanitized = text.take(200)
+        imageHintInputState = sanitized
+        localState.update { it.copy(imageHintInput = sanitized, errorMessage = null) }
     }
 
     private var pendingImageBytes: ByteArray? = null
@@ -584,6 +599,8 @@ class AiRecordViewModel(
 
     fun clearDrafts() {
         if (localState.value.isCommitting) return
+        draftAmountStates.clear()
+        draftNoteStates.clear()
         localState.update {
             it.copy(
                 drafts = emptyList(),
@@ -628,6 +645,7 @@ class AiRecordViewModel(
                 }
             }
         }.take(12)
+        draftAmountStates[draftKey] = filtered
         updateDraft(draftKey) { it.copy(amountInput = filtered) }
     }
 
@@ -640,7 +658,9 @@ class AiRecordViewModel(
     }
 
     fun updateDraftNote(draftKey: String, note: String) {
-        updateDraft(draftKey) { it.copy(note = note.take(120)) }
+        val sanitized = note.take(120)
+        draftNoteStates[draftKey] = sanitized
+        updateDraft(draftKey) { it.copy(note = sanitized) }
     }
 
     fun toggleDraftTag(draftKey: String, tagId: Long) {
@@ -864,11 +884,15 @@ class AiRecordViewModel(
                         val committedCount = batchResult.transactionIds.size
                         val hadTextSource = batchDrafts.any { it.source == TransactionSource.AI_TEXT }
                         val hadImageSource = batchDrafts.any { it.source == TransactionSource.AI_IMAGE }
+                        if (hadTextSource) textInputState = ""
                         if (hadImageSource) {
                             thumbnailJob?.cancel()
                             thumbnailJob = null
                             pendingImageBytes = null
+                            imageHintInputState = ""
                         }
+                        draftAmountStates.clear()
+                        draftNoteStates.clear()
                         localState.update {
                             it.copy(
                                 isCommitting = false,
@@ -944,6 +968,12 @@ class AiRecordViewModel(
                 val existingTagsByLower = existingTags.associateBy { it.name.trim().lowercase() }
                 val editable = parsed.drafts.map { draft ->
                     toEditableDraft(draft, source, rawContent, existingTagsByLower)
+                }
+                draftAmountStates.clear()
+                draftNoteStates.clear()
+                editable.forEach { d ->
+                    draftAmountStates[d.draftKey] = d.amountInput
+                    draftNoteStates[d.draftKey] = d.note
                 }
                 localState.update {
                     it.copy(

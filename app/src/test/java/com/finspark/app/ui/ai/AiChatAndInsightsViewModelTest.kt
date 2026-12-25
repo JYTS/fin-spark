@@ -629,6 +629,38 @@ class AiChatAndInsightsViewModelTest {
         assertTrue(vm.uiState.value.errorMessage.orEmpty().contains("400"))
     }
 
+    @Test
+    fun textInputComposeStates_updateSynchronouslyBeforeDispatcherAdvances() {
+        val chatVm = AiChatViewModel(
+            aiRepository = aiRepo,
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            ledgerToolExecutor = toolExecutor,
+            aiMutationEngine = mutationEngine,
+            clock = fixedClock,
+            zoneId = zone,
+            computeDispatcher = testDispatcher,
+        )
+        chatVm.updateDraftInput("美团午饭")
+        assertEquals("美团午饭", chatVm.draftInputState)
+        chatVm.updateDraftInput("a".repeat(700))
+        assertEquals(600, chatVm.draftInputState.length)
+
+        val insightsVm = AiInsightsViewModel(
+            transactionRepository = txRepo,
+            aiRepository = aiRepo,
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            spendingPatternAnalyzer = analyzer,
+            reportPromptBuilder = AiReportPromptBuilder(),
+            clock = fixedClock,
+            zoneId = zone,
+            computeDispatcher = testDispatcher,
+        )
+        insightsVm.updateCustomFocus("重点看餐饮")
+        assertEquals("重点看餐饮", insightsVm.customFocusInputState)
+    }
+
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())

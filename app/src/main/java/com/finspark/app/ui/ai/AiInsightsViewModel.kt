@@ -1,5 +1,8 @@
 package com.finspark.app.ui.ai
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finspark.app.ai.client.AiClientResult
@@ -93,6 +96,8 @@ class AiInsightsViewModel(
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AiInsightsLocalState())
+    var customFocusInputState by mutableStateOf("")
+        private set
     private var activeGenJob: Job? = null
     private var genSeq: Long = 0L
 
@@ -164,9 +169,11 @@ class AiInsightsViewModel(
     }
 
     fun updateCustomFocus(value: String) {
+        val sanitized = value.take(AiReportPromptBuilder.MAX_CUSTOM_FOCUS_LENGTH)
+        customFocusInputState = sanitized
         localState.update {
             it.copy(
-                customFocusInput = value.take(AiReportPromptBuilder.MAX_CUSTOM_FOCUS_LENGTH),
+                customFocusInput = sanitized,
                 errorMessage = null,
             )
         }

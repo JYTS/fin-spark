@@ -128,6 +128,11 @@ fun QuickRecordBottomSheet(
     onAiAdoptCategorySuggestion: (String) -> Unit = {},
     onAiCommitDrafts: () -> Unit = {},
     onOpenAiModelSettings: () -> Unit = {},
+    noteInput: String = uiState.note,
+    aiTextInput: String = aiUiState?.textInput.orEmpty(),
+    aiImageHintInput: String = aiUiState?.imageHintInput.orEmpty(),
+    aiDraftAmounts: Map<String, String> = emptyMap(),
+    aiDraftNotes: Map<String, String> = emptyMap(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
@@ -198,6 +203,7 @@ fun QuickRecordBottomSheet(
             if (effectiveTab == QuickRecordEntryTab.MANUAL) {
                 QuickRecordSheetContent(
                     uiState = uiState,
+                    noteInput = noteInput,
                     onSelectType = onSelectType,
                     onSelectCategory = onSelectCategory,
                     onDigit = onDigit,
@@ -215,6 +221,10 @@ fun QuickRecordBottomSheet(
                 AiRecordWorkspaceContent(
                     uiState = aiUiState,
                     inBottomSheet = true,
+                    textInputOverride = aiTextInput,
+                    imageHintOverride = aiImageHintInput,
+                    draftAmountOverrides = aiDraftAmounts,
+                    draftNoteOverrides = aiDraftNotes,
                     onUpdateTextInput = onAiUpdateTextInput,
                     onUpdateImageHint = onAiUpdateImageHint,
                     onSelectScreenshotUri = onAiSelectScreenshotUri,
@@ -262,6 +272,7 @@ fun QuickRecordSheetContent(
     onSave: (keepOpen: Boolean) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    noteInput: String = uiState.note,
 ) {
     val focusManager = LocalFocusManager.current
     var isNoteFocused by remember { mutableStateOf(false) }
@@ -405,7 +416,7 @@ fun QuickRecordSheetContent(
 
                 // Compact note field with full-box tap target via decorationBox
                 BasicTextField(
-                    value = uiState.note,
+                    value = noteInput,
                     onValueChange = onUpdateNote,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodySmall.copy(

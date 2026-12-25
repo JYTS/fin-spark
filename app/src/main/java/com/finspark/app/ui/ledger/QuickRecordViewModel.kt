@@ -1,5 +1,8 @@
 package com.finspark.app.ui.ledger
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finspark.app.data.repository.CategoryRepository
@@ -80,6 +83,8 @@ class QuickRecordViewModel(
     private val formState = MutableStateFlow(
         QuickRecordFormState(selectedDate = currentLocalDate()),
     )
+    var noteInputState by mutableStateOf("")
+        private set
 
     private val expenseCategoriesFlow: StateFlow<List<Category>> =
         categoryRepository.observeActiveByType(TransactionType.EXPENSE)
@@ -133,6 +138,7 @@ class QuickRecordViewModel(
     )
 
     fun openForCreate(defaultDate: LocalDate = currentLocalDate()) {
+        noteInputState = ""
         formState.value = QuickRecordFormState(
             editingTransactionId = null,
             type = TransactionType.EXPENSE,
@@ -150,6 +156,7 @@ class QuickRecordViewModel(
     }
 
     fun openForEdit(transaction: LedgerTransaction) {
+        noteInputState = transaction.note
         formState.value = QuickRecordFormState(
             editingTransactionId = transaction.id,
             type = transaction.type,
@@ -239,7 +246,9 @@ class QuickRecordViewModel(
     }
 
     fun updateNote(note: String) {
-        formState.update { it.copy(note = note.take(120), errorMessage = null) }
+        val sanitized = note.take(120)
+        noteInputState = sanitized
+        formState.update { it.copy(note = sanitized, errorMessage = null) }
     }
 
     fun toggleTag(tagId: Long) {
@@ -362,6 +371,7 @@ class QuickRecordViewModel(
                             } else {
                                 ""
                             }
+                            noteInputState = ""
                             formState.update {
                                 it.copy(
                                     expression = "",

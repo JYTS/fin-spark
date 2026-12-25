@@ -89,6 +89,7 @@ fun AiChatContent(
     onClearFeedback: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    draftInput: String = uiState.draftInput,
 ) {
     val listState = rememberLazyListState()
 
@@ -252,7 +253,7 @@ fun AiChatContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedTextField(
-                value = uiState.draftInput,
+                value = draftInput,
                 onValueChange = onUpdateDraftInput,
                 placeholder = { Text("查账、问趋势，或让 AI 批量改分类/打标签…") },
                 enabled = !uiState.isSending && !uiState.isMutating,
@@ -260,7 +261,7 @@ fun AiChatContent(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
                     onSend = {
-                        if (uiState.hasTextProfile && uiState.draftInput.isNotBlank()) {
+                        if (uiState.hasTextProfile && draftInput.isNotBlank()) {
                             onSendMessage()
                         }
                     },
@@ -287,7 +288,7 @@ fun AiChatContent(
                     }
                 }
             } else {
-                val canSend = uiState.hasTextProfile && !uiState.isMutating && uiState.draftInput.isNotBlank()
+                val canSend = uiState.hasTextProfile && !uiState.isMutating && draftInput.isNotBlank()
                 Surface(
                     shape = CircleShape,
                     color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,

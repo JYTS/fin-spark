@@ -77,10 +77,11 @@ fun AiInsightsContent(
     onCancelGeneration: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    customFocusInput: String = uiState.customFocusInput,
 ) {
     val snapshot = uiState.localSnapshot
     var showFocusEditor by remember(uiState.selectedPeriod) {
-        mutableStateOf(uiState.customFocusInput.isNotBlank())
+        mutableStateOf(customFocusInput.isNotBlank())
     }
 
     Column(
@@ -539,7 +540,7 @@ fun AiInsightsContent(
                     if (showFocusEditor) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
-                                value = uiState.customFocusInput,
+                                value = customFocusInput,
                                 onValueChange = onUpdateCustomFocus,
                                 label = { Text("自定义关注点（可选）") },
                                 placeholder = { Text("例如：重点分析餐饮外卖、给我下月省钱预算建议") },
@@ -582,7 +583,7 @@ fun AiInsightsContent(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                            color = if (showFocusEditor || customFocusInput.isNotBlank()) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
@@ -601,7 +602,7 @@ fun AiInsightsContent(
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = null,
-                                    tint = if (showFocusEditor || uiState.customFocusInput.isNotBlank()) {
+                                    tint = if (showFocusEditor || customFocusInput.isNotBlank()) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -611,7 +612,7 @@ fun AiInsightsContent(
                                 Text(
                                     text = when {
                                         showFocusEditor -> "收起关注点"
-                                        uiState.customFocusInput.isNotBlank() -> "自定义关注点（已填）"
+                                        customFocusInput.isNotBlank() -> "自定义关注点（已填）"
                                         else -> "自定义关注点"
                                     },
                                     style = MaterialTheme.typography.labelMedium,

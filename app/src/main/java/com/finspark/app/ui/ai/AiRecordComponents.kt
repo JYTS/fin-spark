@@ -102,6 +102,10 @@ fun AiRecordWorkspaceContent(
     onCommitDrafts: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    textInputOverride: String = uiState.textInput,
+    imageHintOverride: String = uiState.imageHintInput,
+    draftAmountOverrides: Map<String, String> = emptyMap(),
+    draftNoteOverrides: Map<String, String> = emptyMap(),
 ) {
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -151,7 +155,7 @@ fun AiRecordWorkspaceContent(
             if (!uiState.hasDrafts) {
                 if (uiState.inputMode == AiRecordInputMode.TEXT) {
                     AiTextInputPanel(
-                        textInput = uiState.textInput,
+                        textInput = textInputOverride,
                         isParsing = uiState.isParsing,
                         hasModel = uiState.hasTextProfile,
                         activeModelName = uiState.textProfileName,
@@ -162,6 +166,7 @@ fun AiRecordWorkspaceContent(
                 } else {
                     AiImageInputPanel(
                         uiState = uiState,
+                        imageHint = imageHintOverride,
                         onPickImage = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -218,6 +223,8 @@ fun AiRecordWorkspaceContent(
                         index = idx,
                         totalCount = uiState.drafts.size,
                         draft = draft,
+                        amountInput = draftAmountOverrides[draft.draftKey] ?: draft.amountInput,
+                        noteInput = draftNoteOverrides[draft.draftKey] ?: draft.note,
                         today = uiState.today,
                         categories = categoriesForType,
                         allTags = uiState.allTags,
@@ -491,6 +498,7 @@ private fun AiTextInputPanel(
 @Composable
 private fun AiImageInputPanel(
     uiState: AiRecordUiState,
+    imageHint: String,
     onPickImage: () -> Unit,
     onClearImage: () -> Unit,
     onUpdateHint: (String) -> Unit,
@@ -612,7 +620,7 @@ private fun AiImageInputPanel(
         }
 
         OutlinedTextField(
-            value = uiState.imageHintInput,
+            value = imageHint,
             onValueChange = onUpdateHint,
             label = { Text("补充说明（可选）") },
             placeholder = { Text("例如：只记今天的外卖，忽略退款") },
@@ -672,6 +680,8 @@ private fun AiDraftEditableCard(
     index: Int,
     totalCount: Int,
     draft: EditableAiDraft,
+    amountInput: String,
+    noteInput: String,
     today: LocalDate,
     categories: List<Category>,
     allTags: List<Tag>,
@@ -779,7 +789,7 @@ private fun AiDraftEditableCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = draft.amountInput,
+                    value = amountInput,
                     onValueChange = onUpdateAmount,
                     prefix = { Text("¥") },
                     isError = !isAmountValid,
@@ -942,7 +952,7 @@ private fun AiDraftEditableCard(
 
             // Note field
             OutlinedTextField(
-                value = draft.note,
+                value = noteInput,
                 onValueChange = onUpdateNote,
                 label = { Text("备注") },
                 placeholder = { Text("商户或消费说明") },

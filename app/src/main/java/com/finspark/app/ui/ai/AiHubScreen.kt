@@ -106,6 +106,12 @@ fun AiHubScreen(
     // Shared settings nav
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    chatDraftInput: String = chatUiState.draftInput,
+    recordTextInput: String = recordUiState.textInput,
+    recordImageHintInput: String = recordUiState.imageHintInput,
+    recordDraftAmounts: Map<String, String> = emptyMap(),
+    recordDraftNotes: Map<String, String> = emptyMap(),
+    insightsCustomFocusInput: String = insightsUiState.customFocusInput,
 ) {
     var activeSection by rememberSaveable { mutableStateOf(AiHubSection.CHAT) }
     var showMemoryDialog by remember { mutableStateOf(false) }
@@ -221,6 +227,7 @@ fun AiHubScreen(
                     onUndoLatestExecution = onChatUndoLatest,
                     onClearFeedback = onChatClearFeedback,
                     onOpenAiModelSettings = onOpenAiModelSettings,
+                    draftInput = chatDraftInput,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -320,6 +327,10 @@ fun AiHubScreen(
                             AiRecordWorkspaceContent(
                                 uiState = recordUiState,
                                 inBottomSheet = false,
+                                textInputOverride = recordTextInput,
+                                imageHintOverride = recordImageHintInput,
+                                draftAmountOverrides = recordDraftAmounts,
+                                draftNoteOverrides = recordDraftNotes,
                                 onUpdateTextInput = onUpdateTextInput,
                                 onUpdateImageHint = onUpdateImageHint,
                                 onSelectScreenshotUri = onSelectScreenshotUri,
@@ -354,6 +365,7 @@ fun AiHubScreen(
                     onGenerateReport = onGenerateInsightsReport,
                     onCancelGeneration = onCancelInsightsReport,
                     onOpenAiModelSettings = onOpenAiModelSettings,
+                    customFocusInput = insightsCustomFocusInput,
                     modifier = Modifier.weight(1f),
                 )
             }

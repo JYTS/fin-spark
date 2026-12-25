@@ -153,6 +153,11 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     QuickRecordBottomSheet(
                         uiState = quickState,
+                        noteInput = quickRecordViewModel.noteInputState,
+                        aiTextInput = aiRecordViewModel.textInputState,
+                        aiImageHintInput = aiRecordViewModel.imageHintInputState,
+                        aiDraftAmounts = aiRecordViewModel.draftAmountStates,
+                        aiDraftNotes = aiRecordViewModel.draftNoteStates,
                         onDismiss = { finish() },
                         onSelectType = quickRecordViewModel::selectType,
                         onSelectCategory = quickRecordViewModel::selectCategory,

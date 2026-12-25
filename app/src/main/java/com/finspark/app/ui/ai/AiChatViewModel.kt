@@ -1,5 +1,8 @@
 package com.finspark.app.ui.ai
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.finspark.app.ai.client.AiChatMessage
@@ -97,6 +100,8 @@ class AiChatViewModel(
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AiChatLocalState())
+    var draftInputState by mutableStateOf("")
+        private set
     private var activeSendJob: Job? = null
     private var chatSeq: Long = 0L
 
@@ -155,7 +160,9 @@ class AiChatViewModel(
     )
 
     fun updateDraftInput(value: String) {
-        localState.update { it.copy(draftInput = value.take(600), errorMessage = null) }
+        val sanitized = value.take(600)
+        draftInputState = sanitized
+        localState.update { it.copy(draftInput = sanitized, errorMessage = null) }
     }
 
     fun clearFeedback() {
@@ -178,6 +185,7 @@ class AiChatViewModel(
     }
 
     fun sendQuickPrompt(prompt: String) {
+        draftInputState = prompt
         localState.update { it.copy(draftInput = prompt, errorMessage = null) }
         sendCurrentMessage()
     }
@@ -210,6 +218,7 @@ class AiChatViewModel(
             }
         }
         if (!acquired) return
+        draftInputState = ""
         val mySeq = ++chatSeq
 
         activeSendJob = viewModelScope.launch {

@@ -402,6 +402,12 @@ fun FinSparkAppRoot(
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
                     },
+                    chatDraftInput = aiChatViewModel.draftInputState,
+                    recordTextInput = aiRecordViewModel.textInputState,
+                    recordImageHintInput = aiRecordViewModel.imageHintInputState,
+                    recordDraftAmounts = aiRecordViewModel.draftAmountStates,
+                    recordDraftNotes = aiRecordViewModel.draftNoteStates,
+                    insightsCustomFocusInput = aiInsightsViewModel.customFocusInputState,
                 )
             }
 
@@ -544,6 +550,11 @@ fun FinSparkAppRoot(
         val aiState by aiRecordViewModel.uiState.collectAsStateWithLifecycle()
         QuickRecordBottomSheet(
             uiState = quickState,
+            noteInput = quickRecordViewModel.noteInputState,
+            aiTextInput = aiRecordViewModel.textInputState,
+            aiImageHintInput = aiRecordViewModel.imageHintInputState,
+            aiDraftAmounts = aiRecordViewModel.draftAmountStates,
+            aiDraftNotes = aiRecordViewModel.draftNoteStates,
             onDismiss = { showQuickRecordSheet = false },
             onSelectType = quickRecordViewModel::selectType,
             onSelectCategory = quickRecordViewModel::selectCategory,
