@@ -25,6 +25,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -326,6 +327,66 @@ class StatsCalculatorAndViewModelTest {
         advanceUntilIdle()
         assertEquals(1_800L, vm.uiState.value.report.overview.expenseCents)
         assertEquals(2, vm.uiState.value.report.detailTransactions.size)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun statsViewModel_periodSwitchingNeverEmitsMismatchedStaleTotals() = runTest(testDispatcher) {
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first()
+        val jan10 = LocalDate.of(2026, 1, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val oct12 = LocalDate.of(2026, 10, 12).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val nov15 = LocalDate.of(2026, 11, 15).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec22 = LocalDate.of(2026, 12, 22).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+
+        txRepo.createTransaction(9_000L, TransactionType.EXPENSE, food.id, "一月开销", jan10)
+        txRepo.createTransaction(1_500L, TransactionType.EXPENSE, food.id, "十月开销", oct12)
+        txRepo.createTransaction(2_400L, TransactionType.EXPENSE, food.id, "十一月开销", nov15)
+        txRepo.createTransaction(4_800L, TransactionType.EXPENSE, food.id, "十二月开销", dec22)
+
+        val vm = StatsViewModel(txRepo, categoryRepo, fixedClock, zone, testDispatcher)
+        val emissions = mutableListOf<StatsUiState>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect { emissions += it }
+        }
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isLoaded)
+        assertEquals(4_800L, vm.uiState.value.report.totalExpenseCents)
+        assertEquals(1000, vm.uiState.value.report.overview.momDeltaPermille)
+
+        // Switch MONTH -> YEAR: must never emit stale partial/zero total (7_200L or 0L)
+        emissions.clear()
+        vm.selectMode(StatsPeriodMode.YEAR)
+        advanceUntilIdle()
+        val yearEmissions = emissions.filter { it.report.mode == StatsPeriodMode.YEAR }
+        assertTrue(yearEmissions.isNotEmpty())
+        yearEmissions.forEach { state ->
+            assertEquals(17_700L, state.report.totalExpenseCents)
+        }
+
+        // Switch back to MONTH, then step Dec -> Nov: must never emit missing MoM or stale total
+        vm.selectMode(StatsPeriodMode.MONTH)
+        advanceUntilIdle()
+        emissions.clear()
+        vm.previousPeriod()
+        advanceUntilIdle()
+        val novEmissions = emissions.filter { it.report.periodLabel == "2026年11月" }
+        assertTrue(novEmissions.isNotEmpty())
+        novEmissions.forEach { state ->
+            assertEquals(2_400L, state.report.totalExpenseCents)
+            assertEquals(600, state.report.overview.momDeltaPermille)
+        }
+
+        // Step Nov -> Oct: must never emit 0L
+        emissions.clear()
+        vm.previousPeriod()
+        advanceUntilIdle()
+        val octEmissions = emissions.filter { it.report.periodLabel == "2026年10月" }
+        assertTrue(octEmissions.isNotEmpty())
+        octEmissions.forEach { state ->
+            assertEquals(1_500L, state.report.totalExpenseCents)
+        }
 
         collector.cancel()
     }

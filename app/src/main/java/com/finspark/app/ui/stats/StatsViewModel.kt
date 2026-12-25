@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -76,7 +77,7 @@ class StatsViewModel(
         ),
     )
 
-    private val transactionsFlow = controlState
+    private val keyedTransactionsFlow = controlState
         .map { StatsQueryKey(it.mode, it.selectedWeekStart, it.selectedMonth, it.selectedYear) }
         .distinctUntilChanged()
         .flatMapLatest { key ->
@@ -87,7 +88,7 @@ class StatsViewModel(
                 selectedYear = key.selectedYear,
                 zoneId = zoneId,
             )
-            transactionRepository.observeByRange(start, endExclusive)
+            transactionRepository.observeByRange(start, endExclusive).map { txs -> key to txs }
         }
 
     private val expenseCategoriesFlow = categoryRepository.observeAllByType(TransactionType.EXPENSE)
@@ -95,10 +96,18 @@ class StatsViewModel(
 
     val uiState: StateFlow<StatsUiState> = combine(
         controlState,
-        transactionsFlow,
+        keyedTransactionsFlow,
         expenseCategoriesFlow,
         incomeCategoriesFlow,
-    ) { control, txs, expenseCats, incomeCats ->
+    ) { control, (txKey, txs), expenseCats, incomeCats ->
+        val expectedKey = StatsQueryKey(
+            mode = control.mode,
+            selectedWeekStart = control.selectedWeekStart,
+            selectedMonth = control.selectedMonth,
+            selectedYear = control.selectedYear,
+        )
+        if (txKey != expectedKey) return@combine null
+
         val today = LedgerDateTimeHelper.epochMillisToLocalDate(clock.millis(), zoneId)
         val typeCats = if (control.viewMode == StatsViewMode.INCOME) incomeCats else expenseCats
         val validCatIds = typeCats.mapTo(HashSet()) { it.id }
@@ -151,7 +160,7 @@ class StatsViewModel(
             allCategories = selectableCategories,
             isLoaded = true,
         )
-    }.flowOn(computeDispatcher).stateIn(
+    }.filterNotNull().flowOn(computeDispatcher).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = StatsUiState(
