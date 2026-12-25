@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AiChatMessageEntity::class,
         PendingCaptureEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class FinSparkDatabase : RoomDatabase() {
@@ -73,13 +73,32 @@ abstract class FinSparkDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `categories` ADD COLUMN `isPeriodicFixedDefault` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `transactions` ADD COLUMN `isPeriodicFixed` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    """
+                    UPDATE `categories`
+                    SET `isPeriodicFixedDefault` = 1
+                    WHERE (`type` = 'EXPENSE' AND `name` = '居住')
+                       OR (`type` = 'INCOME' AND `name` = '工资')
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): FinSparkDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 FinSparkDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(PrepopulateCallback())
                 .build()
     }

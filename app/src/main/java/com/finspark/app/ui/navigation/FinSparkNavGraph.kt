@@ -337,6 +337,7 @@ fun FinSparkAppRoot(
                     zoneId = app.container.zoneId,
                     onSelectMode = statsViewModel::selectMode,
                     onSelectViewMode = statsViewModel::selectViewMode,
+                    onSelectScope = statsViewModel::selectScope,
                     onPreviousPeriod = statsViewModel::previousPeriod,
                     onNextPeriod = statsViewModel::nextPeriod,
                     onToggleCategoryFilter = statsViewModel::toggleCategoryFilter,
@@ -567,6 +568,7 @@ fun FinSparkAppRoot(
             onUpdateNote = quickRecordViewModel::updateNote,
             onToggleTag = quickRecordViewModel::toggleTag,
             onCreateTag = quickRecordViewModel::createAndSelectTag,
+            onTogglePeriodicFixed = quickRecordViewModel::togglePeriodicFixed,
             onSave = { keepOpen ->
                 quickRecordViewModel.save(
                     keepOpen = keepOpen,

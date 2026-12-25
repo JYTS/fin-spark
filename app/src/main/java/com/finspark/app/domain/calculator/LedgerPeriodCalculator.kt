@@ -19,6 +19,10 @@ data class MonthLedgerSummary(
     val totalIncomeCents: Long,
     val balanceCents: Long,
     val dayGroups: List<DayLedgerGroup>,
+    val dailyExpenseCents: Long = totalExpenseCents,
+    val fixedExpenseCents: Long = 0L,
+    val fixedIncomeCents: Long = 0L,
+    val fixedTransactions: List<LedgerTransaction> = emptyList(),
 )
 
 object LedgerPeriodCalculator {
@@ -30,9 +34,13 @@ object LedgerPeriodCalculator {
     ): MonthLedgerSummary {
         var totalExpense = 0L
         var totalIncome = 0L
+        var dailyExpense = 0L
+        var fixedExpense = 0L
+        var fixedIncome = 0L
 
         val (startInclusive, endExclusive) = LedgerDateTimeHelper.monthRangeMillis(yearMonth, zoneId)
         val grouped = LinkedHashMap<LocalDate, MutableList<LedgerTransaction>>()
+        val fixedList = mutableListOf<LedgerTransaction>()
         val sorted = transactions
             .filter { it.occurredAt in startInclusive until endExclusive }
             .sortedWith(
@@ -45,8 +53,19 @@ object LedgerPeriodCalculator {
                 TransactionType.EXPENSE -> totalExpense += tx.amountCents
                 TransactionType.INCOME -> totalIncome += tx.amountCents
             }
-            val date = LedgerDateTimeHelper.epochMillisToLocalDate(tx.occurredAt, zoneId)
-            grouped.getOrPut(date) { mutableListOf() }.add(tx)
+            if (tx.isPeriodicFixed) {
+                fixedList.add(tx)
+                when (tx.type) {
+                    TransactionType.EXPENSE -> fixedExpense += tx.amountCents
+                    TransactionType.INCOME -> fixedIncome += tx.amountCents
+                }
+            } else {
+                if (tx.type == TransactionType.EXPENSE) {
+                    dailyExpense += tx.amountCents
+                }
+                val date = LedgerDateTimeHelper.epochMillisToLocalDate(tx.occurredAt, zoneId)
+                grouped.getOrPut(date) { mutableListOf() }.add(tx)
+            }
         }
 
         val dayGroups = grouped.entries
@@ -74,6 +93,10 @@ object LedgerPeriodCalculator {
             totalIncomeCents = totalIncome,
             balanceCents = totalIncome - totalExpense,
             dayGroups = dayGroups,
+            dailyExpenseCents = dailyExpense,
+            fixedExpenseCents = fixedExpense,
+            fixedIncomeCents = fixedIncome,
+            fixedTransactions = fixedList,
         )
     }
 }

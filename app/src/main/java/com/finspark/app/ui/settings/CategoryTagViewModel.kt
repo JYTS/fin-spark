@@ -93,13 +93,21 @@ class CategoryTagViewModel(
     fun createCategory(
         rawName: String,
         iconKey: String,
+        isPeriodicFixedDefault: Boolean,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
     ) {
         val type = controlState.value.selectedType
         viewModelScope.launch {
             try {
-                when (val result = categoryRepository.createCategory(type, rawName, iconKey)) {
+                when (
+                    val result = categoryRepository.createCategory(
+                        type = type,
+                        rawName = rawName,
+                        iconKey = iconKey,
+                        isPeriodicFixedDefault = isPeriodicFixedDefault,
+                    )
+                ) {
                     is CreateCategoryResult.Success -> {
                         onSuccess()
                         setFeedback("已新建分类「${result.category.name}」")
@@ -123,12 +131,20 @@ class CategoryTagViewModel(
         id: Long,
         rawName: String,
         iconKey: String,
+        isPeriodicFixedDefault: Boolean,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
     ) {
         viewModelScope.launch {
             try {
-                when (val result = categoryRepository.renameCategory(id, rawName, iconKey)) {
+                when (
+                    val result = categoryRepository.renameCategory(
+                        id = id,
+                        rawName = rawName,
+                        iconKey = iconKey,
+                        isPeriodicFixedDefault = isPeriodicFixedDefault,
+                    )
+                ) {
                     RenameCategoryResult.Success -> {
                         onSuccess()
                         setFeedback("已更新分类")

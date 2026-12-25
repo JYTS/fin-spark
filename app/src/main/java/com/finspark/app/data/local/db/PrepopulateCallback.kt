@@ -19,8 +19,8 @@ class PrepopulateCallback : RoomDatabase.Callback() {
             for (spec in PresetCategories.ALL) {
                 db.execSQL(
                     """
-                    INSERT OR IGNORE INTO categories (name, type, iconKey, colorArgb, sortOrder, isArchived)
-                    VALUES (?, ?, ?, ?, ?, 0)
+                    INSERT OR IGNORE INTO categories (name, type, iconKey, colorArgb, sortOrder, isArchived, isPeriodicFixedDefault)
+                    VALUES (?, ?, ?, ?, ?, 0, ?)
                     """.trimIndent(),
                     arrayOf<Any>(
                         spec.name,
@@ -28,6 +28,7 @@ class PrepopulateCallback : RoomDatabase.Callback() {
                         spec.iconKey,
                         spec.colorArgb,
                         spec.sortOrder,
+                        if (spec.isPeriodicFixedDefault) 1 else 0,
                     ),
                 )
             }

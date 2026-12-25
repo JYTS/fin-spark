@@ -75,13 +75,13 @@ class CategoryTagViewModelTest {
 
         // Blank name error
         var err: String? = null
-        vm.createCategory("  ", "pets", onSuccess = {}, onError = { err = it })
+        vm.createCategory("  ", "pets", false, onSuccess = {}, onError = { err = it })
         advanceUntilIdle()
         assertEquals("分类名称不能为空", err)
 
         // Create new category "宠物"
         var created = false
-        vm.createCategory("宠物", "pets", onSuccess = { created = true }, onError = {})
+        vm.createCategory("宠物", "pets", false, onSuccess = { created = true }, onError = {})
         advanceUntilIdle()
         assertTrue(created)
         assertEquals(10, vm.uiState.value.expenseActiveCount)
@@ -93,7 +93,7 @@ class CategoryTagViewModelTest {
         assertEquals(9, vm.uiState.value.expenseActiveCount)
         assertEquals(1, vm.uiState.value.archivedCategories.size)
 
-        vm.createCategory("宠物", "pets", onSuccess = {}, onError = {})
+        vm.createCategory("宠物", "pets", false, onSuccess = {}, onError = {})
         advanceUntilIdle()
         assertNotNull(vm.uiState.value.pendingArchivedConflict)
         assertEquals(pet.category.id, vm.uiState.value.pendingArchivedConflict?.id)
@@ -122,20 +122,20 @@ class CategoryTagViewModelTest {
         // Rename category: success, AlreadyExists, ArchivedConflict + dismissArchivedConflict
         val transport = vm.uiState.value.activeCategories[1]
         var renamed = false
-        vm.renameCategory(transport.category.id, "通勤", "transport", onSuccess = { renamed = true }, onError = {})
+        vm.renameCategory(transport.category.id, "通勤", "transport", false, onSuccess = { renamed = true }, onError = {})
         advanceUntilIdle()
         assertTrue(renamed)
         assertTrue(vm.uiState.value.activeCategories.any { it.category.name == "通勤" })
 
         var dupRenameErr: String? = null
-        vm.renameCategory(transport.category.id, "餐饮", "transport", onSuccess = {}, onError = { dupRenameErr = it })
+        vm.renameCategory(transport.category.id, "餐饮", "transport", false, onSuccess = {}, onError = { dupRenameErr = it })
         advanceUntilIdle()
         assertEquals("已存在同名分类「餐饮」", dupRenameErr)
 
         val shopping = vm.uiState.value.activeCategories.first { it.category.name == "购物" }
         vm.archiveCategory(shopping.category.id)
         advanceUntilIdle()
-        vm.renameCategory(transport.category.id, "购物", "transport", onSuccess = {}, onError = {})
+        vm.renameCategory(transport.category.id, "购物", "transport", false, onSuccess = {}, onError = {})
         advanceUntilIdle()
         assertEquals(shopping.category.id, vm.uiState.value.pendingArchivedConflict?.id)
         vm.dismissArchivedConflict()

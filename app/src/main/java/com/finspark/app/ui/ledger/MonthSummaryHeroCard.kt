@@ -78,6 +78,8 @@ fun MonthSummaryHeroCard(
     heroSummary: HomeHeroSummary,
     heroMode: HomeHeroDisplayMode,
     onHeroModeChange: (HomeHeroDisplayMode) -> Unit,
+    dailyExpenseCents: Long = totalExpenseCents,
+    fixedExpenseCents: Long = 0L,
     modifier: Modifier = Modifier,
 ) {
     val topTint = FinSparkDesign.colors.heroTopTint
@@ -130,6 +132,8 @@ fun MonthSummaryHeroCard(
                     when (mode) {
                         HomeHeroDisplayMode.DONUT -> DonutHeroContent(
                             totalExpenseCents = totalExpenseCents,
+                            dailyExpenseCents = dailyExpenseCents,
+                            fixedExpenseCents = fixedExpenseCents,
                             totalIncomeCents = totalIncomeCents,
                             balanceCents = balanceCents,
                             heroSummary = heroSummary,
@@ -138,6 +142,7 @@ fun MonthSummaryHeroCard(
                             yearMonth = yearMonth,
                             today = today,
                             totalExpenseCents = totalExpenseCents,
+                            fixedExpenseCents = fixedExpenseCents,
                             totalIncomeCents = totalIncomeCents,
                             balanceCents = balanceCents,
                             heroSummary = heroSummary,
@@ -222,6 +227,8 @@ private fun HeroModePill(
 @Composable
 private fun DonutHeroContent(
     totalExpenseCents: Long,
+    dailyExpenseCents: Long,
+    fixedExpenseCents: Long,
     totalIncomeCents: Long,
     balanceCents: Long,
     heroSummary: HomeHeroSummary,
@@ -248,6 +255,15 @@ private fun DonutHeroContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (fixedExpenseCents > 0L) {
+                    Text(
+                        text = "日常 ${LedgerCurrency.formatCentsGrouped(dailyExpenseCents)} · 固定 ${LedgerCurrency.formatCentsGrouped(fixedExpenseCents)}",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -452,6 +468,7 @@ private fun HeatmapHeroContent(
     yearMonth: YearMonth,
     today: LocalDate,
     totalExpenseCents: Long,
+    fixedExpenseCents: Long,
     totalIncomeCents: Long,
     balanceCents: Long,
     heroSummary: HomeHeroSummary,
@@ -490,14 +507,25 @@ private fun HeatmapHeroContent(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = LedgerCurrency.formatCentsGrouped(totalExpenseCents),
-                style = MaterialTheme.typography.headlineMedium.tabularNums(),
-                fontWeight = FontWeight.Bold,
-                color = FinSparkDesign.colors.expense,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = LedgerCurrency.formatCentsGrouped(totalExpenseCents),
+                    style = MaterialTheme.typography.headlineMedium.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = FinSparkDesign.colors.expense,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (fixedExpenseCents > 0L) {
+                    Text(
+                        text = "热力不含固定 ${LedgerCurrency.formatCentsGrouped(fixedExpenseCents)}",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Column(horizontalAlignment = Alignment.End) {
                 Surface(
                     shape = CircleShape,

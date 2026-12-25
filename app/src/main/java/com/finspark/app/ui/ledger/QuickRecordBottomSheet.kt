@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.LocalOffer
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,6 +108,7 @@ fun QuickRecordBottomSheet(
     onCreateTag: (String, (String) -> Unit, () -> Unit) -> Unit,
     onSave: (keepOpen: Boolean) -> Unit,
     onDelete: () -> Unit,
+    onTogglePeriodicFixed: () -> Unit = {},
     aiUiState: AiRecordUiState? = null,
     activeEntryTab: QuickRecordEntryTab = QuickRecordEntryTab.MANUAL,
     onSelectEntryTab: (QuickRecordEntryTab) -> Unit = {},
@@ -217,6 +219,7 @@ fun QuickRecordBottomSheet(
                     onCreateTag = onCreateTag,
                     onSave = onSave,
                     onDelete = onDelete,
+                    onTogglePeriodicFixed = onTogglePeriodicFixed,
                 )
             } else if (aiUiState != null) {
                 AiRecordWorkspaceContent(
@@ -274,6 +277,7 @@ fun QuickRecordSheetContent(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     noteInput: String = uiState.note,
+    onTogglePeriodicFixed: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
     var isNoteFocused by remember { mutableStateOf(false) }
@@ -308,14 +312,50 @@ fun QuickRecordSheetContent(
                 )
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = if (uiState.isPeriodicFixed) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        FinSparkDesign.BorderWidth,
+                        if (uiState.isPeriodicFixed) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            focusManager.clearFocus()
+                            onTogglePeriodicFixed()
+                        },
                 ) {
-                    Text(
-                        text = if (uiState.isEditMode) "编辑流水" else "手动键盘",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (uiState.isPeriodicFixed) {
+                            Icon(
+                                imageVector = Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                        Text(
+                            text = if (uiState.isPeriodicFixed) "周期固定" else "日常",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (uiState.isPeriodicFixed) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
             }
 

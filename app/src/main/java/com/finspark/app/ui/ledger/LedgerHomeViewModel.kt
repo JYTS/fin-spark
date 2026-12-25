@@ -10,6 +10,7 @@ import com.finspark.app.domain.calculator.HomeHeroCalculator
 import com.finspark.app.domain.calculator.HomeHeroSummary
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
 import com.finspark.app.domain.calculator.LedgerPeriodCalculator
+import com.finspark.app.domain.model.LedgerTransaction
 import java.time.Clock
 import java.time.LocalDate
 import java.time.YearMonth
@@ -32,6 +33,10 @@ data class LedgerHomeUiState(
     val totalExpenseCents: Long = 0L,
     val totalIncomeCents: Long = 0L,
     val balanceCents: Long = 0L,
+    val dailyExpenseCents: Long = 0L,
+    val fixedExpenseCents: Long = 0L,
+    val fixedIncomeCents: Long = 0L,
+    val fixedTransactions: List<LedgerTransaction> = emptyList(),
     val dayGroups: List<DayLedgerGroup> = emptyList(),
     val heroSummary: HomeHeroSummary = HomeHeroSummary(),
     val heroMode: HomeHeroDisplayMode = HomeHeroDisplayMode.DONUT,
@@ -72,6 +77,10 @@ class LedgerHomeViewModel(
             totalExpenseCents = summary.totalExpenseCents,
             totalIncomeCents = summary.totalIncomeCents,
             balanceCents = summary.balanceCents,
+            dailyExpenseCents = summary.dailyExpenseCents,
+            fixedExpenseCents = summary.fixedExpenseCents,
+            fixedIncomeCents = summary.fixedIncomeCents,
+            fixedTransactions = summary.fixedTransactions,
             dayGroups = summary.dayGroups,
             heroSummary = heroSummary,
             heroMode = heroMode,

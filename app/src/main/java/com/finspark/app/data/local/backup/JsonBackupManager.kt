@@ -26,6 +26,7 @@ data class BackupCategoryDto(
     val colorArgb: Long,
     val sortOrder: Int,
     val isArchived: Boolean = false,
+    val isPeriodicFixedDefault: Boolean = false,
 )
 
 @Serializable
@@ -47,6 +48,7 @@ data class BackupTransactionDto(
     val source: String = TransactionSource.MANUAL.dbValue,
     val rawContent: String? = null,
     val externalId: String? = null,
+    val isPeriodicFixed: Boolean = false,
 )
 
 @Serializable
@@ -125,6 +127,7 @@ class JsonBackupManager(
                         colorArgb = it.colorArgb,
                         sortOrder = it.sortOrder,
                         isArchived = it.isArchived,
+                        isPeriodicFixedDefault = it.isPeriodicFixedDefault,
                     )
                 },
                 tags = backupDao.getAllTags().map {
@@ -143,6 +146,7 @@ class JsonBackupManager(
                         source = it.source,
                         rawContent = if (it.source == TransactionSource.AI_IMAGE.dbValue) null else it.rawContent,
                         externalId = it.externalId,
+                        isPeriodicFixed = it.isPeriodicFixed,
                     )
                 },
                 transactionTags = backupDao.getAllTransactionTags().map {
@@ -250,6 +254,7 @@ class JsonBackupManager(
                 colorArgb = dto.colorArgb,
                 sortOrder = dto.sortOrder,
                 isArchived = dto.isArchived,
+                isPeriodicFixedDefault = dto.isPeriodicFixedDefault,
             )
         }
 
@@ -301,6 +306,7 @@ class JsonBackupManager(
                 source = source.dbValue,
                 rawContent = if (source == TransactionSource.AI_IMAGE) null else dto.rawContent,
                 externalId = normalizedExternalId,
+                isPeriodicFixed = dto.isPeriodicFixed,
             )
         }
 

@@ -69,6 +69,21 @@ object HomeHeroCalculator {
                 }
             }
         }
+        // Donut always reflects 100% of totalExpenseCents including periodic fixed items;
+        // Heatmap remains daily-variable only so day-1 rent never flattens daily intensity.
+        for (tx in summary.fixedTransactions) {
+            if (tx.type == TransactionType.EXPENSE && tx.amountCents > 0L) {
+                expenseCount += 1
+                val acc = categoryTotals.getOrPut(tx.category.id) {
+                    CategoryAccumulator(
+                        categoryId = tx.category.id,
+                        name = tx.category.name,
+                        iconKey = tx.category.iconKey,
+                    )
+                }
+                acc.amountCents += tx.amountCents
+            }
+        }
 
         val totalExpense = summary.totalExpenseCents
         val topSlices = if (totalExpense <= 0L || categoryTotals.isEmpty()) {
@@ -147,11 +162,7 @@ object HomeHeroCalculator {
         val activeExpenseDays = (1..elapsedDays).count { day ->
             (dailyExpenseCents[day] ?: 0L) > 0L
         }
-        val elapsedExpenseTotal = if (month == currentMonth) {
-            (1..elapsedDays).sumOf { day -> dailyExpenseCents[day] ?: 0L }
-        } else {
-            totalExpense
-        }
+        val elapsedExpenseTotal = (1..elapsedDays).sumOf { day -> dailyExpenseCents[day] ?: 0L }
         val dailyAverage = if (elapsedDays > 0 && elapsedExpenseTotal > 0L) {
             elapsedExpenseTotal / elapsedDays
         } else {

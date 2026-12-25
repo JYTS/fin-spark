@@ -52,6 +52,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,6 +98,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.finspark.app.domain.calculator.CategoryBreakdownItem
+import com.finspark.app.domain.calculator.StatsLedgerScope
 import com.finspark.app.domain.calculator.StatsOverviewSummary
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
@@ -135,6 +138,7 @@ fun StatsScreen(
     onClearBucket: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
     modifier: Modifier = Modifier,
+    onSelectScope: (StatsLedgerScope) -> Unit = {},
 ) {
     val report = uiState.report
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -165,7 +169,7 @@ fun StatsScreen(
             .background(MaterialTheme.colorScheme.background)
             .finSparkTopBarPadding(),
     ) {
-        // Top Header + Period Mode (按周 / 按月 / 按年)
+        // Top Header: permanent 支出 | 收入 | 结余
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -178,13 +182,18 @@ fun StatsScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            PeriodModeToggle(
-                mode = report.mode,
-                onSelect = onSelectMode,
+            StatsViewModeToggle(
+                selected = report.viewMode,
+                onSelect = { nextViewMode ->
+                    if (nextViewMode == StatsViewMode.COMPARE) {
+                        isCategoryPickerExpanded = false
+                    }
+                    onSelectViewMode(nextViewMode)
+                },
             )
         }
 
-        // Period switcher + Optional 3-way View Mode (支出 / 收入 / 对比)
+        // Row 2: Period switcher + context-appropriate granularity
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -220,15 +229,30 @@ fun StatsScreen(
                     )
                 }
             }
-            StatsViewModeToggle(
-                selected = report.viewMode,
-                onSelect = { nextViewMode ->
-                    if (nextViewMode == StatsViewMode.COMPARE) {
-                        isCategoryPickerExpanded = false
-                    }
-                    onSelectViewMode(nextViewMode)
-                },
-            )
+            when (report.viewMode) {
+                StatsViewMode.EXPENSE -> PeriodModeToggle(
+                    mode = report.mode,
+                    showWeek = true,
+                    onSelect = onSelectMode,
+                )
+                StatsViewMode.INCOME -> PeriodModeToggle(
+                    mode = report.mode,
+                    showWeek = false,
+                    onSelect = onSelectMode,
+                )
+                StatsViewMode.COMPARE -> Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = "月度双柱",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
         }
 
         // Pinned Multi-Select Category Chips + Expandable All-Categories Panel (never jumps LazyColumn scroll)
@@ -283,6 +307,7 @@ fun StatsScreen(
                     StatsOverviewCard(
                         report = report,
                         isDark = isDark,
+                        onSelectScope = onSelectScope,
                         onClearBucket = onClearBucket,
                     )
                 }
@@ -389,25 +414,31 @@ fun StatsScreen(
 private fun PeriodModeToggle(
     mode: StatsPeriodMode,
     onSelect: (StatsPeriodMode) -> Unit,
+    showWeek: Boolean = true,
 ) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
         Row(modifier = Modifier.padding(3.dp)) {
+            if (showWeek) {
+                SegmentedPill(
+                    label = "周",
+                    selected = mode == StatsPeriodMode.WEEK,
+                    horizontalPadding = 11.dp,
+                    onClick = { onSelect(StatsPeriodMode.WEEK) },
+                )
+            }
             SegmentedPill(
-                label = "按周",
-                selected = mode == StatsPeriodMode.WEEK,
-                onClick = { onSelect(StatsPeriodMode.WEEK) },
-            )
-            SegmentedPill(
-                label = "按月",
+                label = "月",
                 selected = mode == StatsPeriodMode.MONTH,
+                horizontalPadding = 11.dp,
                 onClick = { onSelect(StatsPeriodMode.MONTH) },
             )
             SegmentedPill(
-                label = "按年",
+                label = "年",
                 selected = mode == StatsPeriodMode.YEAR,
+                horizontalPadding = 11.dp,
                 onClick = { onSelect(StatsPeriodMode.YEAR) },
             )
         }
@@ -438,7 +469,7 @@ private fun StatsViewModeToggle(
                 onClick = { onSelect(StatsViewMode.INCOME) },
             )
             SegmentedPill(
-                label = "对比",
+                label = "结余",
                 selected = selected == StatsViewMode.COMPARE,
                 activeTextColor = MaterialTheme.colorScheme.primary,
                 horizontalPadding = 11.dp,
@@ -697,11 +728,13 @@ private fun AllCategoriesMultiSelectPanel(
 private fun StatsOverviewCard(
     report: StatsReport,
     isDark: Boolean,
+    onSelectScope: (StatsLedgerScope) -> Unit,
     onClearBucket: () -> Unit,
 ) {
     val overview: StatsOverviewSummary = report.overview
     val isCompare = report.viewMode == StatsViewMode.COMPARE
     val isIncome = report.viewMode == StatsViewMode.INCOME
+    var scopeMenuExpanded by remember { mutableStateOf(false) }
     val borderColor = if (overview.isBucketFocused) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -780,6 +813,75 @@ private fun StatsOverviewCard(
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(12.dp),
                             )
+                        }
+                    }
+                } else if (!isCompare) {
+                    val options = if (report.mode == StatsPeriodMode.WEEK) {
+                        listOf(StatsLedgerScope.ALL, StatsLedgerScope.DAILY)
+                    } else {
+                        StatsLedgerScope.entries
+                    }
+                    val accentColor = if (isIncome) FinSparkDesign.colors.income else MaterialTheme.colorScheme.primary
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { scopeMenuExpanded = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = report.scope.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentColor,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = "切换统计口径",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = scopeMenuExpanded,
+                            onDismissRequest = { scopeMenuExpanded = false },
+                        ) {
+                            options.forEach { option ->
+                                val selected = option == report.scope
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = option.shortLabel,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = accentColor,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onClick = {
+                                        scopeMenuExpanded = false
+                                        onSelectScope(option)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1837,7 +1939,13 @@ private fun StatsFullscreenChartDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PeriodModeToggle(mode = report.mode, onSelect = onSelectMode)
+                    if (report.viewMode != StatsViewMode.COMPARE) {
+                        PeriodModeToggle(
+                            mode = report.mode,
+                            showWeek = report.viewMode == StatsViewMode.EXPENSE,
+                            onSelect = onSelectMode,
+                        )
+                    }
                     StatsViewModeToggle(selected = report.viewMode, onSelect = onSelectViewMode)
                     Surface(
                         shape = CircleShape,

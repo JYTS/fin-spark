@@ -1,6 +1,7 @@
 package com.finspark.app.ui.ledger
 
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,7 +25,10 @@ import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +38,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +73,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val MONTH_DAY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd")
 
 @Composable
 fun LedgerHomeScreen(
@@ -78,6 +88,8 @@ fun LedgerHomeScreen(
     onOpenPendingCaptures: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var isFixedExpanded by rememberSaveable { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -101,6 +113,8 @@ fun LedgerHomeScreen(
                         yearMonth = uiState.selectedMonth,
                         today = uiState.today,
                         totalExpenseCents = uiState.totalExpenseCents,
+                        dailyExpenseCents = uiState.dailyExpenseCents,
+                        fixedExpenseCents = uiState.fixedExpenseCents,
                         totalIncomeCents = uiState.totalIncomeCents,
                         balanceCents = uiState.balanceCents,
                         heroSummary = uiState.heroSummary,
@@ -118,7 +132,21 @@ fun LedgerHomeScreen(
                     }
                 }
 
-                if (uiState.isLoaded && uiState.dayGroups.isEmpty()) {
+                if (uiState.fixedTransactions.isNotEmpty()) {
+                    item(key = "monthly_fixed_card") {
+                        MonthlyFixedTransactionsCard(
+                            transactions = uiState.fixedTransactions,
+                            fixedExpenseCents = uiState.fixedExpenseCents,
+                            fixedIncomeCents = uiState.fixedIncomeCents,
+                            expanded = isFixedExpanded,
+                            zoneId = zoneId,
+                            onToggleExpand = { isFixedExpanded = !isFixedExpanded },
+                            onTransactionClick = onTransactionClick,
+                        )
+                    }
+                }
+
+                if (uiState.isLoaded && uiState.dayGroups.isEmpty() && uiState.fixedTransactions.isEmpty()) {
                     item(key = "empty_state") {
                         EmptyMonthCard()
                     }
@@ -263,7 +291,9 @@ private fun EmptyMonthCard() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
+            var isFixedExpanded by rememberSaveable { mutableStateOf(false) }
+
+    Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
@@ -348,16 +378,136 @@ private fun DayLedgerGroupCard(
 }
 
 @Composable
+private fun MonthlyFixedTransactionsCard(
+    transactions: List<LedgerTransaction>,
+    fixedExpenseCents: Long,
+    fixedIncomeCents: Long,
+    expanded: Boolean,
+    zoneId: ZoneId,
+    onToggleExpand: () -> Unit,
+    onTransactionClick: (LedgerTransaction) -> Unit,
+) {
+    val subtotal = remember(fixedExpenseCents, fixedIncomeCents) {
+        buildList {
+            if (fixedIncomeCents > 0L) add("收 +${LedgerCurrency.formatCentsGrouped(fixedIncomeCents)}")
+            if (fixedExpenseCents > 0L) add("支 ${LedgerCurrency.formatCentsGrouped(fixedExpenseCents)}")
+        }.joinToString(" · ")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "固定",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "本月固定 (${transactions.size})",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (subtotal.isNotEmpty()) {
+                        Text(
+                            text = subtotal,
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "收起固定收支" else "展开固定收支",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = FinSparkDesign.BorderWidth,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    transactions.forEachIndexed { index, tx ->
+                        TransactionRow(
+                            transaction = tx,
+                            zoneId = zoneId,
+                            showMonthDay = true,
+                            onClick = { onTransactionClick(tx) },
+                        )
+                        if (index < transactions.lastIndex) {
+                            HorizontalDivider(
+                                thickness = FinSparkDesign.BorderWidth,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                modifier = Modifier.padding(start = 66.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TransactionRow(
     transaction: LedgerTransaction,
     zoneId: ZoneId,
     onClick: () -> Unit,
+    showMonthDay: Boolean = false,
 ) {
     val isIncome = transaction.type == TransactionType.INCOME
-    val timeText = androidx.compose.runtime.remember(transaction.occurredAt, zoneId) {
+    val timeText = androidx.compose.runtime.remember(transaction.occurredAt, zoneId, showMonthDay) {
+        val formatter = if (showMonthDay) MONTH_DAY_FORMATTER else TIME_FORMATTER
         Instant.ofEpochMilli(transaction.occurredAt)
             .atZone(zoneId)
-            .format(TIME_FORMATTER)
+            .format(formatter)
     }
     val subtitle = if (transaction.note.isNotBlank()) {
         "${transaction.note} · $timeText"

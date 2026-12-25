@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.TransactionRepository
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.calculator.StatsLedgerScope
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsReport
@@ -47,6 +48,7 @@ private data class StatsQueryKey(
 private data class StatsControlState(
     val mode: StatsPeriodMode = StatsPeriodMode.MONTH,
     val viewMode: StatsViewMode = StatsViewMode.EXPENSE,
+    val scope: StatsLedgerScope = StatsLedgerScope.ALL,
     val selectedWeekStart: LocalDate,
     val selectedMonth: YearMonth,
     val selectedYear: Int,
@@ -129,6 +131,7 @@ class StatsViewModel(
             zoneId = zoneId,
             today = today,
             categoryNameById = typeCats.associate { it.id to it.name },
+            scope = control.scope,
         )
 
         // All selectable categories: active categories + any archived category present in this period's transactions
@@ -182,31 +185,40 @@ class StatsViewModel(
 
     fun selectMode(mode: StatsPeriodMode) {
         controlState.update { state ->
-            if (state.mode == mode) {
-                state
-            } else {
-                val syncedYear = when (mode) {
-                    StatsPeriodMode.YEAR -> when (state.mode) {
-                        StatsPeriodMode.WEEK -> state.selectedWeekStart.year
-                        StatsPeriodMode.MONTH -> state.selectedMonth.year
-                        StatsPeriodMode.YEAR -> state.selectedYear
+            when {
+                state.mode == mode -> state
+                state.viewMode == StatsViewMode.COMPARE -> state
+                mode == StatsPeriodMode.WEEK && state.viewMode != StatsViewMode.EXPENSE -> state
+                else -> {
+                    val syncedYear = when (mode) {
+                        StatsPeriodMode.YEAR -> when (state.mode) {
+                            StatsPeriodMode.WEEK -> state.selectedWeekStart.year
+                            StatsPeriodMode.MONTH -> state.selectedMonth.year
+                            StatsPeriodMode.YEAR -> state.selectedYear
+                        }
+                        else -> state.selectedYear
                     }
-                    else -> state.selectedYear
+                    val syncedMonth = when {
+                        mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.WEEK ->
+                            YearMonth.from(state.selectedWeekStart)
+                        mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.YEAR &&
+                            state.selectedMonth.year != state.selectedYear ->
+                            YearMonth.of(state.selectedYear, state.selectedMonth.monthValue)
+                        else -> state.selectedMonth
+                    }
+                    val nextScope = if (mode == StatsPeriodMode.WEEK && state.scope == StatsLedgerScope.FIXED) {
+                        StatsLedgerScope.ALL
+                    } else {
+                        state.scope
+                    }
+                    state.copy(
+                        mode = mode,
+                        scope = nextScope,
+                        selectedMonth = syncedMonth,
+                        selectedYear = syncedYear,
+                        selectedBucketIndex = null,
+                    )
                 }
-                val syncedMonth = when {
-                    mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.WEEK ->
-                        YearMonth.from(state.selectedWeekStart)
-                    mode == StatsPeriodMode.MONTH && state.mode == StatsPeriodMode.YEAR &&
-                        state.selectedMonth.year != state.selectedYear ->
-                        YearMonth.of(state.selectedYear, state.selectedMonth.monthValue)
-                    else -> state.selectedMonth
-                }
-                state.copy(
-                    mode = mode,
-                    selectedMonth = syncedMonth,
-                    selectedYear = syncedYear,
-                    selectedBucketIndex = null,
-                )
             }
         }
     }
@@ -216,12 +228,60 @@ class StatsViewModel(
             if (state.viewMode == viewMode) {
                 state
             } else {
-                state.copy(
-                    viewMode = viewMode,
-                    selectedCategoryIds = emptySet(),
-                    selectedBucketIndex = null,
-                )
+                when (viewMode) {
+                    StatsViewMode.COMPARE -> {
+                        val syncedYear = when (state.mode) {
+                            StatsPeriodMode.WEEK -> state.selectedWeekStart.year
+                            StatsPeriodMode.MONTH -> state.selectedMonth.year
+                            StatsPeriodMode.YEAR -> state.selectedYear
+                        }
+                        state.copy(
+                            viewMode = viewMode,
+                            mode = StatsPeriodMode.YEAR,
+                            scope = StatsLedgerScope.ALL,
+                            selectedYear = syncedYear,
+                            selectedCategoryIds = emptySet(),
+                            selectedBucketIndex = null,
+                        )
+                    }
+                    StatsViewMode.INCOME -> {
+                        val syncedMode = if (state.mode == StatsPeriodMode.WEEK) {
+                            StatsPeriodMode.MONTH
+                        } else {
+                            state.mode
+                        }
+                        val syncedMonth = if (state.mode == StatsPeriodMode.WEEK) {
+                            YearMonth.from(state.selectedWeekStart)
+                        } else {
+                            state.selectedMonth
+                        }
+                        state.copy(
+                            viewMode = viewMode,
+                            mode = syncedMode,
+                            selectedMonth = syncedMonth,
+                            selectedCategoryIds = emptySet(),
+                            selectedBucketIndex = null,
+                        )
+                    }
+                    StatsViewMode.EXPENSE -> state.copy(
+                        viewMode = viewMode,
+                        selectedCategoryIds = emptySet(),
+                        selectedBucketIndex = null,
+                    )
+                }
             }
+        }
+    }
+
+    fun selectScope(scope: StatsLedgerScope) {
+        controlState.update { state ->
+            if (state.viewMode == StatsViewMode.COMPARE) return@update state
+            val effective = if (state.mode == StatsPeriodMode.WEEK && scope == StatsLedgerScope.FIXED) {
+                StatsLedgerScope.ALL
+            } else {
+                scope
+            }
+            if (state.scope == effective) state else state.copy(scope = effective, selectedBucketIndex = null)
         }
     }
 

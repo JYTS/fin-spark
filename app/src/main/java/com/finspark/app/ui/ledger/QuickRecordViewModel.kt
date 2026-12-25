@@ -47,6 +47,7 @@ data class QuickRecordUiState(
     val note: String = "",
     val allTags: List<Tag> = emptyList(),
     val selectedTagIds: Set<Long> = emptySet(),
+    val isPeriodicFixed: Boolean = false,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val inlineNotice: String? = null,
@@ -64,6 +65,7 @@ private data class QuickRecordFormState(
     val originalOccurredAt: Long? = null,
     val note: String = "",
     val selectedTagIds: Set<Long> = emptySet(),
+    val periodicFixedOverride: Boolean? = null,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val inlineNotice: String? = null,
@@ -110,6 +112,9 @@ class QuickRecordViewModel(
         }
         val displayCategories = buildDisplayCategories(form, activeCategories)
         val effectiveCategoryId = resolveCategoryId(form, displayCategories)
+        val effectiveCategory = displayCategories.firstOrNull { it.id == effectiveCategoryId }
+        val effectiveIsPeriodicFixed = form.periodicFixedOverride
+            ?: (effectiveCategory?.isPeriodicFixedDefault == true)
 
         QuickRecordUiState(
             editingTransactionId = form.editingTransactionId,
@@ -124,6 +129,7 @@ class QuickRecordViewModel(
             note = form.note,
             allTags = allTags,
             selectedTagIds = form.selectedTagIds,
+            isPeriodicFixed = effectiveIsPeriodicFixed,
             isSaving = form.isSaving,
             errorMessage = form.errorMessage,
             inlineNotice = form.inlineNotice,
@@ -149,6 +155,7 @@ class QuickRecordViewModel(
             originalOccurredAt = null,
             note = "",
             selectedTagIds = emptySet(),
+            periodicFixedOverride = null,
             isSaving = false,
             errorMessage = null,
             inlineNotice = null,
@@ -167,6 +174,7 @@ class QuickRecordViewModel(
             originalOccurredAt = transaction.occurredAt,
             note = transaction.note,
             selectedTagIds = transaction.tags.map { it.id }.toSet(),
+            periodicFixedOverride = transaction.isPeriodicFixed,
             isSaving = false,
             errorMessage = null,
             inlineNotice = null,
@@ -179,6 +187,7 @@ class QuickRecordViewModel(
             it.copy(
                 type = type,
                 selectedCategoryId = null,
+                periodicFixedOverride = if (it.editingTransactionId == null) null else it.periodicFixedOverride,
                 errorMessage = null,
                 inlineNotice = null,
             )
@@ -189,9 +198,15 @@ class QuickRecordViewModel(
         formState.update {
             it.copy(
                 selectedCategoryId = categoryId,
+                periodicFixedOverride = if (it.editingTransactionId == null) null else it.periodicFixedOverride,
                 errorMessage = null,
             )
         }
+    }
+
+    fun togglePeriodicFixed() {
+        val nextValue = !uiState.value.isPeriodicFixed
+        formState.update { it.copy(periodicFixedOverride = nextValue) }
     }
 
     fun onDigit(digit: Char) {
@@ -340,7 +355,10 @@ class QuickRecordViewModel(
                     zoneId = zoneId,
                 )
                 val savedMonth = LedgerDateTimeHelper.epochMillisToYearMonth(occurredAt, zoneId)
-                val selectedCategoryName = displayCategories.firstOrNull { it.id == categoryId }?.name.orEmpty()
+                val selectedCategory = displayCategories.firstOrNull { it.id == categoryId }
+                val selectedCategoryName = selectedCategory?.name.orEmpty()
+                val effectiveIsPeriodicFixed = form.periodicFixedOverride
+                    ?: (selectedCategory?.isPeriodicFixedDefault == true)
 
                 val result = if (form.editingTransactionId == null) {
                     transactionRepository.createTransaction(
@@ -350,6 +368,7 @@ class QuickRecordViewModel(
                         note = form.note,
                         occurredAt = occurredAt,
                         tagIds = form.selectedTagIds,
+                        isPeriodicFixed = effectiveIsPeriodicFixed,
                     )
                 } else {
                     transactionRepository.updateTransaction(
@@ -360,6 +379,7 @@ class QuickRecordViewModel(
                         note = form.note,
                         occurredAt = occurredAt,
                         tagIds = form.selectedTagIds,
+                        isPeriodicFixed = effectiveIsPeriodicFixed,
                     )
                 }
 

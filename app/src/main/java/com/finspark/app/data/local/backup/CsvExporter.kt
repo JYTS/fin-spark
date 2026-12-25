@@ -29,7 +29,7 @@ class CsvExporter(
         val rows = backupDao.getAllTransactionsWithDetails().map { it.toDomain() }
         val sb = StringBuilder()
         sb.append(UTF8_BOM)
-        sb.append("日期,时间,类型,分类,金额(元),币种,标签,备注,来源\r\n")
+        sb.append("日期,时间,类型,分类,金额(元),币种,标签,备注,来源,周期固定\r\n")
 
         for (tx in rows) {
             val zoned = Instant.ofEpochMilli(tx.occurredAt).atZone(zoneId)
@@ -49,6 +49,7 @@ class CsvExporter(
                 tagsText,
                 tx.note,
                 tx.source.dbValue,
+                if (tx.isPeriodicFixed) "是" else "否",
             )
             sb.append(fields.joinToString(",") { escapeCsvField(it) })
             sb.append("\r\n")

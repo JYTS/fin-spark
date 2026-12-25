@@ -81,6 +81,7 @@ class CategoryRepository(
         rawName: String,
         iconKey: String,
         colorArgb: Long = DEFAULT_CATEGORY_COLOR_ARGB,
+        isPeriodicFixedDefault: Boolean = false,
     ): CreateCategoryResult {
         val name = rawName.trim()
         if (name.isEmpty()) return CreateCategoryResult.BlankName
@@ -103,6 +104,7 @@ class CategoryRepository(
                 colorArgb = colorArgb,
                 sortOrder = nextOrder,
                 isArchived = false,
+                isPeriodicFixedDefault = isPeriodicFixedDefault,
             )
             val id = categoryDao.insert(entity)
             CreateCategoryResult.Success(entity.copy(id = id).toDomain())
@@ -113,6 +115,7 @@ class CategoryRepository(
         id: Long,
         rawName: String,
         iconKey: String? = null,
+        isPeriodicFixedDefault: Boolean? = null,
     ): RenameCategoryResult {
         val name = rawName.trim()
         if (name.isEmpty()) return RenameCategoryResult.BlankName
@@ -132,6 +135,7 @@ class CategoryRepository(
                 current.copy(
                     name = name,
                     iconKey = iconKey ?: current.iconKey,
+                    isPeriodicFixedDefault = isPeriodicFixedDefault ?: current.isPeriodicFixedDefault,
                 ),
             )
             RenameCategoryResult.Success
@@ -189,4 +193,5 @@ internal fun CategoryEntity.toDomain(): Category = Category(
     colorArgb = colorArgb,
     sortOrder = sortOrder,
     isArchived = isArchived,
+    isPeriodicFixedDefault = isPeriodicFixedDefault,
 )

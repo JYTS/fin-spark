@@ -123,7 +123,7 @@ class PendingCaptureRepositoryAndMigrationTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, FinSparkDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(FinSparkDatabase.MIGRATION_1_2)
+            .addMigrations(FinSparkDatabase.MIGRATION_1_2, FinSparkDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {

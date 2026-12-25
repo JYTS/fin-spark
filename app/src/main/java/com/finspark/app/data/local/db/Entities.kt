@@ -23,6 +23,7 @@ data class CategoryEntity(
     val colorArgb: Long,
     val sortOrder: Int,
     val isArchived: Boolean = false,
+    val isPeriodicFixedDefault: Boolean = false,
 )
 
 @Entity(
@@ -55,6 +56,7 @@ data class TransactionEntity(
     val source: String,
     val rawContent: String? = null,
     val externalId: String? = null,
+    val isPeriodicFixed: Boolean = false,
 )
 
 @Entity(

@@ -22,6 +22,12 @@ enum class StatsViewMode {
     COMPARE,
 }
 
+enum class StatsLedgerScope(val shortLabel: String) {
+    ALL("全部"),
+    DAILY("仅日常"),
+    FIXED("仅固定"),
+}
+
 data class StatsBucketSpec(
     val index: Int,
     val shortLabel: String,
@@ -79,6 +85,7 @@ data class StatsAxisScale(
 data class StatsReport(
     val mode: StatsPeriodMode,
     val viewMode: StatsViewMode,
+    val scope: StatsLedgerScope = StatsLedgerScope.ALL,
     val selectedWeekStart: LocalDate,
     val selectedMonth: YearMonth,
     val selectedYear: Int,
@@ -355,6 +362,7 @@ object StatsPeriodCalculator {
         zoneId: ZoneId,
         today: LocalDate,
         categoryNameById: Map<Long, String> = emptyMap(),
+        scope: StatsLedgerScope = StatsLedgerScope.ALL,
     ): StatsReport {
         val normalizedWeekStart = weekStartMonday(selectedWeekStart)
         val (currentStart, currentEndExclusive) = periodRangeMillis(
@@ -363,14 +371,22 @@ object StatsPeriodCalculator {
         val (prevStart, prevEndExclusive) = previousPeriodRangeMillis(
             mode, normalizedWeekStart, selectedMonth, selectedYear, zoneId,
         )
+        val effectiveScope = when {
+            viewMode == StatsViewMode.COMPARE -> StatsLedgerScope.ALL
+            mode == StatsPeriodMode.WEEK && scope == StatsLedgerScope.FIXED -> StatsLedgerScope.ALL
+            else -> scope
+        }
 
         val currentInRange = transactions
             .filter { it.occurredAt in currentStart until currentEndExclusive }
+            .filter { matchesScope(it, effectiveScope) }
             .sortedWith(
                 compareByDescending<LedgerTransaction> { it.occurredAt }
                     .thenByDescending { it.id },
             )
-        val prevInRange = transactions.filter { it.occurredAt in prevStart until prevEndExclusive }
+        val prevInRange = transactions
+            .filter { it.occurredAt in prevStart until prevEndExclusive }
+            .filter { matchesScope(it, effectiveScope) }
 
         var totalExpense = 0L
         var totalIncome = 0L
@@ -527,6 +543,7 @@ object StatsPeriodCalculator {
 
         val overview = buildOverviewSummary(
             viewMode = viewMode,
+            scope = effectiveScope,
             activeType = activeType,
             shortPeriodName = shortPeriodName,
             prevPeriodName = prevPeriodName,
@@ -557,6 +574,7 @@ object StatsPeriodCalculator {
         return StatsReport(
             mode = mode,
             viewMode = viewMode,
+            scope = effectiveScope,
             selectedWeekStart = normalizedWeekStart,
             selectedMonth = selectedMonth,
             selectedYear = selectedYear,
@@ -575,8 +593,15 @@ object StatsPeriodCalculator {
         )
     }
 
+    private fun matchesScope(tx: LedgerTransaction, scope: StatsLedgerScope): Boolean = when (scope) {
+        StatsLedgerScope.ALL -> true
+        StatsLedgerScope.DAILY -> !tx.isPeriodicFixed
+        StatsLedgerScope.FIXED -> tx.isPeriodicFixed
+    }
+
     private fun buildOverviewSummary(
         viewMode: StatsViewMode,
+        scope: StatsLedgerScope,
         activeType: TransactionType,
         shortPeriodName: String,
         prevPeriodName: String,
@@ -658,10 +683,20 @@ object StatsPeriodCalculator {
             else -> " · 已选${selectedCategoryIds.size}分类"
         }
         val title = if (focusedBucket != null) {
-            "${focusedBucket.fullLabel}$catSuffix$typeLabel"
+            val scopeTag = when (scope) {
+                StatsLedgerScope.ALL -> ""
+                StatsLedgerScope.DAILY -> "日常"
+                StatsLedgerScope.FIXED -> "固定"
+            }
+            "${focusedBucket.fullLabel}$catSuffix$scopeTag$typeLabel"
         } else {
-            val totalPrefix = if (selectedCategoryIds.isEmpty()) "总" else ""
-            "$shortPeriodName$totalPrefix$typeLabel$catSuffix"
+            val prefix = when {
+                selectedCategoryIds.isNotEmpty() -> ""
+                scope == StatsLedgerScope.DAILY -> "日常"
+                scope == StatsLedgerScope.FIXED -> "固定"
+                else -> "总"
+            }
+            "$shortPeriodName$prefix$typeLabel$catSuffix"
         }
         val shareDenominator = if (focusedBucket != null) {
             if (activeType == TransactionType.INCOME) focusedBucket.incomeCents else focusedBucket.expenseCents

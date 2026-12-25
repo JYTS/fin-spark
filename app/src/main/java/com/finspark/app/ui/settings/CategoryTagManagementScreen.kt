@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +43,7 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,8 +78,8 @@ fun CategoryTagManagementScreen(
     uiState: CategoryTagUiState,
     onBack: () -> Unit,
     onSelectType: (TransactionType) -> Unit,
-    onCreateCategory: (name: String, iconKey: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
-    onRenameCategory: (id: Long, name: String, iconKey: String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onCreateCategory: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onRenameCategory: (id: Long, name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onArchiveCategory: (Long) -> Unit,
     onRestoreCategory: (Long) -> Unit,
     onDeleteCategory: (Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
@@ -359,10 +361,11 @@ fun CategoryTagManagementScreen(
             title = if (uiState.selectedType == TransactionType.EXPENSE) "新建支出分类" else "新建收入分类",
             initialName = "",
             initialIconKey = if (uiState.selectedType == TransactionType.EXPENSE) "other_expense" else "other_income",
+            initialIsPeriodicFixedDefault = false,
             canDelete = false,
             onDismiss = { showCreateCategoryDialog = false },
-            onSave = { name, iconKey, onError ->
-                onCreateCategory(name, iconKey, { showCreateCategoryDialog = false }, onError)
+            onSave = { name, iconKey, isFixedDefault, onError ->
+                onCreateCategory(name, iconKey, isFixedDefault, { showCreateCategoryDialog = false }, onError)
             },
             onDelete = null,
         )
@@ -375,10 +378,11 @@ fun CategoryTagManagementScreen(
             title = "编辑分类",
             initialName = target.category.name,
             initialIconKey = target.category.iconKey,
+            initialIsPeriodicFixedDefault = target.category.isPeriodicFixedDefault,
             canDelete = canDelete,
             onDismiss = { editingCategory = null },
-            onSave = { name, iconKey, onError ->
-                onRenameCategory(target.category.id, name, iconKey, { editingCategory = null }, onError)
+            onSave = { name, iconKey, isFixedDefault, onError ->
+                onRenameCategory(target.category.id, name, iconKey, isFixedDefault, { editingCategory = null }, onError)
             },
             onDelete = if (canDelete) {
                 { onError ->
@@ -495,14 +499,22 @@ private fun ActiveCategoryRow(
         )
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.category.name,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.category.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.category.isPeriodicFixedDefault) {
+                    PeriodicFixedBadge()
+                }
+            }
             if (item.transactionCount > 0) {
                 Text(
                     text = "${item.transactionCount} 笔流水",
@@ -570,13 +582,21 @@ private fun ArchivedCategoryRow(
                 .weight(1f)
                 .alpha(0.75f),
         ) {
-            Text(
-                text = item.category.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = item.category.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.category.isPeriodicFixedDefault) {
+                    PeriodicFixedBadge()
+                }
+            }
             if (item.transactionCount > 0) {
                 Text(
                     text = "${item.transactionCount} 笔历史流水",
@@ -603,17 +623,48 @@ private fun ArchivedCategoryRow(
 }
 
 @Composable
+private fun PeriodicFixedBadge() {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Repeat,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = "固定",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
 private fun CategoryEditorDialog(
     title: String,
     initialName: String,
     initialIconKey: String,
+    initialIsPeriodicFixedDefault: Boolean,
     canDelete: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, iconKey: String, onError: (String) -> Unit) -> Unit,
+    onSave: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onError: (String) -> Unit) -> Unit,
     onDelete: ((onError: (String) -> Unit) -> Unit)?,
 ) {
     var name by remember(initialName) { mutableStateOf(initialName) }
     var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey) }
+    var isPeriodicFixedDefault by remember(initialIsPeriodicFixedDefault) {
+        mutableStateOf(initialIsPeriodicFixedDefault)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -677,6 +728,29 @@ private fun CategoryEditorDialog(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "默认归入「周期固定」",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "新增该分类账单时自动标记固定，不影响历史流水",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = isPeriodicFixedDefault,
+                        onCheckedChange = { isPeriodicFixedDefault = it },
+                    )
+                }
                 if (canDelete && onDelete != null) {
                     TextButton(
                         onClick = { onDelete { err -> errorMessage = err } },
@@ -692,7 +766,7 @@ private fun CategoryEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(name, selectedIconKey) { err -> errorMessage = err }
+                    onSave(name, selectedIconKey, isPeriodicFixedDefault) { err -> errorMessage = err }
                 },
             ) {
                 Text("保存")
@@ -795,8 +869,8 @@ private fun CategoryTagPreviewLight() {
             uiState = previewCategoryTagState(),
             onBack = {},
             onSelectType = {},
-            onCreateCategory = { _, _, _, _ -> },
-            onRenameCategory = { _, _, _, _, _ -> },
+            onCreateCategory = { _, _, _, _, _ -> },
+            onRenameCategory = { _, _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
             onDeleteCategory = { _, _, _ -> },
@@ -824,8 +898,8 @@ private fun CategoryTagPreviewDark() {
             uiState = previewCategoryTagState(),
             onBack = {},
             onSelectType = {},
-            onCreateCategory = { _, _, _, _ -> },
-            onRenameCategory = { _, _, _, _, _ -> },
+            onCreateCategory = { _, _, _, _, _ -> },
+            onRenameCategory = { _, _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
             onDeleteCategory = { _, _, _ -> },

@@ -169,6 +169,7 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                         onUpdateNote = quickRecordViewModel::updateNote,
                         onToggleTag = quickRecordViewModel::toggleTag,
                         onCreateTag = quickRecordViewModel::createAndSelectTag,
+                        onTogglePeriodicFixed = quickRecordViewModel::togglePeriodicFixed,
                         onSave = { keepOpen ->
                             quickRecordViewModel.save(
                                 keepOpen = keepOpen,

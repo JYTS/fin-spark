@@ -24,6 +24,7 @@ data class NewTransactionDraft(
     val source: TransactionSource = TransactionSource.MANUAL,
     val rawContent: String? = null,
     val externalId: String? = null,
+    val isPeriodicFixed: Boolean? = null,
 )
 
 sealed interface SaveTransactionResult {
@@ -77,6 +78,7 @@ class TransactionRepository(
         source: TransactionSource = TransactionSource.MANUAL,
         rawContent: String? = null,
         externalId: String? = null,
+        isPeriodicFixed: Boolean? = null,
     ): SaveTransactionResult {
         val draft = NewTransactionDraft(
             amountCents = amountCents,
@@ -88,6 +90,7 @@ class TransactionRepository(
             source = source,
             rawContent = rawContent,
             externalId = externalId,
+            isPeriodicFixed = isPeriodicFixed,
         )
         return when (val batch = createTransactionsBatch(listOf(draft))) {
             is SaveBatchResult.Success -> SaveTransactionResult.Success(batch.transactionIds.first())
@@ -163,6 +166,7 @@ class TransactionRepository(
                     source = draft.source.dbValue,
                     rawContent = normalizedRawContent,
                     externalId = normalizedExternalId,
+                    isPeriodicFixed = draft.isPeriodicFixed ?: category.isPeriodicFixedDefault,
                 ),
             )
         } catch (_: SQLiteConstraintException) {
@@ -180,6 +184,7 @@ class TransactionRepository(
         note: String,
         occurredAt: Long,
         tagIds: Set<Long>,
+        isPeriodicFixed: Boolean? = null,
     ): SaveTransactionResult {
         if (amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
             return SaveTransactionResult.InvalidAmount
@@ -205,6 +210,7 @@ class TransactionRepository(
                     note = note.trim(),
                     occurredAt = occurredAt,
                     updatedAt = clock.millis(),
+                    isPeriodicFixed = isPeriodicFixed ?: existing.isPeriodicFixed,
                 ),
             )
             replaceTagsInTransaction(id, tagIds)
@@ -253,4 +259,5 @@ internal fun TransactionWithDetails.toDomain(): LedgerTransaction = LedgerTransa
     rawContent = transaction.rawContent,
     externalId = transaction.externalId,
     tags = tags.sortedBy { it.name.lowercase() }.map { it.toDomain() },
+    isPeriodicFixed = transaction.isPeriodicFixed,
 )
