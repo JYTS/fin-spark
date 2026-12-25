@@ -10,8 +10,8 @@
 
 - **当前阶段**：Phase 2 — **v0.2.0「零打断记账体验」（方案 A + C）开发与验证收口中**
 - **当前状态**：已完成 v0.1.0 开源发布（https://github.com/JYTS/fin-spark，Release `v0.1.0`）；现已完成 v0.2.0 全部三阶段代码（v0.2-A 融合常驻条 + `RemoteInput` 一句话记 + 原子双向去重与撤销；v0.2-B 透明半屏弹窗 + `ACTION_SEND` 分享截图自动识图 + 方案 C 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒；v0.2-C 快捷记账设置页 + R8 规则 + `0.2.0` 版本号升级）。
-- **当前分支**：`main`（v0.2-A `08ed4ce`、v0.2-B `6122f4a` 已本地提交，v0.2-C 构建验收中，未推送）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **118/118**、`:app:lintDebug` **0 error**、`:app:assembleRelease` **3.38 MB** v2 签名校验通过，API 36 模拟器冒烟 **0 crash**）
+- **当前分支**：`feature/ui-contrast-hero`（独立 worktree `D:\gemini-work\fin-spark-ui-contrast-hero`，基于 `main` `ebd774f`，已完成 UI 对比度升级与双态 Hero 卡，`5246577` + `1198419`，未推送/未合并）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **127/127**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，固定 SHA Review `No findings`）
 
 ---
 
@@ -26,13 +26,14 @@
 | **M4** | `Spark AI` 3 段页（对话/记账/洞察）+ 4 只读 Tool + `reasoning_content` 透传 + 非 Tool 降级 + 4 类受控批量变更逐项审批（含高危确认与会话内严序 LIFO 撤销）+ 可自定义滚动单会话记忆 + 周期本地/AI 消费洞察（自定义关注点 + 缓存）+ 杂志简报风洞察/Markdown 渲染/IME 适配 | 已完成（已推 `7fc9f04`） | `testDebugUnitTest` (70/70)、`lintDebug` (0 errors)、`assembleDebug`、M4-A/B/C & Polish Review 闭环 |
 | **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
 | **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 已完成（本地未推送，待确认真机安装/发版） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`) / v0.2-C (`655bd4a`) + review 收口：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)、R8 Release **3.38 MB**、`emulator-5554` 冒烟 **0 crash** |
+| **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（本地记忆）+ 中性支出金额色 | 已完成（独立分支 `feature/ui-contrast-hero`，待实机视觉验收与合并） | `5246577` + `1198419`：`testDebugUnitTest` (**127/127**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings` |
 
 ---
 
 ## 3. 当前待办 / 下次接力起点
 
-- **下一步起点（M5 收口后）**：
-  1. **视觉色彩层次与对比度优化**（用户反馈：当前全页偏单绿、对比度偏低易审美疲劳，待 M5 完成后做视觉提亮与色彩层次拉开）。
+- **下一步起点（UI 升级分支收口后）**：
+  1. **实机/模拟器视觉验收并合并**：在 `D:\gemini-work\fin-spark-ui-contrast-hero` 构建安装至模拟器或真机（`659e2218`），核对浅/深色方案 A 对比度、鲜明柔彩分类图标与首页「分类彩环 ⇄ 月度热力图」切换手感，确认后合并回 `main`。
   2. **真机实测验证**：按需在真机（`659e2218`）验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实公网模型对话/审批/洞察及 WebDAV 备份。
 - **未验证项**：
   - 真机 OEM（MIUI/HyperOS）后台保活与真实银行短信模板多样性；真实 WebDAV 服务端按需实网验证。
@@ -57,3 +58,4 @@
 | 2026-12-23 | M5 分级跨源去重与可选自动入账 | 按用户决策修订 `AGENTS.md`：允许显式开启「本地规则高置信 + 非疑似重复」自动入账（默认关、不限金额、强制发带「撤销/修改」通知；AI 兜底/DeepLink/疑似重复仍待确认）；跨源短窗口默认 `10 秒`（可选 `关闭/10/15/30 秒`），窗口内自动合并并用微信/支付宝/美团等更具体的商户与分类补全先到的银行短信记录，`10s~3 分钟` 仍标黄人工核对。 |
 | 2026-12-24 | 后台保活、性能优化与 v0.1.0 开源发布 | 新增后台保活第 1+2 档（实时连接状态/断连重连/电池优化/HyperOS 自启动引导 + 默认关静默前台服务）；完成主线程卸载与 Compose 性能优化（`105/105` 单测全过、Lint `0 error`）；配置本地签名与 R8 Release 包（3.34 MB，v2 签名校验通过），补齐 `README.md`，发布 GitHub Release `v0.1.0` 并转为 Public 仓库。 |
 | 2026-12-25 | v0.2.0 零打断记账体验（方案 A + C） | 经 `/grill-me` 与交互式 UI 预览确认：合并保活与常驻快捷条（共享 `60_001`、`VISIBILITY_SECRET`）；`RemoteInput` 一句话记走 `PendingCaptureRepository` 同把 `mutex` 原子双向去重（单笔非重复直入带撤销回执，疑似重复与 AI 多笔拦截待确认）；新增 `ACTION_SEND` `content://` 分享截图自动识图 + 默认关闭的纯按需 `QuickScreenshotAccessibilityService`（不读屏幕文字、不监听后台、内存单次缓冲不存相册）；控制中心单磁贴 + `setAndAllowWhileIdle` 每晚补记提醒；版本号升至 `0.2.0` (`versionCode = 2`)。 |
+| 2026-12-26 | 视觉色彩层次升级（方案 A + 双态 Hero 卡） | 经交互式效果图预览确认：采用净白冷灰底板（浅 `#ECEFF3` / 深 `#0A0D10`）+ 翡翠青主色 + 暖琥珀第二强调色（待确认横幅/AI 徽标/待审批）+ 中性支出/翡翠收入；全站打通 `CategoryColorPalette` 鲜明柔彩图标（含统计页 `StatsChartPalette` 联动）；首页总览升级为「分类彩环（默认） ⇄ 月度消费热力图」双态浅色 Hero 卡（`HomeHeroCalculator` 纯 `Long` 运算 + `EncryptedSettingsStore` 本地持久化）。 |
