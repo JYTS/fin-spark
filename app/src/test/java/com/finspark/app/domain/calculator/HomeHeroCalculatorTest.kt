@@ -155,7 +155,29 @@ class HomeHeroCalculatorTest {
 
         val futureHero = HomeHeroCalculator.build(summary, today = LocalDate.of(2026, 11, 15))
         assertEquals(0, futureHero.elapsedDaysInMonth)
+        assertEquals(0, futureHero.activeExpenseDays)
+        assertNull(futureHero.peakExpenseDay)
         assertEquals(0L, futureHero.dailyAverageExpenseCents)
         assertTrue(futureHero.heatmapLevelByDay.values.all { it == 0 })
+    }
+
+    @Test
+    fun currentMonthWithFutureDatedTransaction_excludesFutureDayFromActiveDaysAndPeak() {
+        val month = YearMonth.of(2026, 12)
+        val food = expenseCat(1, "餐饮", "food")
+        val txs = listOf(
+            tx(1, LocalDate.of(2026, 12, 5), TransactionType.EXPENSE, 5_000L, food),
+            tx(2, LocalDate.of(2026, 12, 28), TransactionType.EXPENSE, 99_000L, food),
+        )
+        val summary = LedgerPeriodCalculator.buildMonthSummary(month, txs, zoneId)
+        val hero = HomeHeroCalculator.build(summary, today = LocalDate.of(2026, 12, 10))
+
+        assertEquals(10, hero.elapsedDaysInMonth)
+        assertEquals(1, hero.activeExpenseDays)
+        assertEquals(5, hero.peakExpenseDay)
+        assertEquals(5_000L, hero.peakExpenseCents)
+        assertEquals(500L, hero.dailyAverageExpenseCents)
+        assertEquals(0, hero.heatmapLevelByDay[28])
+        assertEquals(2, hero.heatmapLevelByDay[5])
     }
 }

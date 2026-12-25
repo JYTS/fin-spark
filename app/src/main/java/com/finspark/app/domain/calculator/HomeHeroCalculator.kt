@@ -108,18 +108,23 @@ object HomeHeroCalculator {
             }
         }
 
-        val activeExpenseDays = dailyExpenseCents.count { (day, amount) ->
-            amount > 0L && (elapsedDays == 0 || day <= elapsedDays || month == currentMonth)
+        val activeExpenseDays = (1..elapsedDays).count { day ->
+            (dailyExpenseCents[day] ?: 0L) > 0L
         }
-        val dailyAverage = if (elapsedDays > 0 && totalExpense > 0L) {
-            totalExpense / elapsedDays
+        val elapsedExpenseTotal = if (month == currentMonth) {
+            (1..elapsedDays).sumOf { day -> dailyExpenseCents[day] ?: 0L }
+        } else {
+            totalExpense
+        }
+        val dailyAverage = if (elapsedDays > 0 && elapsedExpenseTotal > 0L) {
+            elapsedExpenseTotal / elapsedDays
         } else {
             0L
         }
 
         var peakDay: Int? = null
         var peakCents = 0L
-        for (day in 1..daysInMonth) {
+        for (day in 1..elapsedDays) {
             val amt = dailyExpenseCents[day] ?: 0L
             if (amt > 0L && (amt > peakCents || (amt == peakCents && day > (peakDay ?: 0)))) {
                 peakCents = amt

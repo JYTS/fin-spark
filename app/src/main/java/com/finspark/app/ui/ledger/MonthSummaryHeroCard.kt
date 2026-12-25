@@ -40,6 +40,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -187,7 +192,11 @@ private fun HeroModePill(
         shadowElevation = if (selected) 1.dp else 0.dp,
         modifier = Modifier
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -196,7 +205,7 @@ private fun HeroModePill(
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = "切换为$label",
+                contentDescription = null,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(13.dp),
             )
@@ -298,14 +307,35 @@ private fun DonutHeroContent(
                         )
                     } else {
                         val gapDegrees = if (slices.size > 1) 3f else 0f
+                        val usableDegrees = (360f - gapDegrees * slices.size).coerceAtLeast(1f)
+                        val totalSliceAmount = slices.sumOf { it.amountCents }.coerceAtLeast(1L)
+                        val minSweep = if (slices.size > 1) 2f else 0f
+                        val rawSweeps = slices.map { slice ->
+                            ((slice.amountCents.toDouble() / totalSliceAmount.toDouble()) * usableDegrees.toDouble())
+                                .toFloat()
+                        }
+                        val adjustedSweeps = if (minSweep > 0f && rawSweeps.any { it in 0.001f..minSweep }) {
+                            val smallIndices = rawSweeps.indices.filter { rawSweeps[it] in 0.001f..minSweep }
+                            val reserved = smallIndices.size * minSweep
+                            val largeSum = rawSweeps.indices
+                                .filterNot { it in smallIndices }
+                                .sumOf { rawSweeps[it].toDouble() }
+                                .toFloat()
+                            val remaining = (usableDegrees - reserved).coerceAtLeast(0f)
+                            rawSweeps.mapIndexed { idx, raw ->
+                                when {
+                                    raw <= 0f -> 0f
+                                    idx in smallIndices -> minSweep
+                                    largeSum > 0f -> (raw / largeSum) * remaining
+                                    else -> 0f
+                                }
+                            }
+                        } else {
+                            rawSweeps
+                        }
                         var startAngle = -90f
                         slices.forEachIndexed { index, slice ->
-                            val rawSweep = if (index == slices.lastIndex) {
-                                270f - startAngle
-                            } else {
-                                (slice.sharePermille / 1000f) * 360f
-                            }.coerceAtLeast(0f)
-                            val sweep = (rawSweep - gapDegrees).coerceAtLeast(if (rawSweep > 0f) 2f else 0f)
+                            val sweep = adjustedSweeps[index]
                             val segColor = CategoryColorPalette.styleFor(
                                 iconKey = slice.iconKey,
                                 type = TransactionType.EXPENSE,
@@ -322,7 +352,7 @@ private fun DonutHeroContent(
                                     style = stroke,
                                 )
                             }
-                            startAngle += rawSweep
+                            startAngle += sweep + gapDegrees
                         }
                     }
                 }
@@ -355,7 +385,7 @@ private fun DonutHeroContent(
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                slices.take(4).chunked(2).forEach { pair ->
+                slices.chunked(2).forEach { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -366,7 +396,7 @@ private fun DonutHeroContent(
                                 type = TransactionType.EXPENSE,
                                 isDark = isDark,
                             ).accentColor
-                            val pctText = "${slice.sharePermille / 10}%"
+                            val pctText = if (slice.sharePermille in 1..9) "<1%" else "${slice.sharePermille / 10}%"
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -530,6 +560,12 @@ private fun HeatmapHeroContent(
                                     isFuture -> MaterialTheme.colorScheme.outlineVariant
                                     else -> Color.Transparent
                                 }
+                                val dayAmount = heroSummary.dailyExpenseCentsByDay[day] ?: 0L
+                                val cellDescription = when {
+                                    isFuture -> "${yearMonth.monthValue}月${day}日 未到"
+                                    dayAmount > 0L -> "${yearMonth.monthValue}月${day}日 支出 ${LedgerCurrency.formatCentsGrouped(dayAmount)}"
+                                    else -> "${yearMonth.monthValue}月${day}日 无支出"
+                                }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -542,6 +578,10 @@ private fun HeatmapHeroContent(
                                             color = borderColor,
                                             shape = RoundedCornerShape(4.dp),
                                         )
+                                        .semantics {
+                                            contentDescription = cellDescription
+                                            selected = isSelected
+                                        }
                                         .clickable { selectedDay = day },
                                 )
                             } else {

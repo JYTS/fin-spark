@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -59,9 +60,7 @@ class LedgerHomeViewModel(
         selectedMonth.flatMapLatest { month ->
             val (startInclusive, endExclusive) = LedgerDateTimeHelper.monthRangeMillis(month, zoneId)
             transactionRepository.observeByRange(startInclusive, endExclusive)
-                .combine(MutableStateFlow(month)) { txs, targetMonth ->
-                    targetMonth to txs
-                }
+                .map { txs -> month to txs }
         },
         heroModeFlow,
     ) { (month, txs), heroMode ->
