@@ -30,6 +30,7 @@ data class HomeHeroSummary(
  */
 object HomeHeroCalculator {
     private const val MAX_PRIMARY_SLICES = 4
+    private const val MIN_STANDALONE_PERMILLE = 50
 
     fun build(
         summary: MonthLedgerSummary,
@@ -77,34 +78,69 @@ object HomeHeroCalculator {
                 compareByDescending<CategoryAccumulator> { it.amountCents }
                     .thenBy { it.categoryId },
             )
-            if (sorted.size <= MAX_PRIMARY_SLICES) {
-                sorted.map { acc ->
+            if (sorted.size == 1) {
+                listOf(
                     HeroCategorySlice(
-                        categoryId = acc.categoryId,
-                        name = acc.name,
-                        iconKey = acc.iconKey,
-                        amountCents = acc.amountCents,
-                        sharePermille = computePermille(acc.amountCents, totalExpense),
-                    )
-                }
-            } else {
-                val primary = sorted.take(MAX_PRIMARY_SLICES)
-                val otherAmount = sorted.drop(MAX_PRIMARY_SLICES).sumOf { it.amountCents }
-                primary.map { acc ->
-                    HeroCategorySlice(
-                        categoryId = acc.categoryId,
-                        name = acc.name,
-                        iconKey = acc.iconKey,
-                        amountCents = acc.amountCents,
-                        sharePermille = computePermille(acc.amountCents, totalExpense),
-                    )
-                } + HeroCategorySlice(
-                    categoryId = null,
-                    name = "其他",
-                    iconKey = "other_expense",
-                    amountCents = otherAmount,
-                    sharePermille = computePermille(otherAmount, totalExpense),
+                        categoryId = sorted[0].categoryId,
+                        name = sorted[0].name,
+                        iconKey = sorted[0].iconKey,
+                        amountCents = sorted[0].amountCents,
+                        sharePermille = computePermille(sorted[0].amountCents, totalExpense),
+                    ),
                 )
+            } else {
+                val primaryCandidates = sorted.take(MAX_PRIMARY_SLICES)
+                    .filter { computePermille(it.amountCents, totalExpense) >= MIN_STANDALONE_PERMILLE }
+                    .ifEmpty { sorted.take(MAX_PRIMARY_SLICES) }
+                val primaryIds = primaryCandidates.mapTo(HashSet()) { it.categoryId }
+                val remainder = sorted.filterNot { it.categoryId in primaryIds }
+
+                when {
+                    remainder.isEmpty() -> primaryCandidates.map { acc ->
+                        HeroCategorySlice(
+                            categoryId = acc.categoryId,
+                            name = acc.name,
+                            iconKey = acc.iconKey,
+                            amountCents = acc.amountCents,
+                            sharePermille = computePermille(acc.amountCents, totalExpense),
+                        )
+                    }
+                    remainder.size == 1 -> (primaryCandidates + remainder).map { acc ->
+                        HeroCategorySlice(
+                            categoryId = acc.categoryId,
+                            name = acc.name,
+                            iconKey = acc.iconKey,
+                            amountCents = acc.amountCents,
+                            sharePermille = computePermille(acc.amountCents, totalExpense),
+                        )
+                    }
+                    else -> {
+                        val existingOther = primaryCandidates.firstOrNull {
+                            it.name == "其他" && it.iconKey == "other_expense"
+                        }
+                        val keptPrimary = if (existingOther != null) {
+                            primaryCandidates.filterNot { it.categoryId == existingOther.categoryId }
+                        } else {
+                            primaryCandidates
+                        }
+                        val otherAmount = remainder.sumOf { it.amountCents } + (existingOther?.amountCents ?: 0L)
+                        keptPrimary.map { acc ->
+                            HeroCategorySlice(
+                                categoryId = acc.categoryId,
+                                name = acc.name,
+                                iconKey = acc.iconKey,
+                                amountCents = acc.amountCents,
+                                sharePermille = computePermille(acc.amountCents, totalExpense),
+                            )
+                        } + HeroCategorySlice(
+                            categoryId = existingOther?.categoryId,
+                            name = "其他",
+                            iconKey = "other_expense",
+                            amountCents = otherAmount,
+                            sharePermille = computePermille(otherAmount, totalExpense),
+                        )
+                    }
+                }
             }
         }
 

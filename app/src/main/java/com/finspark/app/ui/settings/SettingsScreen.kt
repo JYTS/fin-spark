@@ -133,7 +133,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Bolt,
                     badgeKey = "salary",
                     title = "快捷记账与通知栏",
-                    subtitle = "常驻快捷条、一句话记、一键截屏识图与每晚提醒",
+                    subtitle = "常驻快捷条、一句话记、截屏识图与每晚提醒",
                     onClick = onOpenQuickEntrySettings,
                 )
             }

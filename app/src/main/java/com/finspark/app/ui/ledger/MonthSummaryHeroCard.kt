@@ -285,10 +285,10 @@ private fun DonutHeroContent(
             }
 
             Box(
-                modifier = Modifier.size(92.dp),
+                modifier = Modifier.size(96.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.size(92.dp)) {
+                Canvas(modifier = Modifier.size(96.dp)) {
                     val strokePx = 11.dp.toPx()
                     val inset = strokePx / 2f
                     val arcSize = Size(size.width - strokePx, size.height - strokePx)
@@ -306,10 +306,19 @@ private fun DonutHeroContent(
                             style = stroke,
                         )
                     } else {
-                        val gapDegrees = if (slices.size > 1) 3f else 0f
+                        drawArc(
+                            color = emptyTrack.copy(alpha = 0.55f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = stroke,
+                        )
+                        val gapDegrees = if (slices.size > 1) 4f else 0f
                         val usableDegrees = (360f - gapDegrees * slices.size).coerceAtLeast(1f)
                         val totalSliceAmount = slices.sumOf { it.amountCents }.coerceAtLeast(1L)
-                        val minSweep = if (slices.size > 1) 2f else 0f
+                        val minSweep = if (slices.size > 1) 10f else 0f
                         val rawSweeps = slices.map { slice ->
                             ((slice.amountCents.toDouble() / totalSliceAmount.toDouble()) * usableDegrees.toDouble())
                                 .toFloat()

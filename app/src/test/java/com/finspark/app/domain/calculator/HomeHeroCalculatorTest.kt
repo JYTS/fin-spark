@@ -113,6 +113,70 @@ class HomeHeroCalculatorTest {
     }
 
     @Test
+    fun tinyCategoriesBelowFivePercent_mergeIntoSingleOtherSlice() {
+        val month = YearMonth.of(2026, 12)
+        val medical = expenseCat(1, "医疗", "medical")
+        val shopping = expenseCat(2, "购物", "shopping")
+        val funCat = expenseCat(3, "娱乐", "entertainment")
+        val food = expenseCat(4, "餐饮", "food")
+        val transport = expenseCat(5, "交通", "transport")
+
+        val txs = listOf(
+            tx(1, LocalDate.of(2026, 12, 25), TransactionType.EXPENSE, 892_000L, medical),
+            tx(2, LocalDate.of(2026, 12, 25), TransactionType.EXPENSE, 15_800L, shopping),
+            tx(3, LocalDate.of(2026, 12, 25), TransactionType.EXPENSE, 8_500L, funCat),
+            tx(4, LocalDate.of(2026, 12, 25), TransactionType.EXPENSE, 4_800L, food),
+            tx(5, LocalDate.of(2026, 12, 25), TransactionType.EXPENSE, 1_600L, transport),
+        )
+        val summary = LedgerPeriodCalculator.buildMonthSummary(month, txs, zoneId)
+        val hero = HomeHeroCalculator.build(summary, today = LocalDate.of(2026, 12, 25))
+
+        assertEquals(2, hero.topCategorySlices.size)
+        assertEquals("医疗", hero.topCategorySlices[0].name)
+        assertEquals(967, hero.topCategorySlices[0].sharePermille)
+        assertEquals("其他", hero.topCategorySlices[1].name)
+        assertEquals(30_700L, hero.topCategorySlices[1].amountCents)
+        assertEquals(33, hero.topCategorySlices[1].sharePermille)
+    }
+
+    @Test
+    fun singleSmallCategoryBelowFivePercent_keepsOriginalNameAndMergesWithExistingOtherWhenMultiple() {
+        val month = YearMonth.of(2026, 12)
+        val medical = expenseCat(1, "医疗", "medical")
+        val food = expenseCat(2, "餐饮", "food")
+        val existingOther = expenseCat(3, "其他", "other_expense")
+        val transport = expenseCat(4, "交通", "transport")
+
+        val twoCatSummary = LedgerPeriodCalculator.buildMonthSummary(
+            month,
+            listOf(
+                tx(1, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 98_000L, medical),
+                tx(2, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 2_000L, food),
+            ),
+            zoneId,
+        )
+        val twoCatHero = HomeHeroCalculator.build(twoCatSummary, today = LocalDate.of(2026, 12, 25))
+        assertEquals(2, twoCatHero.topCategorySlices.size)
+        assertEquals("餐饮", twoCatHero.topCategorySlices[1].name)
+
+        val dedupSummary = LedgerPeriodCalculator.buildMonthSummary(
+            month,
+            listOf(
+                tx(1, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 85_000L, medical),
+                tx(2, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 10_000L, existingOther),
+                tx(3, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 3_000L, food),
+                tx(4, LocalDate.of(2026, 12, 10), TransactionType.EXPENSE, 2_000L, transport),
+            ),
+            zoneId,
+        )
+        val dedupHero = HomeHeroCalculator.build(dedupSummary, today = LocalDate.of(2026, 12, 25))
+        assertEquals(2, dedupHero.topCategorySlices.size)
+        assertEquals("医疗", dedupHero.topCategorySlices[0].name)
+        assertEquals("其他", dedupHero.topCategorySlices[1].name)
+        assertEquals(15_000L, dedupHero.topCategorySlices[1].amountCents)
+    }
+
+    @Test
     fun singleExpenseDay_getsLevelTwoAndPeakDay() {
         val month = YearMonth.of(2026, 12)
         val food = expenseCat(1, "餐饮", "food")

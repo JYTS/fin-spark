@@ -91,6 +91,7 @@ object StatsChartPalette {
         isIncome: Boolean,
         isSelected: Boolean,
         isDark: Boolean,
+        allowHighTier: Boolean = true,
     ): Brush {
         if (isIncome) {
             return compareIncomeBrush(isDark)
@@ -98,9 +99,18 @@ object StatsChartPalette {
         if (isSelected) {
             return Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFF5EEAD4), Color(0xFF0D9488))
+                    listOf(Color(0xFF5EEAD4), Color(0xFF14B8A6))
                 } else {
-                    listOf(Color(0xFF14B8A6), Color(0xFF0F766E))
+                    listOf(Color(0xFF10B981), Color(0xFF0D7A6F))
+                },
+            )
+        }
+        if (!allowHighTier) {
+            return Brush.verticalGradient(
+                colors = if (isDark) {
+                    listOf(Color(0xFF2DD4BF), Color(0xFF0D9488))
+                } else {
+                    listOf(Color(0xFF14B8A6), Color(0xFF0D7A6F))
                 },
             )
         }
@@ -108,31 +118,31 @@ object StatsChartPalette {
         return when {
             ratio >= 0.85f -> Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFFF4A971), Color(0xFFD97B42))
+                    listOf(Color(0xFFFBBF24), Color(0xFFD97706))
                 } else {
-                    listOf(Color(0xFFE88D4F), Color(0xFFC86A32))
+                    listOf(Color(0xFFF59E0B), Color(0xFFD97706))
                 },
             )
             ratio >= 0.48f -> Brush.verticalGradient(
                 colors = if (isDark) {
                     listOf(Color(0xFF2DD4BF), Color(0xFF0D9488))
                 } else {
-                    listOf(Color(0xFF14B8A6), Color(0xFF0F766E))
+                    listOf(Color(0xFF14B8A6), Color(0xFF0D7A6F))
                 },
             )
             else -> Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFF67C5D6), Color(0xFF3B99AE))
+                    listOf(Color(0xFF7DC0FF), Color(0xFF3B82F6))
                 } else {
-                    listOf(Color(0xFF5BB5C7), Color(0xFF368BA0))
+                    listOf(Color(0xFF60A5FA), Color(0xFF2C75D6))
                 },
             )
         }
     }
 
-    fun tierHighDot(isDark: Boolean): Color = if (isDark) Color(0xFFF4A971) else Color(0xFFD97B42)
-    fun tierMidDot(isDark: Boolean): Color = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
-    fun tierLowDot(isDark: Boolean): Color = if (isDark) Color(0xFF67C5D6) else Color(0xFF368BA0)
+    fun tierHighDot(isDark: Boolean): Color = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+    fun tierMidDot(isDark: Boolean): Color = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D7A6F)
+    fun tierLowDot(isDark: Boolean): Color = if (isDark) Color(0xFF60A5FA) else Color(0xFF2C75D6)
 }
 
 @Composable
@@ -168,6 +178,7 @@ fun StatsBarChart(
         )
     }
     val maxSingleCents = remember(points) { points.maxOfOrNull { it.activeAmountCents } ?: 0L }
+    val nonZeroSingleCount = remember(points) { points.count { it.activeAmountCents > 0L } }
     val peakIdx = remember(points, maxSingleCents) {
         if (maxSingleCents > 0L) points.indexOfFirst { it.activeAmountCents == maxSingleCents } else -1
     }
@@ -435,6 +446,7 @@ fun StatsBarChart(
                                                         isIncome = isIncome,
                                                         isSelected = isSelected,
                                                         isDark = isDark,
+                                                        allowHighTier = nonZeroSingleCount >= 2,
                                                     )
                                                 } else {
                                                     Brush.verticalGradient(
