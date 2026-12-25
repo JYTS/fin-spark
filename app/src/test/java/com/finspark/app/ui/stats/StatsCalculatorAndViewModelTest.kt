@@ -391,6 +391,38 @@ class StatsCalculatorAndViewModelTest {
         collector.cancel()
     }
 
+    @Test
+    fun periodSwipeResolver_distinguishesDistanceFlickAndCancellation() {
+        val distanceThreshold = 100f
+        val flickMinDistance = 40f
+        val flickVelocityThreshold = 500f
+
+        assertEquals(
+            PeriodSwipeAction.PREVIOUS,
+            resolvePeriodSwipeAction(120f, 100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        assertEquals(
+            PeriodSwipeAction.NEXT,
+            resolvePeriodSwipeAction(-120f, -100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        assertEquals(
+            PeriodSwipeAction.NONE,
+            resolvePeriodSwipeAction(60f, 200f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        assertEquals(
+            PeriodSwipeAction.PREVIOUS,
+            resolvePeriodSwipeAction(50f, 650f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        assertEquals(
+            PeriodSwipeAction.NEXT,
+            resolvePeriodSwipeAction(-50f, -650f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        assertEquals(
+            PeriodSwipeAction.NONE,
+            resolvePeriodSwipeAction(40f, -600f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+    }
+
     private fun sampleTx(
         id: Long,
         amountCents: Long,

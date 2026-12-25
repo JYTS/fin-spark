@@ -8,9 +8,14 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,14 +62,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +106,8 @@ import com.finspark.app.ui.theme.tabularNums
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 private val INLINE_DETAIL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
@@ -239,95 +256,103 @@ fun StatsScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        PeriodSwipeContainer(
+            onPreviousPeriod = onPreviousPeriod,
+            onNextPeriod = onNextPeriod,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         ) {
-            // Overview Card (A2 Daily Avg + Count, A3 MoM/WoW/YoY, Focus-Bucket Sync)
-            item(key = "stats_overview") {
-                StatsOverviewCard(
-                    report = report,
-                    isDark = isDark,
-                    onClearBucket = onClearBucket,
-                )
-            }
-
-            // Layered Bar Chart Card with Dynamic Y-Axis & Fullscreen Landscape Button
-            item(key = "bar_chart") {
-                BarChartCard(
-                    report = report,
-                    categoryById = categoryById,
-                    isLoaded = uiState.isLoaded,
-                    isDark = isDark,
-                    onSelectBucket = onToggleBucket,
-                    onOpenFullscreen = {
-                        val current = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        orientationBeforeFullscreen =
-                            if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                            } else {
-                                current
-                            }
-                        isFullscreenChart = true
-                    },
-                )
-            }
-
-            // Smart Bottom Section: Category Breakdown (default) OR Lazy Virtualized Inline Transaction Details
-            if (!report.showInlineDetails) {
-                item(key = "category_breakdown") {
-                    CategoryBreakdownCard(
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Overview Card (A2 Daily Avg + Count, A3 MoM/WoW/YoY, Focus-Bucket Sync)
+                item(key = "stats_overview") {
+                    StatsOverviewCard(
                         report = report,
-                        isLoaded = uiState.isLoaded,
-                        isDark = isDark,
-                        onCategoryClick = onSelectSingleCategory,
-                    )
-                }
-            } else {
-                item(key = "inline_details_header") {
-                    InlineDetailsHeaderCard(
-                        report = report,
-                        categoryById = categoryById,
                         isDark = isDark,
                         onClearBucket = onClearBucket,
-                        onClearCategories = onClearCategoryFilters,
                     )
                 }
-                if (report.detailTransactions.isEmpty()) {
-                    item(key = "inline_details_empty") {
-                        Surface(
-                            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 28.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "当前筛选条件下暂无流水记录",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+
+                // Layered Bar Chart Card with Dynamic Y-Axis & Fullscreen Landscape Button
+                item(key = "bar_chart") {
+                    BarChartCard(
+                        report = report,
+                        categoryById = categoryById,
+                        isLoaded = uiState.isLoaded,
+                        isDark = isDark,
+                        onSelectBucket = onToggleBucket,
+                        onOpenFullscreen = {
+                            val current = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            orientationBeforeFullscreen =
+                                if (current == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+                                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                } else {
+                                    current
+                                }
+                            isFullscreenChart = true
+                        },
+                    )
+                }
+
+                // Smart Bottom Section: Category Breakdown (default) OR Lazy Virtualized Inline Transaction Details
+                if (!report.showInlineDetails) {
+                    item(key = "category_breakdown") {
+                        CategoryBreakdownCard(
+                            report = report,
+                            isLoaded = uiState.isLoaded,
+                            isDark = isDark,
+                            onCategoryClick = onSelectSingleCategory,
+                        )
                     }
                 } else {
-                    itemsIndexed(
-                        items = report.detailTransactions,
-                        key = { _, tx -> "detail_tx_${tx.id}" },
-                    ) { _, tx ->
-                        InlineDetailTransactionRowCard(
-                            tx = tx,
-                            isCompare = report.viewMode == StatsViewMode.COMPARE,
-                            zoneId = zoneId,
+                    item(key = "inline_details_header") {
+                        InlineDetailsHeaderCard(
+                            report = report,
+                            categoryById = categoryById,
                             isDark = isDark,
-                            onClick = { onTransactionClick(tx) },
+                            onClearBucket = onClearBucket,
+                            onClearCategories = onClearCategoryFilters,
                         )
+                    }
+                    if (report.detailTransactions.isEmpty()) {
+                        item(key = "inline_details_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "当前筛选条件下暂无流水记录",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = report.detailTransactions,
+                            key = { _, tx -> "detail_tx_${tx.id}" },
+                        ) { _, tx ->
+                            InlineDetailTransactionRowCard(
+                                tx = tx,
+                                isCompare = report.viewMode == StatsViewMode.COMPARE,
+                                zoneId = zoneId,
+                                isDark = isDark,
+                                onClick = { onTransactionClick(tx) },
+                            )
+                        }
                     }
                 }
             }
@@ -1070,7 +1095,7 @@ private fun BarChartCard(
                         text = if (focusedBucket != null) {
                             "已选中 ${focusedBucket.fullLabel}（再点取消）"
                         } else {
-                            "点击柱子联动上方总览与下方明细"
+                            "点击柱子看明细 · 左右滑切周期"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1834,47 +1859,187 @@ private fun StatsFullscreenChartDialog(
             }
 
             // Full-height Landscape Chart Container
-            Surface(
-                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+            PeriodSwipeContainer(
+                onPreviousPeriod = onPreviousPeriod,
+                onNextPeriod = onNextPeriod,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Surface(
+                    shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "点击任意柱子可聚焦查看该时段详情",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        ChartHeaderLegend(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "点击柱子查看时段详情 · 左右滑动切换周期",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            ChartHeaderLegend(
+                                report = report,
+                                categoryById = categoryById,
+                                isDark = isDark,
+                            )
+                        }
+                        StatsBarChart(
                             report = report,
                             categoryById = categoryById,
-                            isDark = isDark,
+                            onSelectBucket = onSelectBucket,
+                            isLandscape = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
                         )
                     }
-                    StatsBarChart(
-                        report = report,
-                        categoryById = categoryById,
-                        onSelectBucket = onSelectBucket,
-                        isLandscape = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                    )
                 }
             }
+        }
+    }
+}
+
+internal enum class PeriodSwipeAction {
+    NONE,
+    PREVIOUS,
+    NEXT,
+}
+
+internal fun resolvePeriodSwipeAction(
+    totalDragPx: Float,
+    velocityPxPerSec: Float,
+    distanceThresholdPx: Float,
+    flickMinDistancePx: Float,
+    flickVelocityThresholdPx: Float,
+): PeriodSwipeAction = when {
+    totalDragPx >= distanceThresholdPx -> PeriodSwipeAction.PREVIOUS
+    totalDragPx <= -distanceThresholdPx -> PeriodSwipeAction.NEXT
+    totalDragPx >= flickMinDistancePx && velocityPxPerSec >= flickVelocityThresholdPx -> PeriodSwipeAction.PREVIOUS
+    totalDragPx <= -flickMinDistancePx && velocityPxPerSec <= -flickVelocityThresholdPx -> PeriodSwipeAction.NEXT
+    else -> PeriodSwipeAction.NONE
+}
+
+@Composable
+private fun PeriodSwipeContainer(
+    onPreviousPeriod: () -> Unit,
+    onNextPeriod: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val currentOnPrevious by rememberUpdatedState(onPreviousPeriod)
+    val currentOnNext by rememberUpdatedState(onNextPeriod)
+    val dragOffset = remember { Animatable(0f) }
+
+    val distanceThresholdPx = with(density) { 56.dp.toPx() }
+    val flickMinDistancePx = with(density) { 24.dp.toPx() }
+    val flickVelocityThresholdPx = with(density) { 450.dp.toPx() }
+    val maxVisualOffsetPx = with(density) { 32.dp.toPx() }
+
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val pointerId = down.id
+                val touchSlop = viewConfiguration.touchSlop
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                var totalX = 0f
+                var totalY = 0f
+                var lockedHorizontal = false
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(
+                            pass = if (lockedHorizontal) PointerEventPass.Initial else PointerEventPass.Main,
+                        )
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!lockedHorizontal && change.isConsumed) break
+
+                        if (!change.pressed) {
+                            if (lockedHorizontal) {
+                                val velocityX = velocityTracker.calculateVelocity().x
+                                val shouldTrigger = !change.isConsumed
+                                change.consume()
+                                if (shouldTrigger) {
+                                    when (
+                                        resolvePeriodSwipeAction(
+                                            totalDragPx = totalX,
+                                            velocityPxPerSec = velocityX,
+                                            distanceThresholdPx = distanceThresholdPx,
+                                            flickMinDistancePx = flickMinDistancePx,
+                                            flickVelocityThresholdPx = flickVelocityThresholdPx,
+                                        )
+                                    ) {
+                                        PeriodSwipeAction.PREVIOUS -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnPrevious()
+                                        }
+                                        PeriodSwipeAction.NEXT -> {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnNext()
+                                        }
+                                        PeriodSwipeAction.NONE -> Unit
+                                    }
+                                }
+                            }
+                            break
+                        }
+
+                        val delta = change.positionChange()
+                        totalX += delta.x
+                        totalY += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        if (!lockedHorizontal) {
+                            val absX = abs(totalX)
+                            val absY = abs(totalY)
+                            if (absY > touchSlop && absY >= absX) {
+                                break
+                            }
+                            if (absX > touchSlop && absX > absY * 1.25f) {
+                                lockedHorizontal = true
+                                change.consume()
+                            }
+                        } else {
+                            change.consume()
+                            val damped = (totalX * 0.25f).coerceIn(-maxVisualOffsetPx, maxVisualOffsetPx)
+                            scope.launch { dragOffset.snapTo(damped) }
+                        }
+                    }
+                } finally {
+                    if (dragOffset.value != 0f) {
+                        scope.launch {
+                            dragOffset.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationX = dragOffset.value },
+        ) {
+            content()
         }
     }
 }
