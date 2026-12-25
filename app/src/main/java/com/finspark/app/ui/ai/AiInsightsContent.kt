@@ -57,6 +57,8 @@ import com.finspark.app.ai.report.AiInsightsPeriod
 import com.finspark.app.domain.calculator.LocalInsightsSnapshot
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.ui.components.FinSparkMarkdownText
+import com.finspark.app.ui.theme.CategoryColorPalette
+import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.tabularNums
@@ -164,9 +166,15 @@ fun AiInsightsContent(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val isDark = FinSparkDesign.colors.isDark
                     snapshot.topExpenseCategories.take(5).forEach { catItem ->
                         val ratio = (catItem.sharePermille / 1000f).coerceIn(0.02f, 1f)
                         val pctText = "${catItem.sharePermille / 10}.${catItem.sharePermille % 10}%"
+                        val catStyle = CategoryColorPalette.styleFor(
+                            iconKey = catItem.category.iconKey,
+                            type = catItem.category.type,
+                            isDark = isDark,
+                        )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -178,20 +186,12 @@ fun AiInsightsContent(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = CategoryIconMapper.iconFor(catItem.category.iconKey),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                                    CategoryIconBadge(
+                                        iconKey = catItem.category.iconKey,
+                                        type = catItem.category.type,
+                                        size = 28.dp,
+                                        iconSize = 15.dp,
+                                    )
                                     Text(
                                         text = catItem.category.name,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -217,7 +217,7 @@ fun AiInsightsContent(
                                     Text(
                                         text = pctText,
                                         style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = catStyle.iconColor,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
@@ -237,8 +237,8 @@ fun AiInsightsContent(
                                         .background(
                                             Brush.horizontalGradient(
                                                 colors = listOf(
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                                                    MaterialTheme.colorScheme.primary,
+                                                    catStyle.accentColor.copy(alpha = 0.78f),
+                                                    catStyle.accentColor,
                                                 ),
                                             ),
                                         ),

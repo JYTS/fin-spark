@@ -26,6 +26,7 @@ object FinSparkViewModelFactory {
                 transactionRepository = container.transactionRepository,
                 clock = container.clock,
                 zoneId = container.zoneId,
+                encryptedSettingsStore = container.encryptedSettingsStore,
             )
         }
         initializer {

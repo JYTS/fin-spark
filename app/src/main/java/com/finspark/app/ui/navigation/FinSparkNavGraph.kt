@@ -315,6 +315,7 @@ fun FinSparkAppRoot(
                         quickRecordEntryTab = QuickRecordEntryTab.MANUAL
                         showQuickRecordSheet = true
                     },
+                    onHeroModeChange = ledgerHomeViewModel::setHeroMode,
                     onTransactionClick = { tx ->
                         quickRecordViewModel.openForEdit(tx)
                         quickRecordEntryTab = QuickRecordEntryTab.MANUAL

@@ -63,6 +63,7 @@ import com.finspark.app.data.repository.CategoryWithUsage
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
+import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
@@ -485,20 +486,13 @@ private fun ActiveCategoryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CategoryIconMapper.iconFor(item.category.iconKey),
-                contentDescription = item.category.name,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(19.dp),
-            )
-        }
+        CategoryIconBadge(
+            iconKey = item.category.iconKey,
+            type = item.category.type,
+            contentDescription = item.category.name,
+            size = 36.dp,
+            iconSize = 19.dp,
+        )
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -563,21 +557,14 @@ private fun ArchivedCategoryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .alpha(0.65f)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = CategoryIconMapper.iconFor(item.category.iconKey),
-                contentDescription = item.category.name,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
+        CategoryIconBadge(
+            iconKey = item.category.iconKey,
+            type = item.category.type,
+            contentDescription = item.category.name,
+            size = 36.dp,
+            iconSize = 19.dp,
+            muted = true,
+        )
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -674,38 +661,14 @@ private fun CategoryEditorDialog(
                                     modifier = Modifier.weight(1f),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (selected) {
-                                                    MaterialTheme.colorScheme.primaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.surfaceVariant
-                                                },
-                                            )
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                },
-                                            )
-                                            .clickable { selectedIconKey = option.key },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = option.icon,
-                                            contentDescription = option.label,
-                                            tint = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
+                                    CategoryIconBadge(
+                                        iconKey = option.key,
+                                        contentDescription = option.label,
+                                        size = 40.dp,
+                                        iconSize = 20.dp,
+                                        selected = selected,
+                                        modifier = Modifier.clickable { selectedIconKey = option.key },
+                                    )
                                 }
                             }
                             repeat(5 - row.size) {

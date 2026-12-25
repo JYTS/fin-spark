@@ -71,6 +71,7 @@ import com.finspark.app.domain.calculator.LedgerDateTimeHelper
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
+import com.finspark.app.ui.theme.CategoryColorPalette
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.tabularNums
@@ -889,7 +890,15 @@ private fun AiDraftEditableCard(
                             Icon(
                                 imageVector = CategoryIconMapper.iconFor(cat.iconKey),
                                 contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                tint = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    CategoryColorPalette.styleFor(
+                                        iconKey = cat.iconKey,
+                                        type = cat.type,
+                                        isDark = FinSparkDesign.colors.isDark,
+                                    ).iconColor
+                                },
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(

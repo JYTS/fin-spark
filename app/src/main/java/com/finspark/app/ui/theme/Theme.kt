@@ -23,16 +23,25 @@ import androidx.compose.ui.unit.dp
 data class FinSparkColors(
     val income: Color,
     val expense: Color,
+    val isDark: Boolean,
+    val heroTopTint: Color,
+    val heatmapLevels: List<Color>,
 )
 
 private val LightFinSparkColors = FinSparkColors(
     income = LightIncome,
     expense = LightOnSurface,
+    isDark = false,
+    heroTopTint = LightHeroTopTint,
+    heatmapLevels = LightHeatmapLevels,
 )
 
 private val DarkFinSparkColors = FinSparkColors(
     income = DarkIncome,
     expense = DarkOnSurface,
+    isDark = true,
+    heroTopTint = DarkHeroTopTint,
+    heatmapLevels = DarkHeatmapLevels,
 )
 
 val LocalFinSparkColors = staticCompositionLocalOf { LightFinSparkColors }
@@ -62,10 +71,10 @@ private val LightColors = lightColorScheme(
     onPrimary = LightOnPrimary,
     primaryContainer = LightPrimaryContainer,
     onPrimaryContainer = LightOnPrimaryContainer,
-    secondary = LightPrimary,
-    onSecondary = LightOnPrimary,
-    secondaryContainer = LightSurfaceVariant,
-    onSecondaryContainer = LightOnSurface,
+    secondary = LightSecondary,
+    onSecondary = LightOnSecondary,
+    secondaryContainer = LightSecondaryContainer,
+    onSecondaryContainer = LightOnSecondaryContainer,
     tertiary = LightIncome,
     onTertiary = LightOnPrimary,
     background = LightBackground,
@@ -95,10 +104,10 @@ private val DarkColors = darkColorScheme(
     onPrimary = DarkOnPrimary,
     primaryContainer = DarkPrimaryContainer,
     onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkPrimary,
-    onSecondary = DarkOnPrimary,
-    secondaryContainer = DarkSurfaceVariant,
-    onSecondaryContainer = DarkOnSurface,
+    secondary = DarkSecondary,
+    onSecondary = DarkOnSecondary,
+    secondaryContainer = DarkSecondaryContainer,
+    onSecondaryContainer = DarkOnSecondaryContainer,
     tertiary = DarkIncome,
     onTertiary = DarkOnPrimary,
     background = DarkBackground,

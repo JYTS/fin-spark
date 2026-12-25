@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.finspark.app.R
+import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.finSparkTopBarPadding
@@ -78,6 +79,7 @@ fun SettingsScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 ActiveSettingRow(
                     icon = Icons.Rounded.Category,
+                    badgeKey = "food",
                     title = "分类与标签管理",
                     subtitle = "管理支出/收入一级分类、归档恢复与自由标签",
                     onClick = onOpenCategoryTags,
@@ -89,6 +91,7 @@ fun SettingsScreen(
                 )
                 ActiveSettingRow(
                     icon = Icons.Rounded.CloudUpload,
+                    badgeKey = "transport",
                     title = "本地导出与 WebDAV 快照备份",
                     subtitle = "JSON 全量恢复、CSV 导出与加密 WebDAV",
                     onClick = onOpenBackupSettings,
@@ -100,6 +103,7 @@ fun SettingsScreen(
                 )
                 ActiveSettingRow(
                     icon = Icons.Rounded.AutoAwesome,
+                    badgeKey = "daily",
                     title = "AI 模型配置",
                     subtitle = "管理默认模型与识图专用模型、连通性测试",
                     onClick = onOpenAiModelSettings,
@@ -111,6 +115,7 @@ fun SettingsScreen(
                 )
                 ActiveSettingRow(
                     icon = Icons.Rounded.NotificationsActive,
+                    badgeKey = "entertainment",
                     title = "系统级自动记账",
                     subtitle = if (pendingCaptureCount > 0) {
                         "免 Root 通知监听与 DeepLink · 当前 $pendingCaptureCount 笔待确认"
@@ -126,8 +131,9 @@ fun SettingsScreen(
                 )
                 ActiveSettingRow(
                     icon = Icons.Rounded.Bolt,
+                    badgeKey = "salary",
                     title = "快捷记账与通知栏",
-                    subtitle = "常驻快捷条、一句话记、一键截屏识图与每晚提醒",
+                    subtitle = "常驻快捷条、一句话记、截屏识图与每晚提醒",
                     onClick = onOpenQuickEntrySettings,
                 )
             }
@@ -163,6 +169,7 @@ fun SettingsScreen(
 @Composable
 private fun ActiveSettingRow(
     icon: ImageVector,
+    badgeKey: String,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -175,20 +182,12 @@ private fun ActiveSettingRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        CategoryIconBadge(
+            iconKey = badgeKey,
+            overrideIcon = icon,
+            size = 40.dp,
+            iconSize = 20.dp,
+        )
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,

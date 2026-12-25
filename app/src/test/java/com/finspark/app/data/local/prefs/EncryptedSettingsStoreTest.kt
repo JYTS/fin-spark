@@ -107,4 +107,19 @@ class EncryptedSettingsStoreTest {
         assertTrue(garbageRecover.wasClearedDueToDecryptionFailure)
         job.cancel()
     }
+
+    @Test
+    fun homeHeroDisplayMode_defaultsToDonutAndPersistsSelection() = runTest {
+        val dsFile = File(tempFolder.root, "enc_settings_hero.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+
+        assertEquals(HomeHeroDisplayMode.DONUT, store.observeHomeHeroMode().first())
+
+        store.setHomeHeroMode(HomeHeroDisplayMode.HEATMAP)
+        assertEquals(HomeHeroDisplayMode.HEATMAP, store.observeHomeHeroMode().first())
+
+        store.setHomeHeroMode(HomeHeroDisplayMode.DONUT)
+        assertEquals(HomeHeroDisplayMode.DONUT, store.observeHomeHeroMode().first())
+    }
 }

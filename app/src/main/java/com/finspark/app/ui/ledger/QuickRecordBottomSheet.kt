@@ -77,6 +77,7 @@ import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.ai.AiRecordInputMode
 import com.finspark.app.ui.ai.AiRecordUiState
 import com.finspark.app.ui.ai.AiRecordWorkspaceContent
+import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
@@ -763,37 +764,14 @@ private fun CategorySelectorGrid(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = CategoryIconMapper.iconFor(category.iconKey),
-                                contentDescription = category.name,
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        CategoryIconBadge(
+                            iconKey = category.iconKey,
+                            type = category.type,
+                            contentDescription = category.name,
+                            size = 38.dp,
+                            iconSize = 20.dp,
+                            selected = isSelected,
+                        )
                         Text(
                             text = if (category.isArchived) "${category.name}(归档)" else category.name,
                             style = MaterialTheme.typography.labelSmall,

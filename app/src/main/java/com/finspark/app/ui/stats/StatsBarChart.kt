@@ -47,41 +47,21 @@ import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsReport
 import com.finspark.app.domain.calculator.StatsViewMode
 import com.finspark.app.domain.model.Category
+import com.finspark.app.ui.theme.CategoryColorPalette
 import com.finspark.app.ui.theme.tabularNums
 
 /**
- * Curated soft mineral financial palette aligned with docs/DESIGN.md Emerald Crisp theme.
- * Avoids harsh saturated primaries while providing clear visual distinction across categories
- * and high warm-vs-cool contrast in Income/Expense dual-bar comparison mode.
+ * Curated Vivid-Soft financial palette aligned with docs/DESIGN.md Plan A theme.
+ * Delegates category colors to CategoryColorPalette so Home donut, category badges,
+ * and Stats charts share one consistent semantic color mapping.
  */
 object StatsChartPalette {
-    private val lightCategoryColors = listOf(
-        Color(0xFF0F766E), // Deep Emerald Teal
-        Color(0xFF3B82A6), // Sea-Mist Slate Blue
-        Color(0xFFD47A3E), // Warm Terracotta Amber
-        Color(0xFF4D8B6F), // Botanical Sage
-        Color(0xFF6D68B8), // Muted Indigo Violet
-        Color(0xFFC95B72), // Soft Rose Clay
-        Color(0xFF2A8B9C), // Deep Turquoise
-        Color(0xFF647D79), // Cool Stone Slate
-    )
-
-    private val darkCategoryColors = listOf(
-        Color(0xFF2DD4BF),
-        Color(0xFF60A8CC),
-        Color(0xFFEE9B62),
-        Color(0xFF6EB895),
-        Color(0xFF9893E0),
-        Color(0xFFE88499),
-        Color(0xFF52B8C9),
-        Color(0xFF90AAA5),
-    )
-
-    fun categoryColor(category: Category, isDark: Boolean): Color {
-        val palette = if (isDark) darkCategoryColors else lightCategoryColors
-        val seed = (category.sortOrder.coerceAtLeast(0) + category.id.toInt().coerceAtLeast(0))
-        return palette[Math.floorMod(seed, palette.size)]
-    }
+    fun categoryColor(category: Category, isDark: Boolean): Color =
+        CategoryColorPalette.styleFor(
+            iconKey = category.iconKey,
+            type = category.type,
+            isDark = isDark,
+        ).accentColor
 
     fun compareIncomeBrush(isDark: Boolean): Brush = Brush.verticalGradient(
         colors = if (isDark) {
@@ -111,6 +91,7 @@ object StatsChartPalette {
         isIncome: Boolean,
         isSelected: Boolean,
         isDark: Boolean,
+        allowHighTier: Boolean = true,
     ): Brush {
         if (isIncome) {
             return compareIncomeBrush(isDark)
@@ -118,9 +99,18 @@ object StatsChartPalette {
         if (isSelected) {
             return Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFF5EEAD4), Color(0xFF0D9488))
+                    listOf(Color(0xFF5EEAD4), Color(0xFF14B8A6))
                 } else {
-                    listOf(Color(0xFF14B8A6), Color(0xFF0F766E))
+                    listOf(Color(0xFF10B981), Color(0xFF0D7A6F))
+                },
+            )
+        }
+        if (!allowHighTier) {
+            return Brush.verticalGradient(
+                colors = if (isDark) {
+                    listOf(Color(0xFF2DD4BF), Color(0xFF0D9488))
+                } else {
+                    listOf(Color(0xFF14B8A6), Color(0xFF0D7A6F))
                 },
             )
         }
@@ -128,31 +118,31 @@ object StatsChartPalette {
         return when {
             ratio >= 0.85f -> Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFFF4A971), Color(0xFFD97B42))
+                    listOf(Color(0xFFFBBF24), Color(0xFFD97706))
                 } else {
-                    listOf(Color(0xFFE88D4F), Color(0xFFC86A32))
+                    listOf(Color(0xFFF59E0B), Color(0xFFD97706))
                 },
             )
             ratio >= 0.48f -> Brush.verticalGradient(
                 colors = if (isDark) {
                     listOf(Color(0xFF2DD4BF), Color(0xFF0D9488))
                 } else {
-                    listOf(Color(0xFF14B8A6), Color(0xFF0F766E))
+                    listOf(Color(0xFF14B8A6), Color(0xFF0D7A6F))
                 },
             )
             else -> Brush.verticalGradient(
                 colors = if (isDark) {
-                    listOf(Color(0xFF67C5D6), Color(0xFF3B99AE))
+                    listOf(Color(0xFF7DC0FF), Color(0xFF3B82F6))
                 } else {
-                    listOf(Color(0xFF5BB5C7), Color(0xFF368BA0))
+                    listOf(Color(0xFF60A5FA), Color(0xFF2C75D6))
                 },
             )
         }
     }
 
-    fun tierHighDot(isDark: Boolean): Color = if (isDark) Color(0xFFF4A971) else Color(0xFFD97B42)
-    fun tierMidDot(isDark: Boolean): Color = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
-    fun tierLowDot(isDark: Boolean): Color = if (isDark) Color(0xFF67C5D6) else Color(0xFF368BA0)
+    fun tierHighDot(isDark: Boolean): Color = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+    fun tierMidDot(isDark: Boolean): Color = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0D7A6F)
+    fun tierLowDot(isDark: Boolean): Color = if (isDark) Color(0xFF60A5FA) else Color(0xFF2C75D6)
 }
 
 @Composable
@@ -188,6 +178,7 @@ fun StatsBarChart(
         )
     }
     val maxSingleCents = remember(points) { points.maxOfOrNull { it.activeAmountCents } ?: 0L }
+    val nonZeroSingleCount = remember(points) { points.count { it.activeAmountCents > 0L } }
     val peakIdx = remember(points, maxSingleCents) {
         if (maxSingleCents > 0L) points.indexOfFirst { it.activeAmountCents == maxSingleCents } else -1
     }
@@ -455,6 +446,7 @@ fun StatsBarChart(
                                                         isIncome = isIncome,
                                                         isSelected = isSelected,
                                                         isDark = isDark,
+                                                        allowHighTier = nonZeroSingleCount >= 2,
                                                     )
                                                 } else {
                                                     Brush.verticalGradient(
