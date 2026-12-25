@@ -8,9 +8,12 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +70,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +82,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -107,7 +113,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val INLINE_DETAIL_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
@@ -257,6 +266,7 @@ fun StatsScreen(
         }
 
         PeriodSwipeContainer(
+            periodKey = report.mode to report.periodLabel,
             onPreviousPeriod = onPreviousPeriod,
             onNextPeriod = onNextPeriod,
             modifier = Modifier
@@ -1860,6 +1870,7 @@ private fun StatsFullscreenChartDialog(
 
             // Full-height Landscape Chart Container
             PeriodSwipeContainer(
+                periodKey = report.mode to report.periodLabel,
                 onPreviousPeriod = onPreviousPeriod,
                 onNextPeriod = onNextPeriod,
                 modifier = Modifier
@@ -1930,8 +1941,19 @@ internal fun resolvePeriodSwipeAction(
     else -> PeriodSwipeAction.NONE
 }
 
+internal fun computeSwipeDragOffset(
+    totalDragPx: Float,
+    maxVisualOffsetPx: Float,
+): Float {
+    if (totalDragPx == 0f || maxVisualOffsetPx <= 0f) return 0f
+    val sign = if (totalDragPx > 0f) 1f else -1f
+    val absDrag = abs(totalDragPx)
+    return sign * maxVisualOffsetPx * (absDrag / (absDrag + maxVisualOffsetPx * 1.4f))
+}
+
 @Composable
 private fun PeriodSwipeContainer(
+    periodKey: Any,
     onPreviousPeriod: () -> Unit,
     onNextPeriod: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1942,102 +1964,194 @@ private fun PeriodSwipeContainer(
     val scope = rememberCoroutineScope()
     val currentOnPrevious by rememberUpdatedState(onPreviousPeriod)
     val currentOnNext by rememberUpdatedState(onNextPeriod)
-    val dragOffset = remember { Animatable(0f) }
+    val currentPeriodKeyState = rememberUpdatedState(periodKey)
 
-    val distanceThresholdPx = with(density) { 56.dp.toPx() }
-    val flickMinDistancePx = with(density) { 24.dp.toPx() }
-    val flickVelocityThresholdPx = with(density) { 450.dp.toPx() }
-    val maxVisualOffsetPx = with(density) { 32.dp.toPx() }
+    val visualOffsetPx = remember { mutableFloatStateOf(0f) }
+    val visualAlpha = remember { mutableFloatStateOf(1f) }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    var transitionJob by remember { mutableStateOf<Job?>(null) }
+
+    val minDistancePx = with(density) { 96.dp.toPx() }
+    val defaultDistancePx = with(density) { 108.dp.toPx() }
+    val maxDistancePx = with(density) { 132.dp.toPx() }
+    val flickMinDistancePx = with(density) { 64.dp.toPx() }
+    val flickVelocityThresholdPx = with(density) { 950.dp.toPx() }
+    val maxDragVisualPx = with(density) { 96.dp.toPx() }
+    val exitDistancePx = with(density) { 104.dp.toPx() }
+    val enterDistancePx = with(density) { 72.dp.toPx() }
+
+    val distanceThresholdPx = if (containerWidthPx > 0) {
+        (containerWidthPx * 0.28f).coerceIn(minDistancePx, maxDistancePx)
+    } else {
+        defaultDistancePx
+    }
+    val currentDistanceThresholdPx by rememberUpdatedState(distanceThresholdPx)
+
+    fun startCommitTransition(action: PeriodSwipeAction) {
+        val direction = if (action == PeriodSwipeAction.PREVIOUS) 1f else -1f
+        val startOffset = visualOffsetPx.floatValue
+        val startAlpha = visualAlpha.floatValue
+        val exitTarget = direction * exitDistancePx
+        val enterStart = -direction * enterDistancePx
+        val beforeKey = currentPeriodKeyState.value
+        transitionJob = scope.launch {
+            try {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 105,
+                        easing = FastOutLinearInEasing,
+                    ),
+                ) { progress, _ ->
+                    visualOffsetPx.floatValue = startOffset + (exitTarget - startOffset) * progress
+                    visualAlpha.floatValue = startAlpha * (1f - progress)
+                }
+                visualOffsetPx.floatValue = enterStart
+                visualAlpha.floatValue = 0f
+                if (action == PeriodSwipeAction.PREVIOUS) {
+                    currentOnPrevious()
+                } else {
+                    currentOnNext()
+                }
+                withTimeoutOrNull(80L) {
+                    snapshotFlow { currentPeriodKeyState.value }.first { it != beforeKey }
+                }
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        easing = FastOutSlowInEasing,
+                    ),
+                ) { progress, _ ->
+                    visualOffsetPx.floatValue = enterStart * (1f - progress)
+                    visualAlpha.floatValue = progress
+                }
+            } finally {
+                visualOffsetPx.floatValue = 0f
+                visualAlpha.floatValue = 1f
+            }
+        }
+    }
+
+    fun startSpringBack() {
+        val startOffset = visualOffsetPx.floatValue
+        val startAlpha = visualAlpha.floatValue
+        transitionJob = scope.launch {
+            try {
+                animate(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ) { progress, _ ->
+                    visualOffsetPx.floatValue = startOffset * (1f - progress)
+                    visualAlpha.floatValue = startAlpha + (1f - startAlpha) * progress
+                }
+            } finally {
+                visualOffsetPx.floatValue = 0f
+                visualAlpha.floatValue = 1f
+            }
+        }
+    }
 
     Box(
-        modifier = modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val pointerId = down.id
-                val touchSlop = viewConfiguration.touchSlop
-                val velocityTracker = VelocityTracker()
-                velocityTracker.addPosition(down.uptimeMillis, down.position)
+        modifier = modifier
+            .onSizeChanged { containerWidthPx = it.width }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (transitionJob?.isActive == true) {
+                        transitionJob?.cancel()
+                        transitionJob = null
+                    }
+                    visualOffsetPx.floatValue = 0f
+                    visualAlpha.floatValue = 1f
 
-                var totalX = 0f
-                var totalY = 0f
-                var lockedHorizontal = false
+                    val pointerId = down.id
+                    val touchSlop = viewConfiguration.touchSlop
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-                try {
-                    while (true) {
-                        val event = awaitPointerEvent(
-                            pass = if (lockedHorizontal) PointerEventPass.Initial else PointerEventPass.Main,
-                        )
-                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-                        if (!lockedHorizontal && change.isConsumed) break
+                    var totalX = 0f
+                    var totalY = 0f
+                    var lockedHorizontal = false
+                    var committed = false
 
-                        if (!change.pressed) {
-                            if (lockedHorizontal) {
-                                val velocityX = velocityTracker.calculateVelocity().x
-                                val shouldTrigger = !change.isConsumed
-                                change.consume()
-                                if (shouldTrigger) {
-                                    when (
-                                        resolvePeriodSwipeAction(
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(
+                                pass = if (lockedHorizontal) PointerEventPass.Initial else PointerEventPass.Main,
+                            )
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!lockedHorizontal && change.isConsumed) break
+
+                            if (!change.pressed) {
+                                if (lockedHorizontal) {
+                                    val velocityX = velocityTracker.calculateVelocity().x
+                                    val shouldTrigger = !change.isConsumed
+                                    change.consume()
+                                    if (shouldTrigger) {
+                                        val action = resolvePeriodSwipeAction(
                                             totalDragPx = totalX,
                                             velocityPxPerSec = velocityX,
-                                            distanceThresholdPx = distanceThresholdPx,
+                                            distanceThresholdPx = currentDistanceThresholdPx,
                                             flickMinDistancePx = flickMinDistancePx,
                                             flickVelocityThresholdPx = flickVelocityThresholdPx,
                                         )
-                                    ) {
-                                        PeriodSwipeAction.PREVIOUS -> {
+                                        if (action != PeriodSwipeAction.NONE) {
+                                            committed = true
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            currentOnPrevious()
+                                            startCommitTransition(action)
                                         }
-                                        PeriodSwipeAction.NEXT -> {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            currentOnNext()
-                                        }
-                                        PeriodSwipeAction.NONE -> Unit
                                     }
                                 }
-                            }
-                            break
-                        }
-
-                        val delta = change.positionChange()
-                        totalX += delta.x
-                        totalY += delta.y
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-
-                        if (!lockedHorizontal) {
-                            val absX = abs(totalX)
-                            val absY = abs(totalY)
-                            if (absY > touchSlop && absY >= absX) {
                                 break
                             }
-                            if (absX > touchSlop && absX > absY * 1.25f) {
-                                lockedHorizontal = true
+
+                            val delta = change.positionChange()
+                            totalX += delta.x
+                            totalY += delta.y
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                            if (!lockedHorizontal) {
+                                val absX = abs(totalX)
+                                val absY = abs(totalY)
+                                if (absY > touchSlop && absY >= absX) {
+                                    break
+                                }
+                                if (absX > touchSlop * 1.25f && absX > absY * 1.6f) {
+                                    lockedHorizontal = true
+                                    change.consume()
+                                    visualOffsetPx.floatValue = computeSwipeDragOffset(totalX, maxDragVisualPx)
+                                    val progress = (absX / currentDistanceThresholdPx).coerceIn(0f, 1f)
+                                    visualAlpha.floatValue = 1f - progress * 0.25f
+                                }
+                            } else {
                                 change.consume()
+                                visualOffsetPx.floatValue = computeSwipeDragOffset(totalX, maxDragVisualPx)
+                                val progress = (abs(totalX) / currentDistanceThresholdPx).coerceIn(0f, 1f)
+                                visualAlpha.floatValue = 1f - progress * 0.25f
                             }
-                        } else {
-                            change.consume()
-                            val damped = (totalX * 0.25f).coerceIn(-maxVisualOffsetPx, maxVisualOffsetPx)
-                            scope.launch { dragOffset.snapTo(damped) }
                         }
-                    }
-                } finally {
-                    if (dragOffset.value != 0f) {
-                        scope.launch {
-                            dragOffset.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                            )
+                    } finally {
+                        if (!committed && (visualOffsetPx.floatValue != 0f || visualAlpha.floatValue != 1f)) {
+                            startSpringBack()
                         }
                     }
                 }
-            }
-        },
+            },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationX = dragOffset.value },
+                .graphicsLayer {
+                    translationX = visualOffsetPx.floatValue
+                    alpha = visualAlpha.floatValue
+                },
         ) {
             content()
         }
