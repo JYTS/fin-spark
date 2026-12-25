@@ -393,34 +393,48 @@ class StatsCalculatorAndViewModelTest {
 
     @Test
     fun periodSwipeResolver_distinguishesDistanceFlickAndCancellation() {
-        val distanceThreshold = 100f
-        val flickMinDistance = 40f
-        val flickVelocityThreshold = 500f
+        val distanceThreshold = 108f
+        val flickMinDistance = 64f
+        val flickVelocityThreshold = 950f
 
         assertEquals(
             PeriodSwipeAction.PREVIOUS,
-            resolvePeriodSwipeAction(120f, 100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+            resolvePeriodSwipeAction(115f, 100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
         assertEquals(
             PeriodSwipeAction.NEXT,
-            resolvePeriodSwipeAction(-120f, -100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+            resolvePeriodSwipeAction(-115f, -100f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
+        // Short/slow drag and short modest flick must NOT trigger accidental switches
         assertEquals(
             PeriodSwipeAction.NONE,
             resolvePeriodSwipeAction(60f, 200f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
         assertEquals(
+            PeriodSwipeAction.NONE,
+            resolvePeriodSwipeAction(35f, 500f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+        )
+        // Intentional fast flick >= 64px & >= 950px/s triggers
+        assertEquals(
             PeriodSwipeAction.PREVIOUS,
-            resolvePeriodSwipeAction(50f, 650f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+            resolvePeriodSwipeAction(70f, 1_000f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
         assertEquals(
             PeriodSwipeAction.NEXT,
-            resolvePeriodSwipeAction(-50f, -650f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+            resolvePeriodSwipeAction(-70f, -1_000f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
+        // Reversed velocity below distance threshold cancels
         assertEquals(
             PeriodSwipeAction.NONE,
-            resolvePeriodSwipeAction(40f, -600f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
+            resolvePeriodSwipeAction(70f, -1_000f, distanceThreshold, flickMinDistance, flickVelocityThreshold),
         )
+
+        // Rubber-band drag curve is symmetric, monotonic, and smoothly bounded
+        val rightSmall = computeSwipeDragOffset(30f, 96f)
+        val rightLarge = computeSwipeDragOffset(300f, 96f)
+        assertTrue(rightSmall in 1f..rightLarge)
+        assertTrue(rightLarge < 96f)
+        assertEquals(-rightSmall, computeSwipeDragOffset(-30f, 96f), 0.001f)
     }
 
     private fun sampleTx(
