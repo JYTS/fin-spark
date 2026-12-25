@@ -2000,7 +2000,7 @@ private fun PeriodSwipeContainer(
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 105,
+                        durationMillis = 75,
                         easing = FastOutLinearInEasing,
                     ),
                 ) { progress, _ ->
@@ -2014,14 +2014,14 @@ private fun PeriodSwipeContainer(
                 } else {
                     currentOnNext()
                 }
-                withTimeoutOrNull(80L) {
+                withTimeoutOrNull(50L) {
                     snapshotFlow { currentPeriodKeyState.value }.first { it != beforeKey }
                 }
                 animate(
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = 220,
+                        durationMillis = 155,
                         easing = FastOutSlowInEasing,
                     ),
                 ) { progress, _ ->
@@ -2045,7 +2045,7 @@ private fun PeriodSwipeContainer(
                     targetValue = 1f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
+                        stiffness = Spring.StiffnessMedium,
                     ),
                 ) { progress, _ ->
                     visualOffsetPx.floatValue = startOffset * (1f - progress)
