@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 2 — **v0.2.1 已发布；UI 方案 A 与双态 Hero 卡 PR 收口中**
-- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 开源发布（https://github.com/JYTS/fin-spark）。现已在独立分支 `feature/ui-contrast-hero` 完成方案 A（净白翡翠 × 琥珀点缀）高对比度升级、鲜明柔彩分类图标全站打通及首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡。
-- **当前分支**：`feature/ui-contrast-hero`（独立 worktree `D:\gemini-work\fin-spark-ui-contrast-hero`，已合入 `origin/main` `v0.2.1`，待合并 PR）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **129/129**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，固定 SHA Review `No findings`，API 36 模拟器浅/深色实测 **0 crash**）
+- **当前阶段**：Phase 2 — **方案 A 视觉升级、周期固定分层（Room v3）、统计页 v3 与 12 色分类配色已验收并推送**
+- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`，方案 A 净白翡翠 × 琥珀主题 + 首页双态 Hero 卡），并在 `main` 完成日常变动/周期固定分层（Room v3 + 首页默认折叠固定卡 + 统计页 v3 清爽布局）及 12 色 Vivid-Soft 分类配色与配色选择器。
+- **当前分支**：`main`（已真机验收并推送 `origin/main`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **136/136**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 签名包真机 `659e2218` 无损覆盖安装验收 **0 crash**）
 
 ---
 
@@ -27,15 +27,17 @@
 | **M5** | 系统级自动记账（Room v2 `pending_captures` + 20+ 银行/电商/自定义 App + 分级跨源去重与智能补全 + 可选高置信自动入账带撤销/修改 + `finspark://record` DeepLink） | 已完成（含模拟器与真机联调） | `testDebugUnitTest` (103/103)、`lintDebug` (0 errors)、`assembleDebug`、多轮 Review 闭环、API 36 模拟器 5 项 E2E 全通 + 真机 `659e2218` 已安装验证 |
 | **v0.2.0** | 零打断记账体验（方案 A+C）：融合保活的常驻快捷条（`VISIBILITY_SECRET`）+ `RemoteInput` 一句话记（原子双向去重+撤销）+ 透明半屏速记弹窗 & `ACTION_SEND` 分享识图 + 按需 `takeScreenshot()` 无障碍服务 + 控制中心磁贴 + 每晚补记提醒 + 设置页 | 已发布（GitHub Release `v0.2.0`） | v0.2-A (`08ed4ce`) / v0.2-B (`6122f4a`) / v0.2-C (`655bd4a`) + review 收口 (`8dabdd9`)：`testDebugUnitTest` (118/118)、`lintDebug` (0 errors)、R8 Release **3.38 MB**、`emulator-5554` 冒烟 **0 crash** |
 | **v0.2.1** | HyperOS 常驻快捷条全宽芯片卡片 & 「FinSpark 截屏记」磁贴 + AI/速记中文 IME 输入错位修复 + 统计/洞察周期切换金额闪烁修复 + 统计页横竖屏左右滑动切周期（防误触阈值、橡皮筋阻尼、快速滑出/滑入过渡） | 已发布（GitHub Release `v0.2.1`） | `685b0c7`..`c749538`：`testDebugUnitTest` (121/121)、`lintDebug` (0 errors)、R8 Release **3.24 MB**、真机 `659e2218` 实测验收通过（0 crash） |
-| **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（`<5%` 极小分类自动合并「其他」、统计单柱对齐方案 A）+ 中性支出金额色 | 已完成（PR 待合并 `feature/ui-contrast-hero`） | `5246577` + `1198419` + `fed9b8e`：`testDebugUnitTest` (**129/129**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings`、`emulator-5554` 浅/深色验收 **0 crash** |
+| **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（`<5%` 极小分类自动合并「其他」、统计单柱对齐方案 A）+ 中性支出金额色 | 已合并（PR #1 → `61084ee`） | `5246577` + `1198419` + `fed9b8e`：`testDebugUnitTest` (**129/129**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings`、`emulator-5554` 浅/深色验收 **0 crash** |
+| **周期固定 + 统计 v3 + 12 色分类** | Room v2→v3（`isPeriodicFixed` / `isPeriodicFixedDefault`，内置 `居住`/`工资`）+ 备份/CSV 兼容 + 首页默认折叠固定卡 + Hero 彩环含固定/热力图不含固定 + 统计页 v3（顶栏固定 `支出\|收入\|结余` + 下拉口径 `全部/仅日常/仅固定`）+ 记账胶囊联动 + 12 色 Vivid-Soft 配色与分类配色选择器（新增 `software`/`subscription` 图标） | 已完成并已推 `main` | `dfd8cbe` + `5539340`：`testDebugUnitTest` (**136/136**，含 `v1→v2→v3` 迁移链与防撞色测试)、`lintDebug` (0 errors)、R8 Release 真机 `659e2218` 无损覆盖安装验收 **0 crash** |
 
 ---
 
 ## 3. 当前待办 / 下次接力起点
 
-- **下一步起点（UI 升级分支收口后）**：
-  1. **实机/模拟器视觉验收并合并**：在 `D:\gemini-work\fin-spark-ui-contrast-hero` 构建安装至模拟器或真机（`659e2218`），核对浅/深色方案 A 对比度、鲜明柔彩分类图标与首页「分类彩环 ⇄ 月度热力图」切换手感，确认后合并回 `main`。
-  2. **真机实测验证**：按需在真机（`659e2218`）验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实公网模型对话/审批/洞察及 WebDAV 备份。
+- **下一步起点**：
+  1. **可选发版**：按需升级版本号并发布 GitHub Release **`v0.3.0`**（含 PR #1 方案 A + 首页双态 Hero + 周期固定分层 + 统计页 v3 + 12 色分类配色）。
+  2. **可选扩展**：如后续有季付/年付需求，可规划归属月与按月分摊（Amortization）以及周期自动入账模板。
+  3. **真机/实网验证**：按需验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实 WebDAV 服务端备份。
 - **未验证项**：
   - 真机 OEM（MIUI/HyperOS）后台保活与真实银行短信模板多样性；真实 WebDAV 服务端按需实网验证。
 
@@ -61,3 +63,4 @@
 | 2026-12-25 | v0.2.0 零打断记账体验（方案 A + C） | 经 `/grill-me` 与交互式 UI 预览确认：合并保活与常驻快捷条（共享 `60_001`、`VISIBILITY_SECRET`）；`RemoteInput` 一句话记走 `PendingCaptureRepository` 同把 `mutex` 原子双向去重（单笔非重复直入带撤销回执，疑似重复与 AI 多笔拦截待确认）；新增 `ACTION_SEND` `content://` 分享截图自动识图 + 默认关闭的纯按需 `QuickScreenshotAccessibilityService`（不读屏幕文字、不监听后台、内存单次缓冲不存相册）；控制中心单磁贴 + `setAndAllowWhileIdle` 每晚补记提醒；版本号升至 `0.2.0` (`versionCode = 2`)。 |
 | 2026-12-26 | v0.2.1 体验修复与统计交互打磨 | 针对真机体验反馈收口：升级通知渠道 `finspark_quick_bar_v2` 并改用纯全宽 `RemoteViews` 解决 HyperOS 折叠与裁切，新增「FinSpark 截屏记」控制中心磁贴；AI 与速记文本框改为同步 Compose `mutableStateOf` 消除中文 IME 错位；统计/洞察 ViewModel 为查询流绑定 key 丢弃过期发射，消除切周期金额闪动；统计页主体与横屏全屏图表新增左右滑动切周期（屏宽 28% / `64dp + 950dp/s` 防误触阈值、同步阻尼跟手、`75ms/155ms` 方向滑出滑入）；版本号升至 `0.2.1` (`versionCode = 3`)。 |
 | 2026-12-26 | 视觉色彩层次升级（方案 A + 双态 Hero 卡） | 经交互式效果图预览确认：采用净白冷灰底板（浅 `#ECEFF3` / 深 `#0A0D10`）+ 翡翠青主色 + 暖琥珀第二强调色（待确认横幅/AI 徽标/待审批）+ 中性支出/翡翠收入；全站打通 `CategoryColorPalette` 鲜明柔彩图标（含统计页 `StatsChartPalette` 联动）；首页总览升级为「分类彩环（默认，`<5%` 合并「其他」）⇄ 月度消费热力图」双态浅色 Hero 卡（`HomeHeroCalculator` 纯 `Long` 运算 + `EncryptedSettingsStore` 本地持久化）。 |
+| 2026-12-26 | 周期固定分层（Room v3）、统计页 v3 与 12 色分类配色 | 经交互式预览确认并合并 PR #1（`61084ee`）后落地：Room v2→v3 新增 `isPeriodicFixed` / `isPeriodicFixedDefault`（内置 `居住`/`工资` 默认固定，AI/自动捕获/速记自动继承，JSON 向后兼容，CSV 末尾追加列）；首页彩环含固定、热力图仅日常，新增默认折叠「本月固定 (N)」卡；统计页顶栏固定 `支出 \| 收入 \| 结余`（支出周/月/年，收入月/年，结余按年双柱锁全部），口径收进右上下拉 `全部/仅日常/仅固定`；扩展 `CategoryColorPalette` 至 12 套无撞色 Vivid-Soft 色系，新增 `software`/`subscription` 图标并在分类编辑弹窗加入 12 色选择器（复用 `colorArgb` 零迁移）。 |
