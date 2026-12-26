@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 2 — **方案 A 视觉升级、周期固定分层（Room v3）、统计页 v3、12 色分类配色与新手向导/配置中心（Setup & Guide）已完成合并**
-- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`，方案 A 净白翡翠 × 琥珀主题 + 首页双态 Hero 卡），并在 `main` 完成日常变动/周期固定分层（Room v3 + 首页默认折叠固定卡 + 统计页 v3 清爽布局）及 12 色 Vivid-Soft 分类配色与配色选择器；PR #2（`Setup & Guide` 新手向导与配置中心）已评审收口并合并。
-- **当前分支**：`main`（已验收并推送 `origin/main`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **148/148**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，双轮异步 Code Review 均 **`No findings`**，`medium_phone` API 36 模拟器浅/深色实测 **0 crash**）
+- **当前阶段**：Phase 2 — **`v0.3.0` 已发布（含方案 A 视觉、周期固定/统计 v3、12 色配色、Setup & Guide 与 AI 提案卡修复）**
+- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 及 **`v0.3.0`** 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`）与 PR #2（`80c49cc`），完成周期固定分层（Room v3）、统计页 v3、12 色分类配色、AI 周期固定适配与提案审批卡可靠性修复，并补齐 MIT `LICENSE` 与新版 `README.md`。
+- **当前分支**：`main`（已真机验收并推送 `origin/main` 与 tag `v0.3.0`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **154/154**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 v2 签名包 **3.34 MB** 真机 `659e2218` 无损覆盖安装 + 真实模型提案审批卡生成/批准/撤销还原全通 **0 crash**）
 
 ---
 
@@ -30,6 +30,7 @@
 | **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（`<5%` 极小分类自动合并「其他」、统计单柱对齐方案 A）+ 中性支出金额色 | 已合并（PR #1 → `61084ee`） | `5246577` + `1198419` + `fed9b8e`：`testDebugUnitTest` (**129/129**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings`、`emulator-5554` 浅/深色验收 **0 crash** |
 | **周期固定 + 统计 v3 + 12 色分类** | Room v2→v3（`isPeriodicFixed` / `isPeriodicFixedDefault`，内置 `居住`/`工资`）+ 备份/CSV 兼容 + 首页默认折叠固定卡 + Hero 彩环含固定/热力图不含固定 + 统计页 v3（顶栏固定 `支出\|收入\|结余` + 下拉口径 `全部/仅日常/仅固定`）+ 记账胶囊联动 + 12 色 Vivid-Soft 配色与分类配色选择器（新增 `software`/`subscription` 图标） | 已完成并已推 `main` | `dfd8cbe` + `5539340`：`testDebugUnitTest` (**136/136**，含 `v1→v2→v3` 迁移链与防撞色测试)、`lintDebug` (0 errors)、R8 Release 真机 `659e2218` 无损覆盖安装验收 **0 crash** |
 | **Setup & Guide（新手向导与配置中心）** | 首次按需分流向导（Step 0 选场景 → 通知快捷与双磁贴 → 自动保活与侧载受限排坑 → AI 双路径分流 [无 Key 引导 DeepSeek + 一键推荐 `ds-flash-low`] → 就绪总览与 4 大隐藏技巧）+ 设置页顶部进度卡 + 空账本引导 + 常驻「配置中心与使用指南」（实时体检清单 + 可展开 FAQ/技巧） | 已合并（PR #2） | `c43c240`..`b85f783` + PR 评审修复：`testDebugUnitTest` (**148/148**)、`lintDebug` (0 errors)、`assembleDebug`、两轮 Review 均 `No findings`、`medium_phone` API 36 模拟器浅/深色 E2E（首次自动弹窗/Step 0–4/空 Key 校验/冷重启防重弹/配置中心与指南）**0 crash** |
+| **v0.3.0** | 整合 PR #1（方案 A 主题 + 双态 Hero）+ 周期固定分层（Room v3）+ 统计页 v3 + 12 色分类配色 + PR #2（Setup & Guide 新手向导与配置中心）+ AI 周期固定口径与提案审批卡全链路修复 + MIT `LICENSE` & 新版 `README.md` | 已发布（GitHub Release `v0.3.0`） | `0599a0f` + release：`testDebugUnitTest` (**154/154**)、`lintDebug` (0 errors)、R8 Release **3.34 MB**（v2 签名）、真机 `659e2218` 无损覆盖安装 + 真实模型提案卡生成/批准/LIFO 撤销还原验收 **0 crash** |
 
 ---
 
@@ -66,3 +67,4 @@
 | 2026-12-26 | 视觉色彩层次升级（方案 A + 双态 Hero 卡） | 经交互式效果图预览确认：采用净白冷灰底板（浅 `#ECEFF3` / 深 `#0A0D10`）+ 翡翠青主色 + 暖琥珀第二强调色（待确认横幅/AI 徽标/待审批）+ 中性支出/翡翠收入；全站打通 `CategoryColorPalette` 鲜明柔彩图标（含统计页 `StatsChartPalette` 联动）；首页总览升级为「分类彩环（默认，`<5%` 合并「其他」）⇄ 月度消费热力图」双态浅色 Hero 卡（`HomeHeroCalculator` 纯 `Long` 运算 + `EncryptedSettingsStore` 本地持久化）。 |
 | 2026-12-26 | 周期固定分层（Room v3）、统计页 v3 与 12 色分类配色 | 经交互式预览确认并合并 PR #1（`61084ee`）后落地：Room v2→v3 新增 `isPeriodicFixed` / `isPeriodicFixedDefault`（内置 `居住`/`工资` 默认固定，AI/自动捕获/速记自动继承，JSON 向后兼容，CSV 末尾追加列）；首页彩环含固定、热力图仅日常，新增默认折叠「本月固定 (N)」卡；统计页顶栏固定 `支出 \| 收入 \| 结余`（支出周/月/年，收入月/年，结余按年双柱锁全部），口径收进右上下拉 `全部/仅日常/仅固定`；扩展 `CategoryColorPalette` 至 12 套无撞色 Vivid-Soft 色系，新增 `software`/`subscription` 图标并在分类编辑弹窗加入 12 色选择器（复用 `colorArgb` 零迁移）。 |
 | 2026-12-26 | 新手向导与配置中心（Setup & Guide） | 因暂无存量老用户，移除老用户静默跳过判断，全新安装直接进 Step 0 按需分流（仅存 `setup_guide_completed_v1`）；AI 步骤提供「还没有 API Key / 已有 API Key」切换，前者分 3 步引导至 DeepSeek 开放平台并一键推荐 `ds-flash-low`（`deepseek-flash` + 思考强度 `low` + 支持识图）；向导严格不自动开启无确认入账或 AI 文本兜底。 |
+| 2026-12-26 | 修复 AI 声称已提交提案但未弹出审批卡片 | 从协议层、工具层、编排层与 UI 层闭环修复：`OpenAiCompatibleClient` 兼容缺失 `id` 的 `tool_call`、透传 `extra_content` 并支持旧式 `function_call`；`AiRecordParser` 支持 `元` 后缀；`LedgerToolExecutor` 新增账本分类/标签元数据注入、字段别名容错（`id`/`amount_yuan`/`category`/`tags`、字符串化 `operations`、`#id`）与引用新标签时自动合成可勾选前置 `CREATE_TAG` 依赖项；`AiChatViewModel` 将 `MAX_TOOL_ROUNDS` 提至 6、注入分类/标签清单与硬约束，并增加 1-Shot 幻觉自纠（检测到口头声称已提交提案却无提案对象时自动纠偏）及兜底警示；`AiChatContent` 将审批卡片拆为独立 `LazyColumn` item 并修复自动滚动。`:app:testDebugUnitTest` **154/154**、`:app:lintDebug` **0 error**、`:app:assembleRelease` 通过，并在真机 `659e2218` 真实模型下完成「生成提案审批卡 → 批准执行 → LIFO 撤销还原」实测通过（0 crash，测试后账本完全恢复）。 |
