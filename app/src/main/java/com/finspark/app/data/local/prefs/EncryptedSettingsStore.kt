@@ -3,6 +3,7 @@ package com.finspark.app.data.local.prefs
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -615,6 +616,21 @@ class EncryptedSettingsStore(
 
     // endregion
 
+    // region Setup Guide Completion
+
+    fun observeSetupGuideCompleted(): Flow<Boolean> =
+        dataStore.data
+            .map { prefs -> prefs[KEY_SETUP_GUIDE_COMPLETED] ?: false }
+            .flowOn(ioDispatcher)
+
+    suspend fun setSetupGuideCompleted(completed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SETUP_GUIDE_COMPLETED] = completed
+        }
+    }
+
+    // endregion
+
     private fun normalizeAiProfilesConfig(config: AiProfilesConfig): AiProfilesConfig {
         val list = config.profiles
         if (list.isEmpty()) return AiProfilesConfig()
@@ -674,6 +690,7 @@ class EncryptedSettingsStore(
         internal val KEY_QUICK_ENTRY_CONFIG = stringPreferencesKey("quick_entry_config_v1")
         internal val KEY_EVENING_REMINDER_LAST_FIRED = stringPreferencesKey("evening_reminder_last_fired_date_v1")
         internal val KEY_HOME_HERO_MODE = stringPreferencesKey("home_hero_mode_v1")
+        internal val KEY_SETUP_GUIDE_COMPLETED = booleanPreferencesKey("setup_guide_completed_v1")
         private const val AAD_WEBDAV_CONFIG: String = "finspark:webdav_config:v1"
         private const val AAD_AI_PROFILES: String = "finspark:ai_profiles:v1"
     }

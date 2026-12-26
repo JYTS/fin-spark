@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +45,7 @@ import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.finSparkTopBarPadding
+import com.finspark.app.ui.theme.tabularNums
 
 @Composable
 fun SettingsScreen(
@@ -51,6 +55,9 @@ fun SettingsScreen(
     onOpenAutoCaptureSettings: () -> Unit = {},
     onOpenQuickEntrySettings: () -> Unit = {},
     pendingCaptureCount: Int = 0,
+    setupReadinessDone: Int = 0,
+    setupReadinessTotal: Int = 4,
+    onOpenSetupGuideHub: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -67,6 +74,12 @@ fun SettingsScreen(
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(vertical = 4.dp),
+        )
+
+        SetupGuideEntryCard(
+            done = setupReadinessDone,
+            total = setupReadinessTotal,
+            onClick = onOpenSetupGuideHub,
         )
 
         // Active Settings Card (M1 + M2)
@@ -160,6 +173,112 @@ fun SettingsScreen(
                     text = stringResource(R.string.app_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupGuideEntryCard(
+    done: Int,
+    total: Int,
+    onClick: () -> Unit,
+) {
+    val safeTotal = total.coerceAtLeast(1)
+    val safeDone = done.coerceIn(0, safeTotal)
+    val progress = safeDone.toFloat() / safeTotal.toFloat()
+    val allReady = safeDone == safeTotal
+
+    Surface(
+        shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            FinSparkDesign.colors.heroTopTint,
+                            MaterialTheme.colorScheme.surface,
+                        ),
+                    ),
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CategoryIconBadge(
+                    iconKey = "salary",
+                    overrideIcon = Icons.Rounded.Explore,
+                    size = 40.dp,
+                    iconSize = 20.dp,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "配置中心与使用指南",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (allReady) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        ) {
+                            Text(
+                                text = "$safeDone/$safeTotal",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (allReady) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "查看权限体检、DeepSeek 推荐配置与功能技巧",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }

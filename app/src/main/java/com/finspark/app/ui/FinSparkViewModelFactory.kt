@@ -16,6 +16,7 @@ import com.finspark.app.ui.settings.AutoCaptureSettingsViewModel
 import com.finspark.app.ui.settings.BackupSettingsViewModel
 import com.finspark.app.ui.settings.CategoryTagViewModel
 import com.finspark.app.ui.settings.QuickEntrySettingsViewModel
+import com.finspark.app.ui.settings.SetupGuideViewModel
 import com.finspark.app.ui.stats.StatsViewModel
 
 object FinSparkViewModelFactory {
@@ -125,6 +126,14 @@ object FinSparkViewModelFactory {
             val container = (this[APPLICATION_KEY] as FinSparkApp).container
             QuickEntrySettingsViewModel(
                 encryptedSettingsStore = container.encryptedSettingsStore,
+            )
+        }
+        initializer {
+            val container = (this[APPLICATION_KEY] as FinSparkApp).container
+            SetupGuideViewModel(
+                encryptedSettingsStore = container.encryptedSettingsStore,
+                openAiCompatibleClient = container.openAiCompatibleClient,
+                clock = container.clock,
             )
         }
         initializer {
