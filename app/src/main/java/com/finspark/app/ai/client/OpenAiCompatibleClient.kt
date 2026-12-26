@@ -46,6 +46,7 @@ data class AiToolCall(
     val id: String,
     val name: String,
     val argumentsJson: String,
+    val extraContent: JsonObject? = null,
 )
 
 data class AiChatMessage(
@@ -523,7 +524,9 @@ class OpenAiCompatibleClient internal constructor(
             val reasoning = messageObj["reasoning_content"]?.let { elem ->
                 if (elem is JsonPrimitive) elem.contentOrNull else null
             }
-            val toolCalls = extractToolCalls(messageObj["tool_calls"])
+            val toolCalls = extractToolCalls(messageObj["tool_calls"]).ifEmpty {
+                extractLegacyFunctionCall(messageObj["function_call"])
+            }
             val finishReason = firstChoice["finish_reason"]?.let { elem ->
                 if (elem is JsonPrimitive) elem.contentOrNull else null
             }
@@ -620,6 +623,9 @@ class OpenAiCompatibleClient internal constructor(
                                                                 put("arguments", tc.argumentsJson)
                                                             },
                                                         )
+                                                        tc.extraContent?.let { extra ->
+                                                            put("extra_content", extra)
+                                                        }
                                                     },
                                                 )
                                             }
@@ -678,20 +684,36 @@ class OpenAiCompatibleClient internal constructor(
 
     private fun extractToolCalls(element: JsonElement?): List<AiToolCall> {
         val arr = element as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { item ->
-            val obj = item as? JsonObject ?: return@mapNotNull null
-            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            val fnObj = obj["function"] as? JsonObject ?: return@mapNotNull null
-            val name = (fnObj["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            val args = when (val rawArgs = fnObj["arguments"]) {
-                is JsonPrimitive -> rawArgs.contentOrNull?.trim()?.ifEmpty { "{}" } ?: "{}"
-                is JsonObject -> json.encodeToString(JsonObject.serializer(), rawArgs)
-                else -> "{}"
-            }
-            AiToolCall(id = id, name = name, argumentsJson = args)
+        return arr.mapIndexedNotNull { index, item ->
+            val obj = item as? JsonObject ?: return@mapIndexedNotNull null
+            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "call_${index + 1}"
+            val fnObj = obj["function"] as? JsonObject ?: return@mapIndexedNotNull null
+            val name = (fnObj["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@mapIndexedNotNull null
+            val args = extractToolArguments(fnObj["arguments"])
+            val extraContent = obj["extra_content"] as? JsonObject
+            AiToolCall(
+                id = id,
+                name = name,
+                argumentsJson = args,
+                extraContent = extraContent,
+            )
         }
+    }
+
+    private fun extractLegacyFunctionCall(element: JsonElement?): List<AiToolCall> {
+        val fnObj = element as? JsonObject ?: return emptyList()
+        val name = (fnObj["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return emptyList()
+        val args = extractToolArguments(fnObj["arguments"])
+        return listOf(AiToolCall(id = "call_1", name = name, argumentsJson = args))
+    }
+
+    private fun extractToolArguments(rawArgs: JsonElement?): String = when (rawArgs) {
+        is JsonPrimitive -> rawArgs.contentOrNull?.trim()?.ifEmpty { "{}" } ?: "{}"
+        is JsonObject -> json.encodeToString(JsonObject.serializer(), rawArgs)
+        else -> "{}"
     }
 
     private fun extractSafeErrorMessage(

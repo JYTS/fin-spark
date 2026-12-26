@@ -272,8 +272,9 @@ class AiChatAndInsightsViewModelTest {
         backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
-        // 4 consecutive tool_calls rounds -> round 4 MUST append tool result before 5th wrap-up with tools=null
-        repeat(4) { i ->
+        // Consecutive MAX_TOOL_ROUNDS tool_calls rounds -> final round MUST append tool result before wrap-up with tools=null
+        val maxRounds = AiChatViewModel.MAX_TOOL_ROUNDS
+        repeat(maxRounds) { i ->
             server.enqueue(
                 MockResponse().setResponseCode(200).setBody(
                     """
@@ -313,12 +314,12 @@ class AiChatAndInsightsViewModelTest {
             waited++
         }
         assertEquals("总结完成", vm.uiState.value.messages.last().content)
-        repeat(4) { server.takeRequest() }
+        repeat(maxRounds) { server.takeRequest() }
         val wrapUpReq = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertFalse(wrapUpReq.containsKey("tools"))
         val lastMsgInWrapUp = wrapUpReq["messages"]!!.jsonArray.last().jsonObject
         assertEquals("tool", lastMsgInWrapUp["role"]!!.jsonPrimitive.content)
-        assertEquals("call_r3", lastMsgInWrapUp["tool_call_id"]!!.jsonPrimitive.content)
+        assertEquals("call_r${maxRounds - 1}", lastMsgInWrapUp["tool_call_id"]!!.jsonPrimitive.content)
 
         // Next turn: Round 1 HTTP 400 triggers automatic non-tool fallback
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"tools unsupported"}}"""))
@@ -659,6 +660,106 @@ class AiChatAndInsightsViewModelTest {
         )
         insightsVm.updateCustomFocus("重点看餐饮")
         assertEquals("重点看餐饮", insightsVm.customFocusInputState)
+    }
+
+    @Test
+    fun chatVm_nudgesHallucinatedProposalAddsWarningOnPersistentFailureAndAvoidsFalsePositives() = runTest(testDispatcher) {
+        seedDefaultProfile()
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }
+        val dec12 = LocalDate.of(2026, 12, 12).atTime(LocalTime.of(12, 0)).atZone(zone).toInstant().toEpochMilli()
+        val txId = (txRepo.createTransaction(2_800L, TransactionType.EXPENSE, food.id, "拿铁", dec12) as SaveTransactionResult.Success).transactionId
+
+        val vm = newChatVm()
+        backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // 0. Direct unit checks for claimsProposalWasCreated (positive + negative guards)
+        assertTrue(vm.claimsProposalWasCreated("已为您提交变更提案，请在下方审批卡片中确认。"))
+        assertTrue(vm.claimsProposalWasCreated("提案已生成，请核对后执行。"))
+        assertTrue(vm.claimsProposalWasCreated("请点击下方审批卡片勾选并批准执行。"))
+        assertFalse(vm.claimsProposalWasCreated("尚未提交提案，因为缺少流水 ID。"))
+        assertFalse(vm.claimsProposalWasCreated("未能生成审批卡，请稍后再试。"))
+        assertFalse(vm.claimsProposalWasCreated("我可以为你生成变更提案，需要吗？"))
+        assertFalse(vm.claimsProposalWasCreated("本月餐饮共消费 28.00 元。"))
+
+        // 1. Hallucination self-correction succeeds:
+        // Round 1: search_transactions -> Round 2: claims proposal without tool_call -> nudge -> Round 3: real propose_ledger_changes -> Round 4: stop
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"s1","type":"function","function":{"name":"search_transactions","arguments":"{\"start_date\":\"2026-12-01\",\"end_date\":\"2026-12-22\",\"keyword\":\"拿铁\"}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已为您提交提案，请在下方审批卡片确认。"}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"p1","type":"function","function":{"name":"propose_ledger_changes","arguments":"{\"summary\":\"给拿铁改备注\",\"operations\":[{\"op\":\"UPDATE_TRANSACTION\",\"transaction_id\":$txId,\"note\":\"冰拿铁\"}]}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已在下方生成审批卡片，请核对后批准。"}}]}""",
+            ),
+        )
+
+        vm.sendQuickPrompt("把拿铁备注改成冰拿铁")
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.isSending && waited < 100) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        val firstMsg = vm.uiState.value.messages.last()
+        assertNotNull("Expected proposal card after self-correction nudge", firstMsg.proposalCard)
+        assertEquals(ProposalCardStatus.PENDING, firstMsg.proposalCard!!.status)
+        repeat(4) { server.takeRequest() }
+
+        // 2. Persistent failure after REJECTED proposal appends clear system warning & badge
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"bad_p","type":"function","function":{"name":"propose_ledger_changes","arguments":"{\"summary\":\"不存在\",\"operations\":[{\"op\":\"UPDATE_TRANSACTION\",\"transaction_id\":99999,\"note\":\"x\"}]}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已为您提交修改提案，请在下方卡片确认。"}}]}""",
+            ),
+        )
+        // Still refuses to call tool after nudge
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"已为您提交修改提案，请在下方卡片确认。"}}]}""",
+            ),
+        )
+        vm.sendQuickPrompt("修改不存在的流水")
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isSending && waited < 100) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        val warnMsg = vm.uiState.value.messages.last()
+        assertNull(warnMsg.proposalCard)
+        assertTrue(warnMsg.content.contains("未生成审批卡片"))
+        assertTrue(warnMsg.content.contains("找不到流水 #99999"))
+        assertTrue(warnMsg.toolSummary.orEmpty().contains("未生成审批卡"))
+        repeat(3) { server.takeRequest() }
+
+        // 3. Normal query / inquiry reply does NOT trigger extra retry request
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"我可以为你生成变更提案，需要我提交吗？"}}]}""",
+            ),
+        )
+        vm.sendQuickPrompt("我需要整理标签吗")
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isSending && waited < 80) {
+            Thread.sleep(20); advanceUntilIdle(); waited++
+        }
+        assertEquals("我可以为你生成变更提案，需要我提交吗？", vm.uiState.value.messages.last().content)
+        assertEquals(1, server.requestCount - 7)
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {

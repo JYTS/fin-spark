@@ -11,10 +11,12 @@ import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.toDomain
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
 import com.finspark.app.domain.calculator.SpendingPatternAnalyzer
+import com.finspark.app.domain.calculator.StatsLedgerScope
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.LedgerTransaction
 import com.finspark.app.domain.model.TransactionType
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -25,9 +27,11 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -39,6 +43,7 @@ data class ToolExecutionOutput(
     val toolResultJson: String,
     val traceLabel: String,
     val preparedProposal: PreparedProposal? = null,
+    val rejectionErrors: List<String> = emptyList(),
 )
 
 /**
@@ -67,7 +72,7 @@ class LedgerToolExecutor(
     fun toolDefinitions(): List<AiToolDefinition> = listOf(
         AiToolDefinition(
             name = TOOL_GET_PERIOD_SUMMARY,
-            description = "查询指定日期闭区间（最多 366 天）内的总支出、总收入、结余、笔数、各分类金额与占比以及标签汇总。",
+            description = "查询指定日期闭区间（最多 366 天）内的总支出、总收入、结余、笔数、日常/固定拆解、各分类金额与占比以及标签汇总。",
             parametersSchema = buildJsonObject {
                 put("type", "object")
                 put(
@@ -75,6 +80,7 @@ class LedgerToolExecutor(
                     buildJsonObject {
                         put("start_date", stringProp("开始日期 YYYY-MM-DD（含）"))
                         put("end_date", stringProp("结束日期 YYYY-MM-DD（含）"))
+                        put("scope", stringProp("可选口径过滤：all（全部，默认）、daily（仅日常变动）或 fixed（仅周期固定项如房租/工资/订阅）"))
                     },
                 )
                 put("required", buildJsonArray { add(JsonPrimitive("start_date")); add(JsonPrimitive("end_date")) })
@@ -82,7 +88,7 @@ class LedgerToolExecutor(
         ),
         AiToolDefinition(
             name = TOOL_SEARCH_TRANSACTIONS,
-            description = "按日期、收支类型、分类、标签、备注关键词或金额范围检索流水明细（返回稳定 transaction id，用于查账或后续发起修改/删除提案）。",
+            description = "按日期、收支类型、周期固定口径、分类、标签、备注关键词或金额范围检索流水明细（返回稳定 transaction id 与 is_periodic_fixed，用于查账或后续发起修改/删除提案）。",
             parametersSchema = buildJsonObject {
                 put("type", "object")
                 put(
@@ -91,6 +97,7 @@ class LedgerToolExecutor(
                         put("start_date", stringProp("开始日期 YYYY-MM-DD（含）"))
                         put("end_date", stringProp("结束日期 YYYY-MM-DD（含）"))
                         put("type", stringProp("可选：EXPENSE 或 INCOME"))
+                        put("scope", stringProp("可选口径过滤：all（默认）、daily（仅日常）或 fixed（仅周期固定）"))
                         put("category_name", stringProp("可选：分类名称"))
                         put("tag_name", stringProp("可选：标签名称（不含 #）"))
                         put("keyword", stringProp("可选：备注关键词（不区分大小写）"))
@@ -114,6 +121,7 @@ class LedgerToolExecutor(
                         put("end_date", stringProp("结束日期 YYYY-MM-DD（含）"))
                         put("granularity", stringProp("分桶粒度：DAY、WEEK 或 MONTH"))
                         put("type", stringProp("可选：EXPENSE 或 INCOME"))
+                        put("scope", stringProp("可选口径过滤：all（默认）、daily（仅日常）或 fixed（仅周期固定）"))
                         put("category_name", stringProp("可选：限定某个分类名称"))
                     },
                 )
@@ -137,6 +145,7 @@ class LedgerToolExecutor(
                     buildJsonObject {
                         put("start_date", stringProp("开始日期 YYYY-MM-DD（含）"))
                         put("end_date", stringProp("结束日期 YYYY-MM-DD（含）"))
+                        put("scope", stringProp("可选口径过滤：all（默认）、daily（仅日常）或 fixed（仅周期固定）"))
                     },
                 )
                 put("required", buildJsonArray { add(JsonPrimitive("start_date")); add(JsonPrimitive("end_date")) })
@@ -144,7 +153,7 @@ class LedgerToolExecutor(
         ),
         AiToolDefinition(
             name = TOOL_PROPOSE_LEDGER_CHANGES,
-            description = "仅生成待用户审批的账本数据变更提案（绝不直接写库）。用户将在 Diff 审批卡片中逐项勾选并批准后生效。修改/删除流水前必须先用 search_transactions 查出真实 transaction_id。",
+            description = "仅生成待用户审批的账本数据变更提案（绝不直接写库）。仅当本工具返回 status=\"PROPOSAL_CREATED_AWAITING_USER_APPROVAL\" 时客户端才会弹出审批卡片；若返回 REJECTED 则未生成任何卡片。修改/删除流水前必须先用 search_transactions 查出真实 transaction_id。",
             parametersSchema = buildJsonObject {
                 put("type", "object")
                 put(
@@ -175,6 +184,8 @@ class LedgerToolExecutor(
                                                 put("category_name", stringProp("分类名称（新建/修改流水或新建/恢复分类）"))
                                                 put("date", stringProp("YYYY-MM-DD"))
                                                 put("note", stringProp("备注文本"))
+                                                put("is_periodic_fixed", booleanProp("可选：CREATE_TRANSACTION / UPDATE_TRANSACTION 是否标记为周期固定项（如房租/工资/订阅）"))
+                                                put("is_periodic_fixed_default", booleanProp("可选：CREATE_CATEGORY 新建分类是否默认归入周期固定项"))
                                                 put("set_tags", stringArrayProp("覆盖整组标签名称列表"))
                                                 put("add_tags", stringArrayProp("增量添加的标签名称列表"))
                                                 put("remove_tags", stringArrayProp("增量移除的标签名称列表"))
@@ -221,6 +232,41 @@ class LedgerToolExecutor(
     }
 
     /**
+     * Builds a compact metadata block listing active/archived categories and existing tags
+     * so the model can reuse exact names without guessing or triggering REJECTED proposals.
+     */
+    suspend fun buildLedgerMetadataPromptBlock(): String {
+        val allCategories = categoryDao.getAllOnce()
+        val allTags = tagDao.getAllOnce()
+
+        val activeExpenses = allCategories
+            .filter { !it.isArchived && it.type == TransactionType.EXPENSE.dbValue }
+            .joinToString("、") { if (it.isPeriodicFixedDefault) "${it.name}(默认固定)" else it.name }
+            .ifBlank { "无" }
+        val activeIncomes = allCategories
+            .filter { !it.isArchived && it.type == TransactionType.INCOME.dbValue }
+            .joinToString("、") { if (it.isPeriodicFixedDefault) "${it.name}(默认固定)" else it.name }
+            .ifBlank { "无" }
+        val archivedCategories = allCategories
+            .filter { it.isArchived }
+            .joinToString("、") {
+                val typeLabel = if (it.type == TransactionType.INCOME.dbValue) "收入" else "支出"
+                "${it.name}($typeLabel)"
+            }
+        val tagNames = allTags.take(50).joinToString("、") { "#${it.name}" }.ifBlank { "暂无" }
+
+        return buildString {
+            appendLine("当前账本分类与标签清单（请精确复用名称）：")
+            appendLine("- 启用支出分类：$activeExpenses")
+            appendLine("- 启用收入分类：$activeIncomes")
+            if (archivedCategories.isNotBlank()) {
+                appendLine("- 已归档分类（如需使用，须在同次提案包含 RESTORE_CATEGORY）：$archivedCategories")
+            }
+            append("- 已有标签：$tagNames（引用未列出的新标签时，系统会自动在提案中附加可勾选的新建标签项）")
+        }
+    }
+
+    /**
      * Builds a compact JSON summary for the last 3 calendar months plus active categories/tags
      * for non-tool fallback mode (when a model rejects `tools` with HTTP 400/422).
      */
@@ -257,6 +303,8 @@ class LedgerToolExecutor(
                                 put("month", ym.toString())
                                 put("expense_yuan", centsToPlainYuan(exp))
                                 put("income_yuan", centsToPlainYuan(inc))
+                                put("daily_expense_yuan", centsToPlainYuan(list.filter { it.type == TransactionType.EXPENSE && !it.isPeriodicFixed }.sumOf { it.amountCents }))
+                                put("fixed_expense_yuan", centsToPlainYuan(list.filter { it.type == TransactionType.EXPENSE && it.isPeriodicFixed }.sumOf { it.amountCents }))
                                 put("balance_yuan", centsToPlainYuan(inc - exp))
                                 put("count", list.size)
                                 put(
@@ -305,11 +353,16 @@ class LedgerToolExecutor(
     private suspend fun executeGetPeriodSummary(args: JsonObject): ToolExecutionOutput {
         val range = parseInclusiveDateRange(args)
             ?: return ToolExecutionOutput(errorJson("start_date / end_date 无效或超出 366 天上限"), "查询周期汇总（日期无效）")
+        val scope = parseScope(args)
+            ?: return ToolExecutionOutput(errorJson("scope 仅支持 all、daily 或 fixed"), "查询周期汇总（口径无效）")
 
         val txs = transactionDao.getByOccurredAtRangeOnce(range.startMillis, range.endExclusiveMillis)
             .map { it.toDomain() }
+            .filter { matchesScope(it, scope) }
         val expenseCents = txs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
         val incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
+        val fixedExpenseCents = txs.filter { it.type == TransactionType.EXPENSE && it.isPeriodicFixed }.sumOf { it.amountCents }
+        val fixedIncomeCents = txs.filter { it.type == TransactionType.INCOME && it.isPeriodicFixed }.sumOf { it.amountCents }
 
         val expenseCats = txs.filter { it.type == TransactionType.EXPENSE }
             .groupBy { it.category.name }
@@ -333,8 +386,13 @@ class LedgerToolExecutor(
         val payload = buildJsonObject {
             put("start_date", range.startDate.toString())
             put("end_date", range.endDate.toString())
+            put("scope", scope.name.lowercase())
             put("total_expense_yuan", centsToPlainYuan(expenseCents))
+            put("daily_expense_yuan", centsToPlainYuan(expenseCents - fixedExpenseCents))
+            put("fixed_expense_yuan", centsToPlainYuan(fixedExpenseCents))
             put("total_income_yuan", centsToPlainYuan(incomeCents))
+            put("daily_income_yuan", centsToPlainYuan(incomeCents - fixedIncomeCents))
+            put("fixed_income_yuan", centsToPlainYuan(fixedIncomeCents))
             put("balance_yuan", centsToPlainYuan(incomeCents - expenseCents))
             put("transaction_count", txs.size)
             put(
@@ -393,6 +451,8 @@ class LedgerToolExecutor(
     private suspend fun executeSearchTransactions(args: JsonObject): ToolExecutionOutput {
         val range = parseInclusiveDateRange(args)
             ?: return ToolExecutionOutput(errorJson("start_date / end_date 无效或超出 366 天上限"), "检索流水（日期无效）")
+        val scope = parseScope(args)
+            ?: return ToolExecutionOutput(errorJson("scope 仅支持 all、daily 或 fixed"), "检索流水（口径无效）")
 
         val typeFilter = readString(args, "type")?.uppercase()?.let { raw ->
             when (raw) {
@@ -418,7 +478,8 @@ class LedgerToolExecutor(
             .map { it.toDomain() }
 
         val matched = allInRange.filter { tx ->
-            (typeFilter == null || tx.type == typeFilter) &&
+            matchesScope(tx, scope) &&
+                (typeFilter == null || tx.type == typeFilter) &&
                 (categoryNameFilter == null || tx.category.name.equals(categoryNameFilter, ignoreCase = true)) &&
                 (tagNameFilter == null || tx.tags.any { it.name.equals(tagNameFilter, ignoreCase = true) }) &&
                 (keywordFilter == null || tx.note.contains(keywordFilter, ignoreCase = true)) &&
@@ -444,6 +505,7 @@ class LedgerToolExecutor(
                                 put("category_name", tx.category.name)
                                 put("date", localDt.toLocalDate().toString())
                                 put("time", localDt.toLocalTime().format(TIME_HH_MM))
+                                put("is_periodic_fixed", tx.isPeriodicFixed)
                                 put("note", tx.note)
                                 put(
                                     "tags",
@@ -471,6 +533,8 @@ class LedgerToolExecutor(
         if (granularity !in setOf("DAY", "WEEK", "MONTH")) {
             return ToolExecutionOutput(errorJson("granularity 仅支持 DAY、WEEK 或 MONTH"), "查询趋势（粒度无效）")
         }
+        val scope = parseScope(args)
+            ?: return ToolExecutionOutput(errorJson("scope 仅支持 all、daily 或 fixed"), "查询趋势（口径无效）")
         val typeFilter = readString(args, "type")?.uppercase()?.let { raw ->
             when (raw) {
                 "EXPENSE" -> TransactionType.EXPENSE
@@ -483,7 +547,8 @@ class LedgerToolExecutor(
         val txs = transactionDao.getByOccurredAtRangeOnce(range.startMillis, range.endExclusiveMillis)
             .map { it.toDomain() }
             .filter { tx ->
-                (typeFilter == null || tx.type == typeFilter) &&
+                matchesScope(tx, scope) &&
+                    (typeFilter == null || tx.type == typeFilter) &&
                     (categoryNameFilter == null || tx.category.name.equals(categoryNameFilter, ignoreCase = true))
             }
 
@@ -544,6 +609,7 @@ class LedgerToolExecutor(
 
         val payload = buildJsonObject {
             put("granularity", granularity)
+            put("scope", scope.name.lowercase())
             put("start_date", range.startDate.toString())
             put("end_date", range.endDate.toString())
             put(
@@ -572,9 +638,12 @@ class LedgerToolExecutor(
     private suspend fun executeGetSpendingPatterns(args: JsonObject): ToolExecutionOutput {
         val range = parseInclusiveDateRange(args)
             ?: return ToolExecutionOutput(errorJson("start_date / end_date 无效或超出 366 天上限"), "分析消费模式（日期无效）")
+        val scope = parseScope(args)
+            ?: return ToolExecutionOutput(errorJson("scope 仅支持 all、daily 或 fixed"), "分析消费模式（口径无效）")
 
         val txs = transactionDao.getByOccurredAtRangeOnce(range.startMillis, range.endExclusiveMillis)
             .map { it.toDomain() }
+            .filter { matchesScope(it, scope) }
         val latte = spendingPatternAnalyzer.computeLatteFactors(txs)
         val subs = spendingPatternAnalyzer.computeSuspectedSubscriptions(txs, zoneId)
         val topExpenses = spendingPatternAnalyzer.computeTopSingleExpenses(txs)
@@ -582,6 +651,7 @@ class LedgerToolExecutor(
         val payload = buildJsonObject {
             put("start_date", range.startDate.toString())
             put("end_date", range.endDate.toString())
+            put("scope", scope.name.lowercase())
             put(
                 "latte_factors",
                 buildJsonArray {
@@ -645,15 +715,25 @@ class LedgerToolExecutor(
     private suspend fun executeProposeLedgerChanges(args: JsonObject): ToolExecutionOutput {
         val summary = readString(args, "summary")?.trim()?.take(120).orEmpty()
             .ifBlank { "AI 建议的数据变更提案" }
-        val opsArray = args["operations"] as? JsonArray
-            ?: return ToolExecutionOutput(errorJson("operations 必须是非空数组"), "生成变更提案失败")
+        val opsArray = parseOperationsArray(args["operations"])
+            ?: return ToolExecutionOutput(
+                toolResultJson = errorJson("operations 必须是非空数组"),
+                traceLabel = "生成变更提案失败",
+                rejectionErrors = listOf("operations 必须是非空数组"),
+            )
         if (opsArray.isEmpty()) {
-            return ToolExecutionOutput(errorJson("operations 不能为空"), "生成变更提案失败")
+            return ToolExecutionOutput(
+                toolResultJson = errorJson("operations 不能为空"),
+                traceLabel = "生成变更提案失败",
+                rejectionErrors = listOf("operations 不能为空"),
+            )
         }
         if (opsArray.size > MAX_PROPOSAL_OPERATIONS) {
+            val msg = "单次提案最多支持 $MAX_PROPOSAL_OPERATIONS 项操作，请分批整理"
             return ToolExecutionOutput(
-                errorJson("单次提案最多支持 $MAX_PROPOSAL_OPERATIONS 项操作，请分批整理"),
-                "生成变更提案超限",
+                toolResultJson = errorJson(msg),
+                traceLabel = "生成变更提案超限",
+                rejectionErrors = listOf(msg),
             )
         }
 
@@ -666,13 +746,14 @@ class LedgerToolExecutor(
         val touchedTxIds = mutableSetOf<Long>()
         val touchedTagIds = mutableSetOf<Long>()
         val pendingRenameTargetsLower = mutableSetOf<String>()
+        var autoTagSeq = 1
 
         val preparedItems = mutableListOf<PreparedMutationItem>()
         val errors = mutableListOf<String>()
 
         // Pre-pass: load referenced transaction IDs once in batch
         val referencedTxIds = opsArray.mapNotNull { elem ->
-            (elem as? JsonObject)?.let { readLong(it, "transaction_id") }
+            (elem as? JsonObject)?.let { readTransactionId(it) }
         }.distinct()
         val txById: Map<Long, TransactionWithDetails> = if (referencedTxIds.isEmpty()) {
             emptyMap()
@@ -735,6 +816,7 @@ class LedgerToolExecutor(
                         pendingTagsByLower = pendingTagsByLower,
                         preparedItems = preparedItems,
                         errors = errors,
+                        nextAutoTagItemId = { "item_auto_tag_${autoTagSeq++}" },
                     )
                 }
                 "UPDATE_TRANSACTION" -> {
@@ -750,6 +832,7 @@ class LedgerToolExecutor(
                         pendingTagsByLower = pendingTagsByLower,
                         preparedItems = preparedItems,
                         errors = errors,
+                        nextAutoTagItemId = { "item_auto_tag_${autoTagSeq++}" },
                     )
                 }
                 "DELETE_TRANSACTION" -> {
@@ -810,11 +893,16 @@ class LedgerToolExecutor(
                     "errors",
                     buildJsonArray { errors.forEach { add(JsonPrimitive(it)) } },
                 )
+                put(
+                    "note",
+                    "提案校验未通过，客户端未生成任何审批卡片。请根据 errors 修正参数后重新调用 propose_ledger_changes；严禁在未成功生成提案时向用户声称已提交提案。",
+                )
             }
             return ToolExecutionOutput(
                 toolResultJson = json.encodeToString(JsonObject.serializer(), errBody),
                 preparedProposal = null,
                 traceLabel = "变更提案校验未通过（${errors.size} 处错误）",
+                rejectionErrors = errors,
             )
         }
 
@@ -856,7 +944,9 @@ class LedgerToolExecutor(
             errors.add("第 ${idx + 1} 项缺少有效 type（EXPENSE/INCOME）")
             return
         }
-        val name = readString(obj, "category_name")?.trim()?.take(16).orEmpty()
+        val name = (readString(obj, "category_name")
+            ?: readString(obj, "category")
+            ?: readString(obj, "name"))?.trim()?.take(16).orEmpty()
         if (name.isEmpty()) {
             errors.add("第 ${idx + 1} 项缺少分类名 category_name")
             return
@@ -905,6 +995,7 @@ class LedgerToolExecutor(
         }
 
         val iconKey = if (type == TransactionType.INCOME) "other_income" else "other_expense"
+        val isPeriodicFixedDefault = readBoolean(obj, "is_periodic_fixed_default") ?: false
         val ref = CategoryRef.Pending(pendingKey = pendingKey, name = name, type = type)
         pendingCategoriesByKey[pendingKey] = itemId to ref
         preparedItems.add(
@@ -913,13 +1004,14 @@ class LedgerToolExecutor(
                 kind = ProposalOperationKind.CREATE_CATEGORY,
                 title = "新建${typeLabel}分类「$name」",
                 beforeSummary = "无此${typeLabel}分类",
-                afterSummary = "新增活跃${typeLabel}分类「$name」",
+                afterSummary = "新增活跃${typeLabel}分类「$name」${if (isPeriodicFixedDefault) "（默认周期固定）" else ""}",
                 action = PreparedMutationAction.CreateCategory(
                     pendingKey = pendingKey,
                     name = name,
                     type = type,
                     iconKey = iconKey,
                     colorArgb = CategoryRepository.DEFAULT_CATEGORY_COLOR_ARGB,
+                    isPeriodicFixedDefault = isPeriodicFixedDefault,
                 ),
             ),
         )
@@ -934,7 +1026,9 @@ class LedgerToolExecutor(
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
-        val cleanName = readString(obj, "tag_name")?.trim()?.removePrefix("#")?.take(16).orEmpty()
+        val cleanName = (readString(obj, "tag_name")
+            ?: readString(obj, "tag")
+            ?: readString(obj, "name"))?.trim()?.removePrefix("#")?.take(16).orEmpty()
         if (cleanName.isEmpty()) {
             errors.add("第 ${idx + 1} 项缺少标签名 tag_name")
             return
@@ -969,9 +1063,10 @@ class LedgerToolExecutor(
         allCategories: List<CategoryEntity>,
         allTags: List<TagEntity>,
         pendingCategoriesByKey: Map<String, Pair<String, CategoryRef.Pending>>,
-        pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
+        pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
+        nextAutoTagItemId: () -> String,
     ) {
         val rawType = readString(obj, "type")?.trim()?.ifEmpty { null }
         val type = if (rawType == null) {
@@ -982,12 +1077,14 @@ class LedgerToolExecutor(
                 return
             }
         }
-        val amountCents = readString(obj, "amount")?.let { AiRecordParser.parseAmountCentsStrict(it) }
+        val amountCents = (readString(obj, "amount") ?: readString(obj, "amount_yuan"))?.let {
+            AiRecordParser.parseAmountCentsStrict(it)
+        }
         if (amountCents == null) {
             errors.add("第 ${idx + 1} 项新增流水金额无效")
             return
         }
-        val catName = readString(obj, "category_name")?.trim().orEmpty()
+        val catName = (readString(obj, "category_name") ?: readString(obj, "category"))?.trim().orEmpty()
         val (catRef, catDepId) = resolveCategoryForProposal(
             type = type,
             rawName = catName,
@@ -1012,14 +1109,22 @@ class LedgerToolExecutor(
         val occurredAt = LedgerDateTimeHelper.combineDateWithReferenceTime(date, clock.instant(), zoneId)
         val note = readString(obj, "note")?.trim()?.take(120).orEmpty()
 
-        val tagNames = readStringList(obj, "set_tags").ifEmpty { readStringList(obj, "add_tags") }
+        val tagNames = readStringList(obj, "set_tags")
+            .ifEmpty { readStringList(obj, "add_tags") }
+            .ifEmpty { readStringList(obj, "tags") }
         val deps = linkedSetOf<String>()
         if (catDepId != null) deps.add(catDepId)
         val tagRefs = mutableListOf<TagRef>()
         for (rawTag in tagNames) {
-            val resolved = resolveTagForProposal(rawTag, allTags, pendingTagsByLower)
+            val resolved = resolveOrSynthesizeTagForProposal(
+                rawName = rawTag,
+                allTags = allTags,
+                pendingTagsByLower = pendingTagsByLower,
+                preparedItems = preparedItems,
+                nextAutoTagItemId = nextAutoTagItemId,
+            )
             if (resolved == null) {
-                errors.add("第 ${idx + 1} 项引用了不存在的标签「#$rawTag」（请先在同提案中 CREATE_TAG）")
+                errors.add("第 ${idx + 1} 项标签名无效：「#$rawTag」")
                 return
             }
             tagRefs.add(resolved.first)
@@ -1030,6 +1135,23 @@ class LedgerToolExecutor(
             is CategoryRef.Existing -> catRef.name
             is CategoryRef.Pending -> "${catRef.name}(新建)"
         }
+        val explicitFixed = readBoolean(obj, "is_periodic_fixed")
+        val inheritedFixed = when (catRef) {
+            is CategoryRef.Existing -> allCategories.firstOrNull { it.id == catRef.categoryId }?.isPeriodicFixedDefault == true
+            is CategoryRef.Pending -> preparedItems.firstNotNullOfOrNull { item ->
+                when (val act = item.action) {
+                    is PreparedMutationAction.CreateCategory -> if (act.pendingKey == catRef.pendingKey) act.isPeriodicFixedDefault else null
+                    is PreparedMutationAction.RestoreCategory -> if (act.pendingKey == catRef.pendingKey) {
+                        allCategories.firstOrNull { it.id == act.categoryId }?.isPeriodicFixedDefault == true
+                    } else {
+                        null
+                    }
+                    else -> null
+                }
+            } == true
+        }
+        val effectiveFixed = explicitFixed ?: inheritedFixed
+        val fixedSuffix = if (effectiveFixed) " · 周期固定" else ""
         val sign = if (type == TransactionType.INCOME) "+" else "-"
         val tagSuffix = if (tagRefs.isEmpty()) "" else " · " + tagRefs.joinToString(" ") { "#${it.displayName()}" }
         preparedItems.add(
@@ -1038,7 +1160,7 @@ class LedgerToolExecutor(
                 kind = ProposalOperationKind.CREATE_TRANSACTION,
                 title = "新增${if (type == TransactionType.INCOME) "收入" else "支出"} ${LedgerCurrency.formatCents(amountCents)}",
                 beforeSummary = "新增一笔账单记录",
-                afterSummary = "$date · $catDisplay · $sign${LedgerCurrency.formatCents(amountCents)}${if (note.isNotBlank()) " · $note" else ""}$tagSuffix",
+                afterSummary = "$date · $catDisplay · $sign${LedgerCurrency.formatCents(amountCents)}$fixedSuffix${if (note.isNotBlank()) " · $note" else ""}$tagSuffix",
                 dependsOnItemIds = deps,
                 action = PreparedMutationAction.CreateTransaction(
                     amountCents = amountCents,
@@ -1047,6 +1169,7 @@ class LedgerToolExecutor(
                     note = note,
                     occurredAt = occurredAt,
                     tagRefs = tagRefs,
+                    isPeriodicFixed = explicitFixed,
                 ),
             ),
         )
@@ -1061,11 +1184,12 @@ class LedgerToolExecutor(
         allCategories: List<CategoryEntity>,
         allTags: List<TagEntity>,
         pendingCategoriesByKey: Map<String, Pair<String, CategoryRef.Pending>>,
-        pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
+        pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
+        nextAutoTagItemId: () -> String,
     ) {
-        val txId = readLong(obj, "transaction_id")
+        val txId = readTransactionId(obj)
         if (txId == null) {
             errors.add("第 ${idx + 1} 项 UPDATE_TRANSACTION 缺少 transaction_id")
             return
@@ -1082,7 +1206,7 @@ class LedgerToolExecutor(
 
         val oldDomain = existing.toDomain()
         val newType = readString(obj, "type")?.let { parseTypeStrict(it) } ?: oldDomain.type
-        val newAmountCents = readString(obj, "amount")?.let {
+        val newAmountCents = (readString(obj, "amount") ?: readString(obj, "amount_yuan"))?.let {
             AiRecordParser.parseAmountCentsStrict(it) ?: run {
                 errors.add("第 ${idx + 1} 项流水 #$txId 的新金额无效")
                 return
@@ -1090,7 +1214,8 @@ class LedgerToolExecutor(
         } ?: oldDomain.amountCents
 
         val deps = linkedSetOf<String>()
-        val requestedCatName = readString(obj, "category_name")?.trim()?.ifEmpty { null }
+        val requestedCatName = (readString(obj, "category_name") ?: readString(obj, "category"))
+            ?.trim()?.ifEmpty { null }
         val newCatRef: CategoryRef = if (requestedCatName != null) {
             val resolved = resolveCategoryForProposal(
                 type = newType,
@@ -1140,17 +1265,48 @@ class LedgerToolExecutor(
 
         val desiredTagRefs = linkedMapOf<String, TagRef>()
         val setTagsElem = obj["set_tags"]
+        val hasAddTags = obj["add_tags"].let { it != null && it !is JsonNull }
+        val hasRemoveTags = obj["remove_tags"].let { it != null && it !is JsonNull }
+        val tagsAliasElem = if ((setTagsElem == null || setTagsElem is JsonNull) && !hasAddTags && !hasRemoveTags) {
+            obj["tags"].takeIf { it != null && it !is JsonNull }
+        } else {
+            null
+        }
         if (setTagsElem != null && setTagsElem !is JsonNull) {
-            if (setTagsElem !is JsonArray) {
+            if (setTagsElem !is JsonArray && setTagsElem !is JsonPrimitive) {
                 errors.add("第 ${idx + 1} 项流水 #$txId 的 set_tags 必须是数组")
                 return
             }
             for (rawTag in readStringList(obj, "set_tags")) {
-                val resolved = resolveTagForProposal(rawTag, allTags, pendingTagsByLower)
-                    ?: run {
-                        errors.add("第 ${idx + 1} 项流水 #$txId 引用了不存在的标签「#$rawTag」")
-                        return
-                    }
+                val resolved = resolveOrSynthesizeTagForProposal(
+                    rawName = rawTag,
+                    allTags = allTags,
+                    pendingTagsByLower = pendingTagsByLower,
+                    preparedItems = preparedItems,
+                    nextAutoTagItemId = nextAutoTagItemId,
+                ) ?: run {
+                    errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$rawTag」")
+                    return
+                }
+                desiredTagRefs[resolved.first.displayName().lowercase()] = resolved.first
+                resolved.second?.let { deps.add(it) }
+            }
+        } else if (tagsAliasElem != null) {
+            if (tagsAliasElem !is JsonArray && tagsAliasElem !is JsonPrimitive) {
+                errors.add("第 ${idx + 1} 项流水 #$txId 的 tags 必须是数组")
+                return
+            }
+            for (rawTag in readStringList(obj, "tags")) {
+                val resolved = resolveOrSynthesizeTagForProposal(
+                    rawName = rawTag,
+                    allTags = allTags,
+                    pendingTagsByLower = pendingTagsByLower,
+                    preparedItems = preparedItems,
+                    nextAutoTagItemId = nextAutoTagItemId,
+                ) ?: run {
+                    errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$rawTag」")
+                    return
+                }
                 desiredTagRefs[resolved.first.displayName().lowercase()] = resolved.first
                 resolved.second?.let { deps.add(it) }
             }
@@ -1162,22 +1318,29 @@ class LedgerToolExecutor(
                 desiredTagRefs.remove(rm.lowercase())
             }
             for (addTag in readStringList(obj, "add_tags")) {
-                val resolved = resolveTagForProposal(addTag, allTags, pendingTagsByLower)
-                    ?: run {
-                        errors.add("第 ${idx + 1} 项流水 #$txId 引用了不存在的标签「#$addTag」")
-                        return
-                    }
+                val resolved = resolveOrSynthesizeTagForProposal(
+                    rawName = addTag,
+                    allTags = allTags,
+                    pendingTagsByLower = pendingTagsByLower,
+                    preparedItems = preparedItems,
+                    nextAutoTagItemId = nextAutoTagItemId,
+                ) ?: run {
+                    errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$addTag」")
+                    return
+                }
                 desiredTagRefs[resolved.first.displayName().lowercase()] = resolved.first
                 resolved.second?.let { deps.add(it) }
             }
         }
 
         val beforeTagIds = oldDomain.tags.map { it.id }.toSet()
+        val newIsPeriodicFixed = readBoolean(obj, "is_periodic_fixed") ?: oldDomain.isPeriodicFixed
         val newTagList = desiredTagRefs.values.toList()
         val noOp = newType == oldDomain.type &&
             newAmountCents == oldDomain.amountCents &&
             newOccurredAt == oldDomain.occurredAt &&
             newNote == oldDomain.note &&
+            newIsPeriodicFixed == oldDomain.isPeriodicFixed &&
             newCatRef is CategoryRef.Existing &&
             newCatRef.categoryId == oldDomain.category.id &&
             newTagList.all { it is TagRef.Existing } &&
@@ -1187,12 +1350,14 @@ class LedgerToolExecutor(
             return
         }
 
+        val showFixedDiff = newIsPeriodicFixed != oldDomain.isPeriodicFixed
         val beforeSummary = formatTxSummary(
             date = oldDate,
             categoryName = oldDomain.category.name,
             amountCents = oldDomain.amountCents,
             note = oldDomain.note,
             tagNames = oldDomain.tags.map { it.name },
+            fixedLabel = if (showFixedDiff) (if (oldDomain.isPeriodicFixed) "周期固定" else "日常") else null,
         )
         val newCatDisplay = when (newCatRef) {
             is CategoryRef.Existing -> newCatRef.name
@@ -1204,6 +1369,7 @@ class LedgerToolExecutor(
             amountCents = newAmountCents,
             note = newNote,
             tagNames = newTagList.map { it.displayName() },
+            fixedLabel = if (showFixedDiff) (if (newIsPeriodicFixed) "周期固定" else "日常") else null,
         )
 
         preparedItems.add(
@@ -1226,6 +1392,7 @@ class LedgerToolExecutor(
                     newNote = newNote,
                     newOccurredAt = newOccurredAt,
                     desiredTagRefs = newTagList,
+                    newIsPeriodicFixed = newIsPeriodicFixed,
                 ),
             ),
         )
@@ -1240,7 +1407,7 @@ class LedgerToolExecutor(
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
-        val txId = readLong(obj, "transaction_id")
+        val txId = readTransactionId(obj)
         if (txId == null) {
             errors.add("第 ${idx + 1} 项 DELETE_TRANSACTION 缺少 transaction_id")
             return
@@ -1291,7 +1458,9 @@ class LedgerToolExecutor(
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
-        val oldName = readString(obj, "tag_name")?.trim()?.removePrefix("#").orEmpty()
+        val oldName = (readString(obj, "tag_name")
+            ?: readString(obj, "tag")
+            ?: readString(obj, "name"))?.trim()?.removePrefix("#").orEmpty()
         val newName = readString(obj, "new_tag_name")?.trim()?.removePrefix("#")?.take(16).orEmpty()
         if (oldName.isEmpty() || newName.isEmpty()) {
             errors.add("第 ${idx + 1} 项 RENAME_TAG 缺少 tag_name 或 new_tag_name")
@@ -1395,7 +1564,9 @@ class LedgerToolExecutor(
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
-        val tagName = readString(obj, "tag_name")?.trim()?.removePrefix("#").orEmpty()
+        val tagName = (readString(obj, "tag_name")
+            ?: readString(obj, "tag")
+            ?: readString(obj, "name"))?.trim()?.removePrefix("#").orEmpty()
         if (tagName.isEmpty()) {
             errors.add("第 ${idx + 1} 项 DELETE_TAG 缺少 tag_name")
             return
@@ -1452,19 +1623,39 @@ class LedgerToolExecutor(
         return CategoryRef.Existing(matched.id, matched.name, type) to null
     }
 
-    private fun resolveTagForProposal(
+    private fun resolveOrSynthesizeTagForProposal(
         rawName: String,
         allTags: List<TagEntity>,
-        pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
+        pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
+        preparedItems: MutableList<PreparedMutationItem>,
+        nextAutoTagItemId: () -> String,
     ): Pair<TagRef, String?>? {
         val clean = rawName.trim().removePrefix("#").trim()
-        if (clean.isEmpty()) return null
+        if (clean.isEmpty() || clean.length > 16) return null
 
-        pendingTagsByLower[clean.lowercase()]?.let { (depItemId, pendingRef) ->
+        val lower = clean.lowercase()
+        pendingTagsByLower[lower]?.let { (depItemId, pendingRef) ->
             return pendingRef to depItemId
         }
-        val existing = findTagExactThenIgnoreCase(clean, allTags) ?: return null
-        return TagRef.Existing(existing.id, existing.name) to null
+        findTagExactThenIgnoreCase(clean, allTags)?.let { existing ->
+            return TagRef.Existing(existing.id, existing.name) to null
+        }
+
+        // Automatically synthesize a visible, checkable CREATE_TAG prerequisite item in the same proposal
+        val autoItemId = nextAutoTagItemId()
+        val ref = TagRef.Pending(pendingKey = lower, name = clean)
+        pendingTagsByLower[lower] = autoItemId to ref
+        preparedItems.add(
+            PreparedMutationItem(
+                itemId = autoItemId,
+                kind = ProposalOperationKind.CREATE_TAG,
+                title = "新建标签 #$clean",
+                beforeSummary = "标签库中无此标签",
+                afterSummary = "新增标签 #$clean（供本提案流水自动关联）",
+                action = PreparedMutationAction.CreateTag(pendingKey = lower, name = clean),
+            ),
+        )
+        return ref to autoItemId
     }
 
     private fun findTagExactThenIgnoreCase(name: String, allTags: List<TagEntity>): TagEntity? =
@@ -1506,20 +1697,85 @@ class LedgerToolExecutor(
         else -> null
     }
 
+    private fun parseScope(args: JsonObject): StatsLedgerScope? {
+        val raw = readString(args, "scope")?.trim()?.lowercase().orEmpty()
+        return when (raw) {
+            "", "all" -> StatsLedgerScope.ALL
+            "daily" -> StatsLedgerScope.DAILY
+            "fixed" -> StatsLedgerScope.FIXED
+            else -> null
+        }
+    }
+
+    private fun matchesScope(tx: LedgerTransaction, scope: StatsLedgerScope): Boolean = when (scope) {
+        StatsLedgerScope.ALL -> true
+        StatsLedgerScope.DAILY -> !tx.isPeriodicFixed
+        StatsLedgerScope.FIXED -> tx.isPeriodicFixed
+    }
+
+    private fun readBoolean(obj: JsonObject, key: String): Boolean? {
+        val prim = obj[key] as? JsonPrimitive ?: return null
+        if (prim is JsonNull) return null
+        prim.booleanOrNull?.let { return it }
+        return when (prim.contentOrNull?.trim()?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
+
     private fun readString(obj: JsonObject, key: String): String? =
         (obj[key] as? JsonPrimitive)?.contentOrNull
 
     private fun readInt(obj: JsonObject, key: String): Int? =
         (obj[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.trim()?.toIntOrNull() }
 
-    private fun readLong(obj: JsonObject, key: String): Long? =
-        (obj[key] as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.trim()?.toLongOrNull() }
+    private fun parseOperationsArray(element: JsonElement?): JsonArray? = when (element) {
+        is JsonArray -> element
+        is JsonPrimitive -> {
+            val raw = element.contentOrNull?.trim().orEmpty()
+            if (raw.startsWith("[")) {
+                try {
+                    json.parseToJsonElement(raw) as? JsonArray
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+        }
+        else -> null
+    }
 
-    private fun readStringList(obj: JsonObject, key: String): List<String> {
-        val arr = obj[key] as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { elem ->
-            (elem as? JsonPrimitive)?.contentOrNull?.trim()?.removePrefix("#")?.trim()?.ifEmpty { null }
+    private fun readTransactionId(obj: JsonObject): Long? =
+        readLong(obj, "transaction_id") ?: readLong(obj, "id")
+
+    private fun readLong(obj: JsonObject, key: String): Long? {
+        val prim = obj[key] as? JsonPrimitive ?: return null
+        if (prim is JsonNull) return null
+        prim.longOrNull?.let { return it }
+        val cleaned = prim.contentOrNull?.trim()?.removePrefix("#")?.trim()?.ifEmpty { null } ?: return null
+        cleaned.toLongOrNull()?.let { return it }
+        return try {
+            BigDecimal(cleaned).longValueExact()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun readStringList(obj: JsonObject, key: String): List<String> = when (val elem = obj[key]) {
+        is JsonArray -> elem.mapNotNull { item ->
+            (item as? JsonPrimitive)?.contentOrNull?.trim()?.removePrefix("#")?.trim()?.ifEmpty { null }
         }.distinct()
+        is JsonPrimitive -> {
+            if (elem is JsonNull) {
+                emptyList()
+            } else {
+                elem.contentOrNull?.trim()?.removePrefix("#")?.trim()?.ifEmpty { null }
+                    ?.let { listOf(it) } ?: emptyList()
+            }
+        }
+        else -> emptyList()
     }
 
     private fun formatTxSummary(
@@ -1528,10 +1784,12 @@ class LedgerToolExecutor(
         amountCents: Long,
         note: String,
         tagNames: List<String>,
+        fixedLabel: String? = null,
     ): String {
+        val fixedPart = if (!fixedLabel.isNullOrBlank()) " · $fixedLabel" else ""
         val notePart = if (note.isNotBlank()) " · $note" else ""
         val tagPart = if (tagNames.isNotEmpty()) " · " + tagNames.joinToString(" ") { "#$it" } else ""
-        return "$date · $categoryName · ${LedgerCurrency.formatCents(amountCents)}$notePart$tagPart"
+        return "$date · $categoryName · ${LedgerCurrency.formatCents(amountCents)}$fixedPart$notePart$tagPart"
     }
 
     private fun centsToPlainYuan(cents: Long): String {
@@ -1558,6 +1816,11 @@ class LedgerToolExecutor(
 
     private fun intProp(description: String): JsonObject = buildJsonObject {
         put("type", "integer")
+        put("description", description)
+    }
+
+    private fun booleanProp(description: String): JsonObject = buildJsonObject {
+        put("type", "boolean")
         put("description", description)
     }
 

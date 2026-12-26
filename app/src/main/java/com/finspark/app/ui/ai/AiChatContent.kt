@@ -93,12 +93,19 @@ fun AiChatContent(
 ) {
     val listState = rememberLazyListState()
 
-    LaunchedEffect(uiState.messages.size, uiState.isSending) {
-        val lastIndex = when {
-            uiState.isSending && uiState.messages.isNotEmpty() -> uiState.messages.size
-            uiState.messages.isNotEmpty() -> uiState.messages.lastIndex
-            else -> -1
+    LaunchedEffect(
+        uiState.messages.size,
+        uiState.messages.lastOrNull()?.id,
+        uiState.messages.lastOrNull()?.proposalCard?.proposal?.proposalId,
+        uiState.isSending,
+    ) {
+        val totalItems = when {
+            uiState.messages.isEmpty() -> 1 + if (uiState.isSending) 1 else 0
+            else -> uiState.messages.size +
+                uiState.messages.count { it.proposalCard != null } +
+                if (uiState.isSending) 1 else 0
         }
+        val lastIndex = totalItems - 1
         if (lastIndex >= 0) {
             listState.animateScrollToItem(lastIndex)
         }
@@ -195,20 +202,23 @@ fun AiChatContent(
                     )
                 }
             } else {
-                items(
-                    items = uiState.messages,
-                    key = { it.id },
-                ) { msg ->
-                    AiChatMessageItem(
-                        message = msg,
-                        isUndoable = msg.proposalCard?.proposal?.proposalId != null &&
-                            msg.proposalCard.proposal.proposalId == uiState.undoableProposalId,
-                        isBusy = uiState.isSending || uiState.isMutating,
-                        onToggleProposalItem = onToggleProposalItem,
-                        onRequestApproveProposal = onRequestApproveProposal,
-                        onRejectProposal = onRejectProposal,
-                        onUndoLatestExecution = onUndoLatestExecution,
-                    )
+                uiState.messages.forEach { msg ->
+                    item(key = msg.id) {
+                        AiChatMessageItem(message = msg)
+                    }
+                    msg.proposalCard?.let { card ->
+                        item(key = "proposal_${msg.id}") {
+                            AiMutationProposalCard(
+                                card = card,
+                                isUndoable = card.proposal.proposalId == uiState.undoableProposalId,
+                                isBusy = uiState.isSending || uiState.isMutating,
+                                onToggleItem = { itemId -> onToggleProposalItem(card.proposal.proposalId, itemId) },
+                                onApprove = { onRequestApproveProposal(card.proposal.proposalId) },
+                                onReject = { onRejectProposal(card.proposal.proposalId) },
+                                onUndo = { onUndoLatestExecution(card.proposal.proposalId) },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -456,12 +466,6 @@ private fun AiChatEmptyGuideCard(
 @Composable
 private fun AiChatMessageItem(
     message: AiChatDisplayMessage,
-    isUndoable: Boolean,
-    isBusy: Boolean,
-    onToggleProposalItem: (String, String) -> Unit,
-    onRequestApproveProposal: (String) -> Unit,
-    onRejectProposal: (String) -> Unit,
-    onUndoLatestExecution: (String) -> Unit,
 ) {
     val isUser = message.role == AiRepository.ROLE_USER
     Column(
@@ -566,19 +570,6 @@ private fun AiChatMessageItem(
                     )
                 }
             }
-        }
-
-        // Attached checkable Diff Proposal Card
-        message.proposalCard?.let { card ->
-            AiMutationProposalCard(
-                card = card,
-                isUndoable = isUndoable,
-                isBusy = isBusy,
-                onToggleItem = { itemId -> onToggleProposalItem(card.proposal.proposalId, itemId) },
-                onApprove = { onRequestApproveProposal(card.proposal.proposalId) },
-                onReject = { onRejectProposal(card.proposal.proposalId) },
-                onUndo = { onUndoLatestExecution(card.proposal.proposalId) },
-            )
         }
     }
 }

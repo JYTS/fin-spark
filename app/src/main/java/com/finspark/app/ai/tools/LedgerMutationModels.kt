@@ -52,6 +52,7 @@ sealed interface PreparedMutationAction {
         val type: TransactionType,
         val iconKey: String,
         val colorArgb: Long,
+        val isPeriodicFixedDefault: Boolean = false,
     ) : PreparedMutationAction
 
     data class RestoreCategory(
@@ -74,6 +75,7 @@ sealed interface PreparedMutationAction {
         val note: String,
         val occurredAt: Long,
         val tagRefs: List<TagRef>,
+        val isPeriodicFixed: Boolean? = null,
     ) : PreparedMutationAction
 
     data class UpdateTransaction(
@@ -85,6 +87,7 @@ sealed interface PreparedMutationAction {
         val newNote: String,
         val newOccurredAt: Long,
         val desiredTagRefs: List<TagRef>,
+        val newIsPeriodicFixed: Boolean = beforeSnapshot.entity.isPeriodicFixed,
     ) : PreparedMutationAction
 
     data class DeleteTransaction(

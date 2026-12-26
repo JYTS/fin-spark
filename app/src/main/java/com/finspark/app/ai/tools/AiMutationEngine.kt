@@ -140,6 +140,7 @@ class AiMutationEngine(
                     colorArgb = action.colorArgb,
                     sortOrder = nextOrder,
                     isArchived = false,
+                    isPeriodicFixedDefault = action.isPeriodicFixedDefault,
                 ),
             )
             pendingCategoryIds[action.pendingKey] = insertedId
@@ -211,6 +212,7 @@ class AiMutationEngine(
                 source = TransactionSource.AI_TEXT.dbValue,
                 rawContent = null,
                 externalId = null,
+                isPeriodicFixed = action.isPeriodicFixed ?: category.isPeriodicFixedDefault,
             )
             val txId = transactionDao.insert(entityToInsert)
             replaceTagsExact(txId, resolvedTagIds)
@@ -251,6 +253,7 @@ class AiMutationEngine(
                 note = action.newNote.trim().take(120),
                 occurredAt = action.newOccurredAt,
                 updatedAt = nowMillis,
+                isPeriodicFixed = action.newIsPeriodicFixed,
             )
             transactionDao.update(updatedEntity)
             replaceTagsExact(action.transactionId, resolvedTagIds)

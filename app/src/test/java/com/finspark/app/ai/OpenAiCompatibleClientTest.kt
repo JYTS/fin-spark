@@ -328,4 +328,92 @@ class OpenAiCompatibleClientTest {
         job.join()
         assertTrue(job.isCancelled)
     }
+
+    @Test
+    fun client_recoversMissingToolCallIdPreservesExtraContentAndParsesLegacyFunctionCall() = runTest {
+        val profile = AiModelProfile(
+            id = "p1",
+            name = "Test",
+            baseUrl = server.url("/v1").toString(),
+            apiKey = "sk-valid-key-9999",
+            modelName = "gemini-3.8-flash",
+        )
+
+        // 1. Missing/blank tool_call id + extra_content (e.g. thought_signature)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "choices": [{
+                        "finish_reason": "tool_calls",
+                        "message": {
+                          "role": "assistant",
+                          "content": null,
+                          "tool_calls": [{
+                            "id": "",
+                            "type": "function",
+                            "extra_content": {"google": {"thought_signature": "sig-abc"}},
+                            "function": {
+                              "name": "propose_ledger_changes",
+                              "arguments": "{\"summary\":\"test\",\"operations\":[]}"
+                            }
+                          }]
+                        }
+                      }]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val res1 = client.chatCompletion(profile, listOf(AiChatMessage(role = "user", content = "整理"))) as AiClientResult.Success
+        server.takeRequest()
+        assertEquals(1, res1.toolCalls.size)
+        val tc = res1.toolCalls.first()
+        assertEquals("call_1", tc.id)
+        assertEquals("propose_ledger_changes", tc.name)
+        assertEquals("sig-abc", tc.extraContent?.get("google")?.jsonObject?.get("thought_signature")?.jsonPrimitive?.content)
+
+        // Round-trip extra_content back to provider
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"role":"assistant","content":"ok"}}]}"""),
+        )
+        client.chatCompletion(
+            profile,
+            listOf(
+                AiChatMessage(role = "user", content = "整理"),
+                AiChatMessage(role = "assistant", content = null, toolCalls = listOf(tc)),
+                AiChatMessage(role = "tool", content = "{}", toolCallId = tc.id),
+            ),
+        )
+        val req2 = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val forwardedTc = req2["messages"]!!.jsonArray[1].jsonObject["tool_calls"]!!.jsonArray[0].jsonObject
+        assertEquals("sig-abc", forwardedTc["extra_content"]!!.jsonObject["google"]!!.jsonObject["thought_signature"]!!.jsonPrimitive.content)
+
+        // 2. Legacy function_call fallback
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "choices": [{
+                        "message": {
+                          "role": "assistant",
+                          "function_call": {
+                            "name": "search_transactions",
+                            "arguments": "{\"start_date\":\"2026-12-01\",\"end_date\":\"2026-12-22\"}"
+                          }
+                        }
+                      }]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val resLegacy = client.chatCompletion(profile, listOf(AiChatMessage(role = "user", content = "查账"))) as AiClientResult.Success
+        server.takeRequest()
+        assertEquals(1, resLegacy.toolCalls.size)
+        assertEquals("call_1", resLegacy.toolCalls[0].id)
+        assertEquals("search_transactions", resLegacy.toolCalls[0].name)
+    }
 }

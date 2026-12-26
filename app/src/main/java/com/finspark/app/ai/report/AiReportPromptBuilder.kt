@@ -86,12 +86,22 @@ class AiReportPromptBuilder {
             ""
         }
 
+        val fixedSplitLines = buildList {
+            if (snapshot.periodFixedExpenseCents > 0L) {
+                add("- 支出拆解：日常 ${LedgerCurrency.formatCents(snapshot.periodDailyExpenseCents)} / 周期固定 ${LedgerCurrency.formatCents(snapshot.periodFixedExpenseCents)}")
+            }
+            if (snapshot.periodFixedIncomeCents > 0L) {
+                add("- 收入拆解：日常 ${LedgerCurrency.formatCents(snapshot.periodDailyIncomeCents)} / 周期固定 ${LedgerCurrency.formatCents(snapshot.periodFixedIncomeCents)}")
+            }
+        }
+        val fixedSplitSection = if (fixedSplitLines.isEmpty()) "" else "\n" + fixedSplitLines.joinToString("\n")
+
         val userPrompt = """
 请基于以下【$periodLabel（$startDate 至 $endDateInclusive）】的真实账本数据生成消费洞察报告：
 
 【核心汇总】
 - 总支出：${LedgerCurrency.formatCents(snapshot.periodExpenseCents)}（环比上期：$momText；上期支出：${LedgerCurrency.formatCents(snapshot.previousExpenseCents)}）
-- 总收入：${LedgerCurrency.formatCents(snapshot.periodIncomeCents)}
+- 总收入：${LedgerCurrency.formatCents(snapshot.periodIncomeCents)}$fixedSplitSection
 - 周期结余：${LedgerCurrency.formatCents(snapshot.periodBalanceCents)}
 - 记账笔数：${snapshot.periodTransactionCount} 笔
 

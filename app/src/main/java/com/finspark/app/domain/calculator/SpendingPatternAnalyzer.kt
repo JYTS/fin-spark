@@ -49,6 +49,10 @@ data class LocalInsightsSnapshot(
     val latteFactors: List<LatteFactorItem>,
     val suspectedSubscriptions: List<SuspectedSubscriptionItem>,
     val topSingleExpenses: List<LedgerTransaction>,
+    val periodDailyExpenseCents: Long = periodExpenseCents,
+    val periodFixedExpenseCents: Long = 0L,
+    val periodDailyIncomeCents: Long = periodIncomeCents,
+    val periodFixedIncomeCents: Long = 0L,
 )
 
 /**
@@ -70,6 +74,14 @@ class SpendingPatternAnalyzer {
         val periodIncome = periodTransactions
             .asSequence()
             .filter { it.type == TransactionType.INCOME }
+            .sumOf { it.amountCents }
+        val periodFixedExpense = periodTransactions
+            .asSequence()
+            .filter { it.type == TransactionType.EXPENSE && it.isPeriodicFixed }
+            .sumOf { it.amountCents }
+        val periodFixedIncome = periodTransactions
+            .asSequence()
+            .filter { it.type == TransactionType.INCOME && it.isPeriodicFixed }
             .sumOf { it.amountCents }
 
         val prevExpense = previousPeriodTransactions
@@ -116,6 +128,10 @@ class SpendingPatternAnalyzer {
             latteFactors = computeLatteFactors(periodTransactions),
             suspectedSubscriptions = computeSuspectedSubscriptions(subscriptionLookbackTransactions, zoneId),
             topSingleExpenses = computeTopSingleExpenses(periodTransactions, limit = TOP_EXPENSES_LIMIT),
+            periodDailyExpenseCents = periodExpense - periodFixedExpense,
+            periodFixedExpenseCents = periodFixedExpense,
+            periodDailyIncomeCents = periodIncome - periodFixedIncome,
+            periodFixedIncomeCents = periodFixedIncome,
         )
     }
 

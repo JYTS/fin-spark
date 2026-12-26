@@ -429,6 +429,8 @@ class AiRecordParser {
                 .replace(",", "")
                 .replace(" ", "")
                 .trim()
+                .removeSuffix("元")
+                .trim()
             if (cleaned.isEmpty() || cleaned.length > 24) return null
             if (!SAFE_DECIMAL_REGEX.matches(cleaned)) return null
 

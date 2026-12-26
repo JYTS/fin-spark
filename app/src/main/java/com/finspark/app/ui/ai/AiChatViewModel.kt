@@ -557,15 +557,18 @@ class AiChatViewModel(
         val today = LocalDate.now(clock.withZone(zoneId))
         val tools = ledgerToolExecutor.toolDefinitions()
         val normalizedHistory = normalizeHistoryForModel(priorHistory)
+        val ledgerMetadata = ledgerToolExecutor.buildLedgerMetadataPromptBlock()
 
         val messages = mutableListOf<AiChatMessage>()
-        messages.add(AiChatMessage(role = "system", content = buildToolSystemPrompt(today)))
+        messages.add(AiChatMessage(role = "system", content = buildToolSystemPrompt(today, ledgerMetadata)))
         messages.addAll(normalizedHistory)
         messages.add(AiChatMessage(role = "user", content = currentUserPrompt))
 
         val traceLabels = mutableListOf<String>()
         val collectedReasonings = mutableListOf<String>()
         var latestProposal: PreparedProposal? = null
+        var hasNudgedMissingProposal = false
+        var lastProposalRejectionErrors: List<String> = emptyList()
 
         var round = 1
         while (round <= MAX_TOOL_ROUNDS) {
@@ -605,12 +608,40 @@ class AiChatViewModel(
                     }
 
                     if (result.toolCalls.isEmpty()) {
+                        if (
+                            latestProposal == null &&
+                            !hasNudgedMissingProposal &&
+                            round < MAX_TOOL_ROUNDS &&
+                            claimsProposalWasCreated(result.content)
+                        ) {
+                            hasNudgedMissingProposal = true
+                            messages.add(
+                                AiChatMessage(
+                                    role = "assistant",
+                                    content = result.content.ifEmpty { null },
+                                    reasoningContent = result.reasoningContent,
+                                ),
+                            )
+                            val nudgePrompt = if (lastProposalRejectionErrors.isNotEmpty()) {
+                                val reasons = lastProposalRejectionErrors.take(3).joinToString("；")
+                                "[系统校验提醒] 你刚才的文字声称已提交或生成提案，但上一轮 propose_ledger_changes 校验未通过（原因：$reasons），客户端未显示审批卡片。请修正参数后重新调用 propose_ledger_changes；若确实无法生成提案，请如实向用户说明原因，切勿声称已提交提案。"
+                            } else {
+                                "[系统校验提醒] 你刚才的文字声称已提交或生成提案，但本轮尚未成功调用 propose_ledger_changes，客户端不会显示审批卡片。请立即调用 propose_ledger_changes 提交真实提案（若缺少 transaction_id 请先调用 search_transactions）；若确实无法生成提案，请如实向用户说明原因，切勿声称已提交提案。"
+                            }
+                            messages.add(AiChatMessage(role = "user", content = nudgePrompt))
+                            localState.update {
+                                it.copy(activeStatusText = "检测到未生成审批卡，正在自动重试…")
+                            }
+                            round++
+                            continue
+                        }
                         finishAssistantTurn(
                             mySeq = mySeq,
                             rawContent = result.content,
                             traceLabels = traceLabels,
                             reasonings = collectedReasonings,
                             latestProposal = latestProposal,
+                            lastProposalRejectionErrors = lastProposalRejectionErrors,
                         )
                         return
                     }
@@ -642,7 +673,14 @@ class AiChatViewModel(
                         localState.update { it.copy(activeStatusText = toolProgressLabel(call.name)) }
                         val output = ledgerToolExecutor.executeToolCall(call)
                         traceLabels.add(output.traceLabel)
-                        if (output.preparedProposal != null) {
+                        if (call.name == LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES) {
+                            if (output.preparedProposal != null) {
+                                latestProposal = output.preparedProposal
+                                lastProposalRejectionErrors = emptyList()
+                            } else if (output.rejectionErrors.isNotEmpty()) {
+                                lastProposalRejectionErrors = output.rejectionErrors
+                            }
+                        } else if (output.preparedProposal != null) {
                             latestProposal = output.preparedProposal
                         }
                         messages.add(
@@ -658,7 +696,7 @@ class AiChatViewModel(
             }
         }
 
-        // Round 4 still had tool_calls: we ALREADY appended all role="tool" results above,
+        // Round MAX_TOOL_ROUNDS still had tool_calls: we ALREADY appended all role="tool" results above,
         // so now execute ONE final wrap-up request with tools = null (guaranteed protocol-valid!).
         if (chatSeq != mySeq) return
         localState.update { it.copy(activeStatusText = "正在生成最终回复…") }
@@ -674,6 +712,7 @@ class AiChatViewModel(
                     traceLabels = traceLabels,
                     reasonings = collectedReasonings,
                     latestProposal = latestProposal,
+                    lastProposalRejectionErrors = lastProposalRejectionErrors,
                 )
             }
             is AiClientResult.Failure -> {
@@ -685,6 +724,7 @@ class AiChatViewModel(
                         traceLabels = traceLabels,
                         reasonings = collectedReasonings,
                         latestProposal = latestProposal,
+                        lastProposalRejectionErrors = lastProposalRejectionErrors,
                     )
                 } else {
                     localState.update {
@@ -753,16 +793,28 @@ $summaryJson
         traceLabels: List<String>,
         reasonings: List<String>,
         latestProposal: PreparedProposal?,
+        lastProposalRejectionErrors: List<String> = emptyList(),
     ) {
         if (chatSeq != mySeq) return
-        val finalContent = rawContent.trim().ifEmpty {
+        var finalContent = rawContent.trim().ifEmpty {
             if (latestProposal != null) {
                 "已为你准备好变更提案「${latestProposal.summary}」（共 ${latestProposal.items.size} 项），请在下方卡片核对并勾选后点击「批准执行」。"
             } else {
                 "已完成处理。"
             }
         }
-        val summaryBadge = traceLabels.distinct().take(4).joinToString(" · ").ifBlank { null }
+        val effectiveTraceLabels = traceLabels.toMutableList()
+        if (latestProposal == null && claimsProposalWasCreated(finalContent)) {
+            val warning = if (lastProposalRejectionErrors.isNotEmpty()) {
+                val reasons = lastProposalRejectionErrors.take(3).joinToString("；")
+                "\n\n> **系统提示**：本次提案校验未通过（$reasons），客户端**未生成审批卡片、未修改任何账本数据**。请调整表述或重试。"
+            } else {
+                "\n\n> **系统提示**：AI 本次仅输出了文字、未真正调用提案工具，客户端**未生成审批卡片、未修改任何账本数据**。请重试或提示 AI 调用 `propose_ledger_changes`。"
+            }
+            finalContent += warning
+            effectiveTraceLabels.add("未生成审批卡")
+        }
+        val summaryBadge = effectiveTraceLabels.distinct().take(4).joinToString(" · ").ifBlank { null }
         val messageId = aiRepository.appendChatMessage(
             role = AiRepository.ROLE_ASSISTANT,
             content = finalContent,
@@ -853,19 +905,40 @@ $summaryJson
         return coalesced
     }
 
-    private fun buildToolSystemPrompt(today: LocalDate): String = """
-你是 FinSpark（本地优先个人记账 App）的智能账本助手「Spark AI」。
-当前本地日期：$today（币种统一为人民币元 CNY）。
+    private fun buildToolSystemPrompt(
+        today: LocalDate,
+        ledgerMetadata: String = "",
+    ): String = buildString {
+        appendLine("你是 FinSpark（本地优先个人记账 App）的智能账本助手「Spark AI」。")
+        appendLine("当前本地日期：$today（币种统一为人民币元 CNY）。")
+        if (ledgerMetadata.isNotBlank()) {
+            appendLine()
+            appendLine(ledgerMetadata)
+        }
+        appendLine()
+        appendLine("能力与严格规则：")
+        appendLine("1. 查账优先调用本地只读工具（get_period_summary / search_transactions / get_trend_series / get_spending_patterns），严禁凭空猜测或编造任何金额、笔数或交易记录；分析日常消费波动时可传入 `scope=\"daily\"`（或 `\"fixed\"` 仅看房租/工资/订阅等周期固定项，默认 `\"all\"`）。")
+        appendLine("2. 当用户希望修改、删除、补录流水或整理分类/标签时：")
+        appendLine("   - 修改/删除流水前，必须先调用 search_transactions 获取真实的 transaction_id，绝不编造 ID；")
+        appendLine("   - 通过调用 propose_ledger_changes 生成变更提案（绝不会静默写库，用户将在审批卡片中逐项勾选批准）；")
+        appendLine("   - 如需新增不存在的分类并立即用于流水，请在同一次 propose_ledger_changes 的 operations 中包含 CREATE_CATEGORY；新建分类可传 `is_periodic_fixed_default`，新增/修改流水可传 `is_periodic_fixed`。")
+        appendLine("   - 审批卡片仅在本轮真实调用 propose_ledger_changes 并收到 status=\"PROPOSAL_CREATED_AWAITING_USER_APPROVAL\" 后才会弹出；严禁仅用文字回复“已提交/已生成提案”或“请在下方卡片确认”，也严禁在工具返回 REJECTED 后假装成功。")
+        appendLine("3. 金额参数统一使用不含货币符号的正数元字符串（如 \"32.50\"），日期使用 YYYY-MM-DD。")
+        append("4. 回答保持简洁、清晰、结构化，用中文与用户交流。")
+    }
 
-能力与严格规则：
-1. 查账优先调用本地只读工具（get_period_summary / search_transactions / get_trend_series / get_spending_patterns），严禁凭空猜测或编造任何金额、笔数或交易记录。
-2. 当用户希望修改、删除、补录流水或整理分类/标签时：
-   - 修改/删除流水前，必须先调用 search_transactions 获取真实的 transaction_id，绝不编造 ID；
-   - 通过调用 propose_ledger_changes 生成变更提案（绝不会静默写库，用户将在审批卡片中逐项勾选批准）；
-   - 如需新增不存在的分类或标签并立即用于流水，请在同一次 propose_ledger_changes 的 operations 中包含 CREATE_CATEGORY / CREATE_TAG。
-3. 金额参数统一使用不含货币符号的正数元字符串（如 "32.50"），日期使用 YYYY-MM-DD。
-4. 回答保持简洁、清晰、结构化，用中文与用户交流。
-    """.trimIndent()
+    internal fun claimsProposalWasCreated(content: String): Boolean {
+        val text = content.trim()
+        if (text.isEmpty()) return false
+        return CLAIM_PROPOSAL_PATTERNS.any { pattern ->
+            pattern.findAll(text).any { match ->
+                val prefixStart = (match.range.first - 6).coerceAtLeast(0)
+                val prefix = text.substring(prefixStart, match.range.first)
+                val combined = prefix + match.value
+                !NEGATION_PATTERN.containsMatchIn(combined)
+            }
+        }
+    }
 
     private fun toolProgressLabel(toolName: String): String = when (toolName) {
         LedgerToolExecutor.TOOL_GET_PERIOD_SUMMARY -> "正在统计周期收支…"
@@ -877,8 +950,17 @@ $summaryJson
     }
 
     companion object {
-        const val MAX_TOOL_ROUNDS: Int = 4
+        const val MAX_TOOL_ROUNDS: Int = 6
         const val MAX_UNDO_STACK_SIZE: Int = 5
+
+        private val NEGATION_PATTERN = Regex(
+            "(未|没有|没能|尚未|无法|不能|未能|暂未|不再|不会|不要|切勿|并非|并未|需要吗|是否需要|要不要)",
+        )
+        private val CLAIM_PROPOSAL_PATTERNS = listOf(
+            Regex("(?:已|已经)(?:为您|为你|帮你|帮您)?(?:成功)?(?:提交|生成|创建|发起|准备好)[^。！？\\n]{0,16}(?:提案|审批卡|变更卡)"),
+            Regex("(?:提案|审批卡|变更卡)[^。！？\\n]{0,10}(?:已|已经)(?:为您|为你|帮你|帮您)?(?:成功)?(?:提交|生成|创建|准备就绪|发出|展示)"),
+            Regex("(?:请在|可在|点击)下方[^。！？\\n]{0,12}(?:卡片|审批卡)[^。！？\\n]{0,12}(?:核对|确认|勾选|批准|审批|执行)"),
+        )
 
         val QUICK_PROMPTS: List<String> = listOf(
             "本月花了多少？和上月比变化大吗？",

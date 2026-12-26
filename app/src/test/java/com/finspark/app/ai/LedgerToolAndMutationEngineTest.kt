@@ -389,6 +389,70 @@ class LedgerToolAndMutationEngineTest {
         assertNull(categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().firstOrNull { it.name == "应回滚分类" })
     }
 
+    @Test
+    fun proposalBuilder_acceptsAliasesAutoSynthesizesMissingTagsBuildsMetadataAndRejectsInvalidOps() = runTest {
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }
+        val transit = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "交通" }
+        categoryRepo.archiveCategory(transit.id)
+        tagRepo.createTag("已有")
+        val ts = fixedClock.millis()
+        val txId = (txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "瑞幸", ts) as SaveTransactionResult.Success).transactionId
+
+        // Metadata prompt block lists active, archived, and existing tags
+        val metadata = toolExecutor.buildLedgerMetadataPromptBlock()
+        assertTrue(metadata.contains("餐饮"))
+        assertTrue(metadata.contains("交通(支出)"))
+        assertTrue(metadata.contains("#已有"))
+
+        // Double-encoded operations string + aliases: id, "#txId", amount_yuan with "元", category, tags (auto-synthesizing #新咖啡)
+        val innerOps = """[
+            {"op":"UPDATE_TRANSACTION","id":"#$txId","amount_yuan":"32.50元","category":"餐饮","tags":["已有","新咖啡"]},
+            {"op":"CREATE_TRANSACTION","type":"EXPENSE","amount":"15元","category":"餐饮","date":"2026-12-22","note":"豆浆","tags":"早餐"}
+        ]""".replace("\"", "\\\"").replace("\n", "")
+        val aliasOut = toolExecutor.executeToolCall(
+            AiToolCall(
+                "alias1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"别名与自动建标签测试","operations":"$innerOps"}""",
+            ),
+        )
+        val proposal = aliasOut.preparedProposal
+        assertNotNull("Expected proposal but got ${aliasOut.toolResultJson}", proposal)
+        // 2 transaction ops + 2 auto-synthesized CREATE_TAG items (#新咖啡, #早餐)
+        assertEquals(4, proposal!!.items.size)
+        val autoTagCoffee = proposal.items.first { it.kind == ProposalOperationKind.CREATE_TAG && it.title.contains("新咖啡") }
+        val updateTxItem = proposal.items.first { it.kind == ProposalOperationKind.UPDATE_TRANSACTION }
+        assertTrue(autoTagCoffee.itemId in updateTxItem.dependsOnItemIds)
+
+        // Execute and undo end-to-end
+        val allIds = proposal.items.map { it.itemId }.toSet()
+        val exec = mutationEngine.executeProposal(proposal, allIds) as MutationExecutionResult.Success
+        val updated = txRepo.getById(txId)!!
+        assertEquals(3_250L, updated.amountCents)
+        assertEquals(setOf("已有", "新咖啡"), updated.tags.map { it.name }.toSet())
+
+        val undo = mutationEngine.undoExecution(exec.undoSnapshot)
+        assertTrue(undo is UndoExecutionResult.Success)
+        assertEquals(2_000L, txRepo.getById(txId)!!.amountCents)
+        assertTrue(txRepo.getById(txId)!!.tags.isEmpty())
+        assertFalse(tagRepo.observeAll().first().any { it.name == "新咖啡" })
+
+        // Negative cases: missing txId / invalid category / invalid type / invalid date still strictly rejected with rejectionErrors
+        val rejectedOut = toolExecutor.executeToolCall(
+            AiToolCall(
+                "rej1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"非法集合","operations":[
+                    {"op":"UPDATE_TRANSACTION","transaction_id":99999,"note":"不存在"},
+                    {"op":"CREATE_TRANSACTION","type":"EXPENSE","amount":"10","category_name":"火星分类"}
+                ]}""",
+            ),
+        )
+        assertNull(rejectedOut.preparedProposal)
+        assertEquals(2, rejectedOut.rejectionErrors.size)
+        assertTrue(rejectedOut.toolResultJson.contains("REJECTED"))
+    }
+
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
