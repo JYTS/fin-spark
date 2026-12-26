@@ -192,6 +192,7 @@ class SetupGuideViewModel(
 
     fun resetWizardToStart(initialStep: SetupWizardStep = SetupWizardStep.WELCOME) {
         cancelDsFlashLowTest()
+        dsApiKeyInputState = ""
         wizardLocalFlow.update { current ->
             val updatedSelection = when (initialStep) {
                 SetupWizardStep.AI_SETUP -> current.sceneSelection.copy(includeAi = true)
@@ -205,6 +206,7 @@ class SetupGuideViewModel(
             current.copy(
                 currentStep = initialStep,
                 sceneSelection = updatedSelection,
+                aiHasExistingKey = false,
                 isTestingAi = false,
                 aiTestSucceeded = null,
                 aiTestMessage = null,
@@ -247,6 +249,7 @@ class SetupGuideViewModel(
     }
 
     fun markSetupCompleted() {
+        dsApiKeyInputState = ""
         viewModelScope.launch {
             encryptedSettingsStore.setSetupGuideCompleted(true)
         }
@@ -298,18 +301,28 @@ class SetupGuideViewModel(
 
     fun updateDsApiKeyInput(value: String) {
         dsApiKeyInputState = value
-        if (!wizardLocalFlow.value.isTestingAi) {
-            wizardLocalFlow.update {
-                if (it.aiTestMessage == null && it.aiTestSucceeded == null) {
-                    it
-                } else {
-                    it.copy(aiTestMessage = null, aiTestSucceeded = null)
-                }
+        if (wizardLocalFlow.value.isTestingAi) {
+            aiTestSeq++
+            aiTestJob?.cancel()
+            aiTestJob = null
+        }
+        wizardLocalFlow.update {
+            if (!it.isTestingAi && it.aiTestMessage == null && it.aiTestSucceeded == null) {
+                it
+            } else {
+                it.copy(
+                    isTestingAi = false,
+                    aiTestMessage = null,
+                    aiTestSucceeded = null,
+                )
             }
         }
     }
 
     fun testAndSaveDsFlashLow() {
+        aiTestSeq++
+        aiTestJob?.cancel()
+        aiTestJob = null
         val trimmedKey = dsApiKeyInputState.trim()
         if (trimmedKey.isEmpty()) {
             wizardLocalFlow.update {
@@ -322,7 +335,6 @@ class SetupGuideViewModel(
             return
         }
 
-        aiTestJob?.cancel()
         val seq = ++aiTestSeq
         val profile = SetupGuideEngine.buildDsFlashLowProfile(
             apiKey = trimmedKey,
@@ -348,11 +360,17 @@ class SetupGuideViewModel(
                 is AiClientResult.Success -> {
                     encryptedSettingsStore.upsertAiProfile(profile)
                     encryptedSettingsStore.setDefaultAiProfile(profile.id)
+                    val dedicatedVision = encryptedSettingsStore.getAiProfiles().config.dedicatedVisionProfile()
+                    val successMessage = if (dedicatedVision != null && dedicatedVision.id != profile.id) {
+                        "连接成功（${result.latencyMs}ms）· 已设为默认模型（识图继续沿用：${dedicatedVision.name}）"
+                    } else {
+                        "连接成功（${result.latencyMs}ms）· 已设为默认与识图模型"
+                    }
                     wizardLocalFlow.update {
                         it.copy(
                             isTestingAi = false,
                             aiTestSucceeded = true,
-                            aiTestMessage = "连接成功（${result.latencyMs}ms）· 已设为默认与识图模型",
+                            aiTestMessage = successMessage,
                         )
                     }
                 }

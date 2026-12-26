@@ -218,6 +218,86 @@ class SetupGuideEngineAndViewModelTest {
         assertEquals(resolvedText?.id, resolvedVision?.id)
     }
 
+    @Test
+    fun viewModel_dedicatedVisionProfileMessageAndCancelAndKeyReset() = runTest(testDispatcher) {
+        val dedicatedVision = com.finspark.app.data.local.prefs.AiModelProfile(
+            id = "vision_only",
+            name = "Gemini Vision",
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            apiKey = "sk-vision-key",
+            modelName = "gemini-3.8-flash",
+            supportsVision = true,
+            reasoningEffort = AiReasoningEffort.DEFAULT,
+        )
+        store.upsertAiProfile(dedicatedVision)
+        store.setVisionAiProfile(dedicatedVision.id)
+
+        val vm = SetupGuideViewModel(store, createLoopbackRedirectClient(), fixedClock)
+        advanceUntilIdle()
+
+        // Saving ds-flash-low keeps existing dedicated vision profile and reports accurate message
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"id":"chatcmpl-2","model":"deepseek-flash","choices":[{"message":{"role":"assistant","content":"OK"}}]}"""),
+        )
+        vm.updateDsApiKeyInput("sk-ds-key-new")
+        vm.testAndSaveDsFlashLow()
+        awaitAiTestDone(vm)
+
+        assertEquals(true, vm.uiState.value.aiTestSucceeded)
+        assertTrue(vm.uiState.value.aiTestMessage.orEmpty().contains("Gemini Vision"))
+        assertEquals(dedicatedVision.id, store.getAiProfiles().config.dedicatedVisionProfile()?.id)
+
+        // resetWizardToStart clears plaintext API key in memory
+        vm.resetWizardToStart(SetupWizardStep.WELCOME)
+        advanceUntilIdle()
+        assertEquals("", vm.dsApiKeyInputState)
+        assertFalse(vm.uiState.value.aiHasExistingKey)
+
+        // Navigation toggles & quick-entry config updates
+        vm.toggleIncludeAutoAndQuick()
+        assertTrue(vm.goNextStep())
+        advanceUntilIdle()
+        assertEquals(SetupWizardStep.AI_SETUP, vm.uiState.value.currentStep)
+        assertTrue(vm.goPreviousStep())
+        advanceUntilIdle()
+        assertEquals(SetupWizardStep.WELCOME, vm.uiState.value.currentStep)
+
+        vm.setQuickRecordBarEnabled(true)
+        vm.setEveningReminderEnabled(true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.quickEntryConfig.enableQuickRecordBar)
+        assertTrue(vm.uiState.value.quickEntryConfig.enableEveningReminder)
+    }
+
+    @Test
+    fun viewModel_editingKeyOrSubmittingBlankCancelsInFlightTest() = runTest(testDispatcher) {
+        val vm = SetupGuideViewModel(store, createLoopbackRedirectClient(), fixedClock)
+        advanceUntilIdle()
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBodyDelay(500, TimeUnit.MILLISECONDS)
+                .setBody("""{"id":"chatcmpl-slow","model":"deepseek-flash","choices":[{"message":{"role":"assistant","content":"OK"}}]}"""),
+        )
+        vm.updateDsApiKeyInput("sk-slow-old")
+        vm.testAndSaveDsFlashLow()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isTestingAi)
+
+        // Editing key to blank cancels in-flight test and never saves old key
+        vm.updateDsApiKeyInput("")
+        vm.testAndSaveDsFlashLow()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isTestingAi)
+        assertEquals(false, vm.uiState.value.aiTestSucceeded)
+        Thread.sleep(600)
+        advanceUntilIdle()
+        assertTrue(store.getAiProfiles().config.profiles.isEmpty())
+    }
+
     private fun kotlinx.coroutines.test.TestScope.awaitAiTestDone(vm: SetupGuideViewModel) {
         advanceUntilIdle()
         var waited = 0
