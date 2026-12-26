@@ -10,8 +10,8 @@
 
 - **当前阶段**：Phase 2 — **方案 A 视觉升级、周期固定分层（Room v3）、统计页 v3 与 12 色分类配色已验收并推送**
 - **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`，方案 A 净白翡翠 × 琥珀主题 + 首页双态 Hero 卡），并在 `main` 完成日常变动/周期固定分层（Room v3 + 首页默认折叠固定卡 + 统计页 v3 清爽布局）及 12 色 Vivid-Soft 分类配色与配色选择器。
-- **当前分支**：`feature/setup-guide`（独立 worktree `D:/gemini-work/fin-spark-setup-guide`，基于 `main` `f793360`，待实机视觉验收后合并）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **147/147**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，双轮异步 Code Review 均 **`No findings`**）
+- **当前分支**：`feature/setup-guide`（PR 提交中）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **147/147**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过，双轮异步 Code Review 均 **`No findings`**，`medium_phone` API 36 模拟器浅/深色实测 **0 crash**）
 
 ---
 
@@ -29,7 +29,7 @@
 | **v0.2.1** | HyperOS 常驻快捷条全宽芯片卡片 & 「FinSpark 截屏记」磁贴 + AI/速记中文 IME 输入错位修复 + 统计/洞察周期切换金额闪烁修复 + 统计页横竖屏左右滑动切周期（防误触阈值、橡皮筋阻尼、快速滑出/滑入过渡） | 已发布（GitHub Release `v0.2.1`） | `685b0c7`..`c749538`：`testDebugUnitTest` (121/121)、`lintDebug` (0 errors)、R8 Release **3.24 MB**、真机 `659e2218` 实测验收通过（0 crash） |
 | **UI 升级** | 方案 A（净白翡翠 × 琥珀点缀）高对比中性底板 + 鲜明柔彩分类图标全站打通 + 首页「分类彩环 ⇄ 月度消费热力图」双态浅色 Hero 卡（`<5%` 极小分类自动合并「其他」、统计单柱对齐方案 A）+ 中性支出金额色 | 已合并（PR #1 → `61084ee`） | `5246577` + `1198419` + `fed9b8e`：`testDebugUnitTest` (**129/129**)、`lintDebug` (0 errors)、`assembleDebug`、Review `No findings`、`emulator-5554` 浅/深色验收 **0 crash** |
 | **周期固定 + 统计 v3 + 12 色分类** | Room v2→v3（`isPeriodicFixed` / `isPeriodicFixedDefault`，内置 `居住`/`工资`）+ 备份/CSV 兼容 + 首页默认折叠固定卡 + Hero 彩环含固定/热力图不含固定 + 统计页 v3（顶栏固定 `支出\|收入\|结余` + 下拉口径 `全部/仅日常/仅固定`）+ 记账胶囊联动 + 12 色 Vivid-Soft 配色与分类配色选择器（新增 `software`/`subscription` 图标） | 已完成并已推 `main` | `dfd8cbe` + `5539340`：`testDebugUnitTest` (**136/136**，含 `v1→v2→v3` 迁移链与防撞色测试)、`lintDebug` (0 errors)、R8 Release 真机 `659e2218` 无损覆盖安装验收 **0 crash** |
-| **Setup & Guide（新手向导与配置中心）** | 首次按需分流向导（Step 0 选场景 → 通知快捷与双磁贴 → 自动保活与侧载受限排坑 → AI 双路径分流 [无 Key 引导 DeepSeek + 一键推荐 `ds-flash-low`] → 就绪总览与 4 大隐藏技巧）+ 设置页顶部进度卡 + 空账本引导 + 常驻「配置中心与使用指南」（实时体检清单 + 可展开 FAQ/技巧） | 已完成（独立 worktree `feature/setup-guide`，待实机验收） | `c43c240` + `8454ea8` + `39b7bb3` + `7806f9f`：`testDebugUnitTest` (**147/147**)、`lintDebug` (0 errors)、`assembleDebug`、两轮 Review 均 `No findings` |
+| **Setup & Guide（新手向导与配置中心）** | 首次按需分流向导（Step 0 选场景 → 通知快捷与双磁贴 → 自动保活与侧载受限排坑 → AI 双路径分流 [无 Key 引导 DeepSeek + 一键推荐 `ds-flash-low`] → 就绪总览与 4 大隐藏技巧）+ 设置页顶部进度卡 + 空账本引导 + 常驻「配置中心与使用指南」（实时体检清单 + 可展开 FAQ/技巧） | 已完成（PR 提交中 `feature/setup-guide`） | `c43c240` + `8454ea8` + `39b7bb3` + `7806f9f`：`testDebugUnitTest` (**147/147**)、`lintDebug` (0 errors)、`assembleDebug`、两轮 Review 均 `No findings`、`medium_phone` API 36 模拟器浅/深色 E2E（首次自动弹窗/Step 0–4/空 Key 校验/冷重启防重弹/配置中心与指南）**0 crash** |
 
 ---
 
