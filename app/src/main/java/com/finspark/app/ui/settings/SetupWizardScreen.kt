@@ -288,7 +288,7 @@ fun SetupWizardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 if (uiState.canGoBack) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "上一步",
@@ -1419,9 +1419,14 @@ private fun ReadyStepContent(uiState: SetupGuideUiState) {
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val autoReady = uiState.listenerGranted && uiState.autoCaptureConfig.enabled
+                val autoLabel = when {
+                    autoReady -> "已开启"
+                    uiState.listenerGranted -> "未开启"
+                    else -> "待授权"
+                }
                 ReadinessMiniTile(
                     "自动捕获",
-                    if (autoReady) "已开启" else "待授权",
+                    autoLabel,
                     autoReady,
                     Modifier.weight(1f),
                 )

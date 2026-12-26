@@ -173,24 +173,6 @@ fun FinSparkAppRoot(
     var autoOpenedWizard by rememberSaveable { mutableStateOf(false) }
     var hasEntryRedirect by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(
-        setupGuideState.isSetupCompletionLoaded,
-        setupGuideState.isSetupCompleted,
-        hasEntryRedirect,
-    ) {
-        if (setupGuideState.isSetupCompletionLoaded &&
-            !setupGuideState.isSetupCompleted &&
-            !autoOpenedWizard &&
-            !hasEntryRedirect
-        ) {
-            autoOpenedWizard = true
-            setupGuideViewModel.resetWizardToStart(SetupWizardStep.WELCOME)
-            navController.navigate(FinSparkRoutes.SETUP_WIZARD) {
-                launchSingleTop = true
-            }
-        }
-    }
-
     LaunchedEffect(entryEvents) {
         entryEvents.collect { event ->
             hasEntryRedirect = true
@@ -253,6 +235,28 @@ fun FinSparkAppRoot(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(
+        setupGuideState.isSetupCompletionLoaded,
+        setupGuideState.isSetupCompleted,
+        hasEntryRedirect,
+        currentRoute,
+        showQuickRecordSheet,
+    ) {
+        if (setupGuideState.isSetupCompletionLoaded &&
+            !setupGuideState.isSetupCompleted &&
+            !autoOpenedWizard &&
+            !hasEntryRedirect &&
+            currentRoute == FinSparkRoutes.LEDGER &&
+            !showQuickRecordSheet
+        ) {
+            autoOpenedWizard = true
+            setupGuideViewModel.resetWizardToStart(SetupWizardStep.WELCOME)
+            navController.navigate(FinSparkRoutes.SETUP_WIZARD) {
+                launchSingleTop = true
             }
         }
     }
@@ -533,8 +537,9 @@ fun FinSparkAppRoot(
                     uiState = setupGuideState,
                     viewModel = setupGuideViewModel,
                     onFinishOrSkip = {
+                        setupGuideViewModel.cancelDsFlashLowTest()
                         setupGuideViewModel.markSetupCompleted()
-                        navController.popBackStack()
+                        navController.popBackStack(FinSparkRoutes.SETUP_WIZARD, inclusive = true)
                     },
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS) {

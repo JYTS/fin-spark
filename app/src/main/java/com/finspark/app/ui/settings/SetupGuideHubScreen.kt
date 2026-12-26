@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,10 +52,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.finspark.app.FinSparkApp
 import com.finspark.app.capture.NotificationPermissionHelper
 import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 private enum class SetupHubTab {
     CHECKLIST,
@@ -75,6 +79,7 @@ fun SetupGuideHubRoute(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val refreshPermissions: () -> Unit = {
         viewModel.refreshSystemStatus(
@@ -93,7 +98,14 @@ fun SetupGuideHubRoute(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         refreshPermissions()
-        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (granted) {
+            val app = context.applicationContext as? FinSparkApp
+            if (app != null) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching { app.container.persistentBarCoordinator.sync(allowStartFgs = true) }
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val activity = context.findHubHostActivity()
             val canShowRationale = activity != null &&
                 ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
