@@ -122,4 +122,19 @@ class EncryptedSettingsStoreTest {
         store.setHomeHeroMode(HomeHeroDisplayMode.DONUT)
         assertEquals(HomeHeroDisplayMode.DONUT, store.observeHomeHeroMode().first())
     }
+
+    @Test
+    fun setupGuideCompleted_defaultsFalseAndPersistsTrue() = runTest {
+        val dsFile = File(tempFolder.root, "enc_settings_setup.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+
+        assertFalse(store.observeSetupGuideCompleted().first())
+
+        store.setSetupGuideCompleted(true)
+        assertTrue(store.observeSetupGuideCompleted().first())
+
+        store.setSetupGuideCompleted(false)
+        assertFalse(store.observeSetupGuideCompleted().first())
+    }
 }
