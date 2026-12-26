@@ -35,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -86,6 +87,7 @@ fun LedgerHomeScreen(
     onHeroModeChange: (HomeHeroDisplayMode) -> Unit = {},
     pendingCaptureCount: Int = 0,
     onOpenPendingCaptures: () -> Unit = {},
+    onOpenSetupGuide: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var isFixedExpanded by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +150,7 @@ fun LedgerHomeScreen(
 
                 if (uiState.isLoaded && uiState.dayGroups.isEmpty() && uiState.fixedTransactions.isEmpty()) {
                     item(key = "empty_state") {
-                        EmptyMonthCard()
+                        EmptyMonthCard(onOpenSetupGuide = onOpenSetupGuide)
                     }
                 } else {
                     items(
@@ -277,7 +279,9 @@ private fun PendingCapturesBanner(
 }
 
 @Composable
-private fun EmptyMonthCard() {
+private fun EmptyMonthCard(
+    onOpenSetupGuide: (() -> Unit)? = null,
+) {
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.CardCorner),
         color = MaterialTheme.colorScheme.surface,
@@ -291,9 +295,7 @@ private fun EmptyMonthCard() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            var isFixedExpanded by rememberSaveable { mutableStateOf(false) }
-
-    Box(
+            Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
@@ -317,6 +319,18 @@ private fun EmptyMonthCard() {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (onOpenSetupGuide != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = onOpenSetupGuide,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = "新手配置与使用指南",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
         }
     }
 }

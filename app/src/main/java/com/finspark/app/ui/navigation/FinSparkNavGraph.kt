@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -64,6 +66,8 @@ import androidx.navigation.compose.rememberNavController
 import com.finspark.app.AppEntryEvent
 import com.finspark.app.FinSparkApp
 import com.finspark.app.R
+import com.finspark.app.capture.NotificationPermissionHelper
+import com.finspark.app.domain.setup.SetupWizardStep
 import com.finspark.app.ui.FinSparkViewModelFactory
 import com.finspark.app.ui.ai.AiChatViewModel
 import com.finspark.app.ui.ai.AiHubScreen
@@ -89,6 +93,9 @@ import com.finspark.app.ui.settings.CategoryTagViewModel
 import com.finspark.app.ui.settings.QuickEntrySettingsRoute
 import com.finspark.app.ui.settings.QuickEntrySettingsViewModel
 import com.finspark.app.ui.settings.SettingsScreen
+import com.finspark.app.ui.settings.SetupGuideHubRoute
+import com.finspark.app.ui.settings.SetupGuideViewModel
+import com.finspark.app.ui.settings.SetupWizardRoute
 import com.finspark.app.ui.stats.StatsScreen
 import com.finspark.app.ui.stats.StatsViewModel
 import com.finspark.app.ui.theme.FinSparkDesign
@@ -106,6 +113,8 @@ object FinSparkRoutes {
     const val SETTINGS_AI_MODELS = "settings/ai_models"
     const val SETTINGS_AUTO_CAPTURE = "settings/auto_capture"
     const val SETTINGS_QUICK_ENTRY = "settings/quick_entry"
+    const val SETTINGS_SETUP_GUIDE = "settings/setup_guide"
+    const val SETUP_WIZARD = "setup/wizard"
     const val PENDING_CAPTURES = "capture/pending"
 
     const val DEEPLINK_RECORD_URI = "finspark://record"
@@ -143,15 +152,48 @@ fun FinSparkAppRoot(
     val aiInsightsViewModel: AiInsightsViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val pendingCaptureViewModel: PendingCaptureViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
     val pendingCaptureState by pendingCaptureViewModel.uiState.collectAsStateWithLifecycle()
+    val setupGuideViewModel: SetupGuideViewModel = viewModel(factory = FinSparkViewModelFactory.Factory)
+    val setupGuideState by setupGuideViewModel.uiState.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        setupGuideViewModel.refreshSystemStatus(
+            postNotificationsGranted = NotificationPermissionHelper.isPostNotificationsGranted(context),
+            listenerGranted = NotificationPermissionHelper.isNotificationListenerGranted(context),
+            batteryOptimizationIgnored = NotificationPermissionHelper.isIgnoringBatteryOptimizations(context),
+            isXiaomiDevice = NotificationPermissionHelper.isXiaomiDevice(),
+        )
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     var showQuickRecordSheet by rememberSaveable { mutableStateOf(false) }
     var quickRecordEntryTab by rememberSaveable { mutableStateOf(QuickRecordEntryTab.MANUAL) }
+    var autoOpenedWizard by rememberSaveable { mutableStateOf(false) }
+    var hasEntryRedirect by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(
+        setupGuideState.isSetupCompletionLoaded,
+        setupGuideState.isSetupCompleted,
+        hasEntryRedirect,
+    ) {
+        if (setupGuideState.isSetupCompletionLoaded &&
+            !setupGuideState.isSetupCompleted &&
+            !autoOpenedWizard &&
+            !hasEntryRedirect
+        ) {
+            autoOpenedWizard = true
+            setupGuideViewModel.resetWizardToStart(SetupWizardStep.WELCOME)
+            navController.navigate(FinSparkRoutes.SETUP_WIZARD) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(entryEvents) {
         entryEvents.collect { event ->
+            hasEntryRedirect = true
             when (event) {
                 is AppEntryEvent.OpenPendingCapture -> {
                     pendingCaptureViewModel.requestFocus(event.captureId)
@@ -327,6 +369,11 @@ fun FinSparkAppRoot(
                             launchSingleTop = true
                         }
                     },
+                    onOpenSetupGuide = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_SETUP_GUIDE) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 
@@ -431,6 +478,69 @@ fun FinSparkAppRoot(
                         navController.navigate(FinSparkRoutes.SETTINGS_QUICK_ENTRY)
                     },
                     pendingCaptureCount = pendingCaptureState.pendingCount,
+                    setupReadinessDone = setupGuideState.readiness.completedCount,
+                    setupReadinessTotal = setupGuideState.readiness.totalCount,
+                    onOpenSetupGuideHub = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_SETUP_GUIDE) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(FinSparkRoutes.SETTINGS_SETUP_GUIDE) {
+                SetupGuideHubRoute(
+                    uiState = setupGuideState,
+                    viewModel = setupGuideViewModel,
+                    onBack = { navController.popBackStack() },
+                    onRestartWizard = {
+                        setupGuideViewModel.resetWizardToStart(SetupWizardStep.WELCOME)
+                        navController.navigate(FinSparkRoutes.SETUP_WIZARD) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenAiSetupInWizard = {
+                        setupGuideViewModel.resetWizardToStart(SetupWizardStep.AI_SETUP)
+                        navController.navigate(FinSparkRoutes.SETUP_WIZARD) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenAiModelSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenAutoCaptureSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AUTO_CAPTURE) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenQuickEntrySettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_QUICK_ENTRY) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenBackupSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_BACKUP) {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+
+            composable(FinSparkRoutes.SETUP_WIZARD) {
+                SetupWizardRoute(
+                    uiState = setupGuideState,
+                    viewModel = setupGuideViewModel,
+                    onFinishOrSkip = {
+                        setupGuideViewModel.markSetupCompleted()
+                        navController.popBackStack()
+                    },
+                    onOpenAiModelSettings = {
+                        navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
 
