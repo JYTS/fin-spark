@@ -365,6 +365,8 @@ private fun DonutHeroContent(
                                 iconKey = slice.iconKey,
                                 type = TransactionType.EXPENSE,
                                 isDark = isDark,
+                                colorArgb = slice.colorArgb,
+                                categoryName = slice.name,
                             ).accentColor
                             if (sweep > 0f) {
                                 drawArc(
@@ -420,6 +422,8 @@ private fun DonutHeroContent(
                                 iconKey = slice.iconKey,
                                 type = TransactionType.EXPENSE,
                                 isDark = isDark,
+                                colorArgb = slice.colorArgb,
+                                categoryName = slice.name,
                             ).accentColor
                             val pctText = if (slice.sharePermille in 1..9) "<1%" else "${slice.sharePermille / 10}%"
                             Row(

@@ -10,6 +10,7 @@ data class HeroCategorySlice(
     val iconKey: String,
     val amountCents: Long,
     val sharePermille: Int,
+    val colorArgb: Long? = null,
 )
 
 data class HomeHeroSummary(
@@ -63,6 +64,7 @@ object HomeHeroCalculator {
                             categoryId = tx.category.id,
                             name = tx.category.name,
                             iconKey = tx.category.iconKey,
+                            colorArgb = tx.category.colorArgb,
                         )
                     }
                     acc.amountCents += tx.amountCents
@@ -101,6 +103,7 @@ object HomeHeroCalculator {
                         iconKey = sorted[0].iconKey,
                         amountCents = sorted[0].amountCents,
                         sharePermille = computePermille(sorted[0].amountCents, totalExpense),
+                        colorArgb = sorted[0].colorArgb,
                     ),
                 )
             } else {
@@ -118,6 +121,7 @@ object HomeHeroCalculator {
                             iconKey = acc.iconKey,
                             amountCents = acc.amountCents,
                             sharePermille = computePermille(acc.amountCents, totalExpense),
+                            colorArgb = acc.colorArgb,
                         )
                     }
                     remainder.size == 1 -> (primaryCandidates + remainder).map { acc ->
@@ -127,6 +131,7 @@ object HomeHeroCalculator {
                             iconKey = acc.iconKey,
                             amountCents = acc.amountCents,
                             sharePermille = computePermille(acc.amountCents, totalExpense),
+                            colorArgb = acc.colorArgb,
                         )
                     }
                     else -> {
@@ -223,6 +228,7 @@ object HomeHeroCalculator {
         val categoryId: Long,
         val name: String,
         val iconKey: String,
+        val colorArgb: Long? = null,
         var amountCents: Long = 0L,
     )
 }

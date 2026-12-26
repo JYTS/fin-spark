@@ -808,6 +808,8 @@ private fun CategorySelectorGrid(
                             iconKey = category.iconKey,
                             type = category.type,
                             contentDescription = category.name,
+                            colorArgb = category.colorArgb,
+                            categoryName = category.name,
                             size = 38.dp,
                             iconSize = 20.dp,
                             selected = isSelected,

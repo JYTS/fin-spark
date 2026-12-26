@@ -527,6 +527,8 @@ private fun TransactionRow(
             iconKey = transaction.category.iconKey,
             type = transaction.type,
             contentDescription = transaction.category.name,
+            colorArgb = transaction.category.colorArgb,
+            categoryName = transaction.category.name,
             size = 38.dp,
             iconSize = 20.dp,
         )

@@ -61,6 +61,8 @@ object StatsChartPalette {
             iconKey = category.iconKey,
             type = category.type,
             isDark = isDark,
+            colorArgb = category.colorArgb,
+            categoryName = category.name,
         ).accentColor
 
     fun compareIncomeBrush(isDark: Boolean): Brush = Brush.verticalGradient(

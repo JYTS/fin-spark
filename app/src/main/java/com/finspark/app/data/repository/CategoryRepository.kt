@@ -116,6 +116,7 @@ class CategoryRepository(
         rawName: String,
         iconKey: String? = null,
         isPeriodicFixedDefault: Boolean? = null,
+        colorArgb: Long? = null,
     ): RenameCategoryResult {
         val name = rawName.trim()
         if (name.isEmpty()) return RenameCategoryResult.BlankName
@@ -136,6 +137,7 @@ class CategoryRepository(
                     name = name,
                     iconKey = iconKey ?: current.iconKey,
                     isPeriodicFixedDefault = isPeriodicFixedDefault ?: current.isPeriodicFixedDefault,
+                    colorArgb = colorArgb ?: current.colorArgb,
                 ),
             )
             RenameCategoryResult.Success

@@ -94,6 +94,7 @@ class CategoryTagViewModel(
         rawName: String,
         iconKey: String,
         isPeriodicFixedDefault: Boolean,
+        colorArgb: Long = CategoryRepository.DEFAULT_CATEGORY_COLOR_ARGB,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -105,6 +106,7 @@ class CategoryTagViewModel(
                         type = type,
                         rawName = rawName,
                         iconKey = iconKey,
+                        colorArgb = colorArgb,
                         isPeriodicFixedDefault = isPeriodicFixedDefault,
                     )
                 ) {
@@ -132,6 +134,7 @@ class CategoryTagViewModel(
         rawName: String,
         iconKey: String,
         isPeriodicFixedDefault: Boolean,
+        colorArgb: Long? = null,
         onSuccess: () -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -143,6 +146,7 @@ class CategoryTagViewModel(
                         rawName = rawName,
                         iconKey = iconKey,
                         isPeriodicFixedDefault = isPeriodicFixedDefault,
+                        colorArgb = colorArgb,
                     )
                 ) {
                     RenameCategoryResult.Success -> {

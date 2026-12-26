@@ -174,6 +174,8 @@ fun AiInsightsContent(
                             iconKey = catItem.category.iconKey,
                             type = catItem.category.type,
                             isDark = isDark,
+                            colorArgb = catItem.category.colorArgb,
+                            categoryName = catItem.category.name,
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
@@ -189,6 +191,8 @@ fun AiInsightsContent(
                                     CategoryIconBadge(
                                         iconKey = catItem.category.iconKey,
                                         type = catItem.category.type,
+                                        colorArgb = catItem.category.colorArgb,
+                                        categoryName = catItem.category.name,
                                         size = 28.dp,
                                         iconSize = 15.dp,
                                     )

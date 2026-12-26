@@ -35,12 +35,16 @@
 
 ## 3. 鲜明柔彩分类色系（`CategoryColorPalette`）
 - **暖陶橙**（`food`, `coffee`）：Light `#FDE2CE`/`#F6B98E`/`#C24B12`；Dark `#432414`/`#6B3920`/`#FFA573`
-- **海雾蓝**（`transport`, `travel`, `digital`）：Light `#D4E8FD`/`#9BC7F7`/`#1854A4`；Dark `#142D4A`/`#224A75`/`#7DC0FF`
-- **莓果玫红**（`shopping`, `social`）：Light `#FAD6E2`/`#F2A4BE`/`#B82958`；Dark `#431A2B`/`#6E2B46`/`#FF8AB1`
+- **海雾蓝**（`transport`, `travel`）：Light `#D4E8FD`/`#9BC7F7`/`#1854A4`；Dark `#142D4A`/`#224A75`/`#7DC0FF`
+- **莓果玫红**（`shopping`）：Light `#FAD6E2`/`#F2A4BE`/`#B82958`；Dark `#431A2B`/`#6E2B46`/`#FF8AB1`
 - **靛蓝紫**（`entertainment`, `study`）：Light `#E3DAFC`/`#BFAEF7`/`#5A39B8`；Dark `#2B1F4D`/`#45327A`/`#B7A2FF`
 - **翡翠绿**（`salary`, `bonus`, `investment`, `other_income`）：Light `#CCF2E2`/`#8ADCC0`/`#077A50`；Dark `#103B2C`/`#1B5E46`/`#4BE5AC`
-- **松青蓝绿**（`housing`, `medical`）：Light `#CEEEF0`/`#8CD3D8`/`#0B6B73`；Dark `#10373B`/`#1D5B61`/`#5CE0EA`
-- **暖琥珀金**（`daily`, `pets`, `fitness`）：Light `#FDECC8`/`#F2CE7E`/`#A66208`；Dark `#3D2C0F`/`#644718`/`#F9C563`
+- **松青蓝绿**（`housing`）：Light `#CEEEF0`/`#8CD3D8`/`#0B6B73`；Dark `#10373B`/`#1D5B61`/`#5CE0EA`
+- **暖琥珀金**（`daily`）：Light `#FDECC8`/`#F2CE7E`/`#A66208`；Dark `#3D2C0F`/`#644718`/`#F9C563`
+- **钴蓝**（`digital`, `software`）：Light `#DCE3FE`/`#A6B8FB`/`#364FC7`；Dark `#1C254F`/`#2E3D7A`/`#91A7FF`
+- **丁香紫**（`social`, `subscription` 及「软件服务/订阅」兜底）：Light `#F3D8FA`/`#DDA4EC`/`#8E24AA`；Dark `#3A1C46`/`#5D2E70`/`#E299F8`
+- **珊瑚红**（`medical`）：Light `#FDDAD8`/`#F5A49F`/`#C8322B`；Dark `#451A19`/`#6E2C2A`/`#FF948E`
+- **青柠绿**（`pets`, `fitness`）：Light `#DCF4CC`/`#A4DF82`/`#3F7D1E`；Dark `#1F3914`/`#345E21`/`#8FE063`
 - **净石板**（`other_expense` 及未知 key）：Light `#E2E8F0`/`#CBD5E1`/`#475569`；Dark `#242D38`/`#3A4656`/`#94A3B8`
 
 ## 4. 排版与数字规范

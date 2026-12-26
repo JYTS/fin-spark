@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -65,6 +66,7 @@ import com.finspark.app.data.repository.CategoryWithUsage
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
+import com.finspark.app.ui.theme.CategoryColorPalette
 import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
@@ -78,8 +80,8 @@ fun CategoryTagManagementScreen(
     uiState: CategoryTagUiState,
     onBack: () -> Unit,
     onSelectType: (TransactionType) -> Unit,
-    onCreateCategory: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
-    onRenameCategory: (id: Long, name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onCreateCategory: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, colorArgb: Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onRenameCategory: (id: Long, name: String, iconKey: String, isPeriodicFixedDefault: Boolean, colorArgb: Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onArchiveCategory: (Long) -> Unit,
     onRestoreCategory: (Long) -> Unit,
     onDeleteCategory: (Long, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
@@ -359,13 +361,16 @@ fun CategoryTagManagementScreen(
     if (showCreateCategoryDialog) {
         CategoryEditorDialog(
             title = if (uiState.selectedType == TransactionType.EXPENSE) "新建支出分类" else "新建收入分类",
+            categoryType = uiState.selectedType,
             initialName = "",
             initialIconKey = if (uiState.selectedType == TransactionType.EXPENSE) "other_expense" else "other_income",
+            initialColorArgb = null,
             initialIsPeriodicFixedDefault = false,
+            isEditMode = false,
             canDelete = false,
             onDismiss = { showCreateCategoryDialog = false },
-            onSave = { name, iconKey, isFixedDefault, onError ->
-                onCreateCategory(name, iconKey, isFixedDefault, { showCreateCategoryDialog = false }, onError)
+            onSave = { name, iconKey, isFixedDefault, colorArgb, onError ->
+                onCreateCategory(name, iconKey, isFixedDefault, colorArgb, { showCreateCategoryDialog = false }, onError)
             },
             onDelete = null,
         )
@@ -376,13 +381,16 @@ fun CategoryTagManagementScreen(
             (target.category.isArchived || uiState.activeCategories.size > 1)
         CategoryEditorDialog(
             title = "编辑分类",
+            categoryType = target.category.type,
             initialName = target.category.name,
             initialIconKey = target.category.iconKey,
+            initialColorArgb = target.category.colorArgb,
             initialIsPeriodicFixedDefault = target.category.isPeriodicFixedDefault,
+            isEditMode = true,
             canDelete = canDelete,
             onDismiss = { editingCategory = null },
-            onSave = { name, iconKey, isFixedDefault, onError ->
-                onRenameCategory(target.category.id, name, iconKey, isFixedDefault, { editingCategory = null }, onError)
+            onSave = { name, iconKey, isFixedDefault, colorArgb, onError ->
+                onRenameCategory(target.category.id, name, iconKey, isFixedDefault, colorArgb, { editingCategory = null }, onError)
             },
             onDelete = if (canDelete) {
                 { onError ->
@@ -494,6 +502,8 @@ private fun ActiveCategoryRow(
             iconKey = item.category.iconKey,
             type = item.category.type,
             contentDescription = item.category.name,
+            colorArgb = item.category.colorArgb,
+            categoryName = item.category.name,
             size = 36.dp,
             iconSize = 19.dp,
         )
@@ -573,6 +583,8 @@ private fun ArchivedCategoryRow(
             iconKey = item.category.iconKey,
             type = item.category.type,
             contentDescription = item.category.name,
+            colorArgb = item.category.colorArgb,
+            categoryName = item.category.name,
             size = 36.dp,
             iconSize = 19.dp,
             muted = true,
@@ -652,16 +664,31 @@ private fun PeriodicFixedBadge() {
 @Composable
 private fun CategoryEditorDialog(
     title: String,
+    categoryType: TransactionType,
     initialName: String,
     initialIconKey: String,
+    initialColorArgb: Long?,
     initialIsPeriodicFixedDefault: Boolean,
+    isEditMode: Boolean,
     canDelete: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, onError: (String) -> Unit) -> Unit,
+    onSave: (name: String, iconKey: String, isPeriodicFixedDefault: Boolean, colorArgb: Long, onError: (String) -> Unit) -> Unit,
     onDelete: ((onError: (String) -> Unit) -> Unit)?,
 ) {
+    val isDark = FinSparkDesign.colors.isDark
     var name by remember(initialName) { mutableStateOf(initialName) }
     var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey) }
+    var selectedColorArgb by remember(initialIconKey, initialColorArgb, initialName, categoryType) {
+        mutableStateOf(
+            CategoryColorPalette.resolvedSwatchArgb(
+                iconKey = initialIconKey,
+                type = categoryType,
+                colorArgb = initialColorArgb,
+                categoryName = initialName,
+            ),
+        )
+    }
+    var userPickedColor by remember(initialColorArgb) { mutableStateOf(false) }
     var isPeriodicFixedDefault by remember(initialIsPeriodicFixedDefault) {
         mutableStateOf(initialIsPeriodicFixedDefault)
     }
@@ -714,15 +741,81 @@ private fun CategoryEditorDialog(
                                 ) {
                                     CategoryIconBadge(
                                         iconKey = option.key,
+                                        type = categoryType,
                                         contentDescription = option.label,
+                                        colorArgb = if (selected) selectedColorArgb else null,
                                         size = 40.dp,
                                         iconSize = 20.dp,
                                         selected = selected,
-                                        modifier = Modifier.clickable { selectedIconKey = option.key },
+                                        modifier = Modifier.clickable {
+                                            selectedIconKey = option.key
+                                            if (!isEditMode && !userPickedColor) {
+                                                selectedColorArgb = CategoryColorPalette.resolvedSwatchArgb(
+                                                    iconKey = option.key,
+                                                    type = categoryType,
+                                                    categoryName = name,
+                                                )
+                                            }
+                                        },
                                     )
                                 }
                             }
                             repeat(5 - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "选择配色",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CategoryColorPalette.SWATCHES.chunked(6).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            row.forEach { swatch ->
+                                val style = if (isDark) swatch.dark else swatch.light
+                                val isSelected = selectedColorArgb == swatch.argb
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(style.accentColor)
+                                            .border(
+                                                width = if (isSelected) 2.5.dp else FinSparkDesign.BorderWidth,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    style.borderColor
+                                                },
+                                                shape = CircleShape,
+                                            )
+                                            .clickable {
+                                                selectedColorArgb = swatch.argb
+                                                userPickedColor = true
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = swatch.label,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(6 - row.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -766,7 +859,7 @@ private fun CategoryEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(name, selectedIconKey, isPeriodicFixedDefault) { err -> errorMessage = err }
+                    onSave(name, selectedIconKey, isPeriodicFixedDefault, selectedColorArgb) { err -> errorMessage = err }
                 },
             ) {
                 Text("保存")
@@ -869,8 +962,8 @@ private fun CategoryTagPreviewLight() {
             uiState = previewCategoryTagState(),
             onBack = {},
             onSelectType = {},
-            onCreateCategory = { _, _, _, _, _ -> },
-            onRenameCategory = { _, _, _, _, _, _ -> },
+            onCreateCategory = { _, _, _, _, _, _ -> },
+            onRenameCategory = { _, _, _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
             onDeleteCategory = { _, _, _ -> },
@@ -898,8 +991,8 @@ private fun CategoryTagPreviewDark() {
             uiState = previewCategoryTagState(),
             onBack = {},
             onSelectType = {},
-            onCreateCategory = { _, _, _, _, _ -> },
-            onRenameCategory = { _, _, _, _, _, _ -> },
+            onCreateCategory = { _, _, _, _, _, _ -> },
+            onRenameCategory = { _, _, _, _, _, _, _ -> },
             onArchiveCategory = {},
             onRestoreCategory = {},
             onDeleteCategory = { _, _, _ -> },

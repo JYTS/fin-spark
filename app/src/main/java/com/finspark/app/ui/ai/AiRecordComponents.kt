@@ -897,6 +897,8 @@ private fun AiDraftEditableCard(
                                         iconKey = cat.iconKey,
                                         type = cat.type,
                                         isDark = FinSparkDesign.colors.isDark,
+                                        colorArgb = cat.colorArgb,
+                                        categoryName = cat.name,
                                     ).iconColor
                                 },
                                 modifier = Modifier.size(14.dp),

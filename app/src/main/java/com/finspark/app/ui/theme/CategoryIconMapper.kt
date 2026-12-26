@@ -6,6 +6,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.DirectionsSubway
 import androidx.compose.material.icons.rounded.EmojiEvents
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -49,6 +51,8 @@ object CategoryIconMapper {
         CategoryIconOption("fitness", "运动", Icons.Rounded.FitnessCenter),
         CategoryIconOption("travel", "旅行", Icons.Rounded.Flight),
         CategoryIconOption("study", "学习", Icons.AutoMirrored.Rounded.MenuBook),
+        CategoryIconOption("software", "软件", Icons.Rounded.Cloud),
+        CategoryIconOption("subscription", "订阅", Icons.Rounded.Subscriptions),
     )
 
     private val byKey: Map<String, ImageVector> = ALL_OPTIONS.associate { it.key to it.icon }

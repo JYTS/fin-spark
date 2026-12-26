@@ -27,6 +27,15 @@ data class CategoryVisualStyle(
     val accentColor: Color,
 )
 
+@Immutable
+data class CategoryColorSwatch(
+    val key: String,
+    val label: String,
+    val argb: Long,
+    val light: CategoryVisualStyle,
+    val dark: CategoryVisualStyle,
+)
+
 /**
  * Unified Vivid-Soft semantic palette for category icons, Home donut chart,
  * Stats bar/breakdown charts, AI insights, and Settings entry badges.
@@ -46,7 +55,7 @@ object CategoryColorPalette {
         accentColor = Color(0xFFF48A52),
     )
 
-    // 2. Sea-Mist Blue — transport, travel, digital
+    // 2. Sea-Mist Blue — transport, travel
     private val LightBlue = CategoryVisualStyle(
         containerColor = Color(0xFFD4E8FD),
         borderColor = Color(0xFF9BC7F7),
@@ -60,7 +69,7 @@ object CategoryColorPalette {
         accentColor = Color(0xFF5AA8FA),
     )
 
-    // 3. Berry Rose — shopping, social
+    // 3. Berry Rose — shopping
     private val LightRose = CategoryVisualStyle(
         containerColor = Color(0xFFFAD6E2),
         borderColor = Color(0xFFF2A4BE),
@@ -102,7 +111,7 @@ object CategoryColorPalette {
         accentColor = Color(0xFF34D399),
     )
 
-    // 6. Pine Teal — housing, medical
+    // 6. Pine Teal — housing
     private val LightTeal = CategoryVisualStyle(
         containerColor = Color(0xFFCEEEF0),
         borderColor = Color(0xFF8CD3D8),
@@ -116,7 +125,7 @@ object CategoryColorPalette {
         accentColor = Color(0xFF38C5D1),
     )
 
-    // 7. Warm Amber Gold — daily, pets, fitness
+    // 7. Warm Amber Gold — daily
     private val LightAmber = CategoryVisualStyle(
         containerColor = Color(0xFFFDECC8),
         borderColor = Color(0xFFF2CE7E),
@@ -130,7 +139,63 @@ object CategoryColorPalette {
         accentColor = Color(0xFFEBAC3B),
     )
 
-    // 8. Clean Slate — other_expense and fallback
+    // 8. Cobalt — digital, software
+    private val LightCobalt = CategoryVisualStyle(
+        containerColor = Color(0xFFDCE3FE),
+        borderColor = Color(0xFFA6B8FB),
+        iconColor = Color(0xFF364FC7),
+        accentColor = Color(0xFF4C6EF5),
+    )
+    private val DarkCobalt = CategoryVisualStyle(
+        containerColor = Color(0xFF1C254F),
+        borderColor = Color(0xFF2E3D7A),
+        iconColor = Color(0xFF91A7FF),
+        accentColor = Color(0xFF748FFC),
+    )
+
+    // 9. Orchid — social, subscription, software/service fallback
+    private val LightOrchid = CategoryVisualStyle(
+        containerColor = Color(0xFFF3D8FA),
+        borderColor = Color(0xFFDDA4EC),
+        iconColor = Color(0xFF8E24AA),
+        accentColor = Color(0xFFA832C9),
+    )
+    private val DarkOrchid = CategoryVisualStyle(
+        containerColor = Color(0xFF3A1C46),
+        borderColor = Color(0xFF5D2E70),
+        iconColor = Color(0xFFE299F8),
+        accentColor = Color(0xFFCE75EE),
+    )
+
+    // 10. Coral — medical
+    private val LightCoral = CategoryVisualStyle(
+        containerColor = Color(0xFFFDDAD8),
+        borderColor = Color(0xFFF5A49F),
+        iconColor = Color(0xFFC8322B),
+        accentColor = Color(0xFFE04840),
+    )
+    private val DarkCoral = CategoryVisualStyle(
+        containerColor = Color(0xFF451A19),
+        borderColor = Color(0xFF6E2C2A),
+        iconColor = Color(0xFFFF948E),
+        accentColor = Color(0xFFF26D66),
+    )
+
+    // 11. Lime — pets, fitness
+    private val LightLime = CategoryVisualStyle(
+        containerColor = Color(0xFFDCF4CC),
+        borderColor = Color(0xFFA4DF82),
+        iconColor = Color(0xFF3F7D1E),
+        accentColor = Color(0xFF529D28),
+    )
+    private val DarkLime = CategoryVisualStyle(
+        containerColor = Color(0xFF1F3914),
+        borderColor = Color(0xFF345E21),
+        iconColor = Color(0xFF8FE063),
+        accentColor = Color(0xFF72CC44),
+    )
+
+    // 12. Clean Slate — other_expense and fallback
     private val LightSlate = CategoryVisualStyle(
         containerColor = Color(0xFFE2E8F0),
         borderColor = Color(0xFFCBD5E1),
@@ -144,24 +209,101 @@ object CategoryColorPalette {
         accentColor = Color(0xFF94A3B8),
     )
 
+    /**
+     * 12 curated swatches whose ARGB keys intentionally have zero overlap with legacy
+     * PresetCategories ARGB values so existing built-in categories keep icon-key routing.
+     */
+    val SWATCHES: List<CategoryColorSwatch> = listOf(
+        CategoryColorSwatch("orange", "暖橙", 0xFFE56A2B, LightOrange, DarkOrange),
+        CategoryColorSwatch("blue", "海蓝", 0xFF2C75D6, LightBlue, DarkBlue),
+        CategoryColorSwatch("rose", "莓红", 0xFFDA4374, LightRose, DarkRose),
+        CategoryColorSwatch("indigo", "靛紫", 0xFF734ED6, LightIndigo, DarkIndigo),
+        CategoryColorSwatch("emerald", "翡翠", 0xFF0B9A66, LightEmerald, DarkEmerald),
+        CategoryColorSwatch("teal", "松青", 0xFF128D97, LightTeal, DarkTeal),
+        CategoryColorSwatch("amber", "琥珀", 0xFFD48212, LightAmber, DarkAmber),
+        CategoryColorSwatch("cobalt", "钴蓝", 0xFF4C6EF5, LightCobalt, DarkCobalt),
+        CategoryColorSwatch("orchid", "丁香", 0xFFA832C9, LightOrchid, DarkOrchid),
+        CategoryColorSwatch("coral", "珊瑚", 0xFFE04840, LightCoral, DarkCoral),
+        CategoryColorSwatch("lime", "青柠", 0xFF529D28, LightLime, DarkLime),
+        CategoryColorSwatch("slate", "石板", 0xFF52637A, LightSlate, DarkSlate),
+    )
+
+    private val swatchByArgb: Map<Long, CategoryColorSwatch> = SWATCHES.associateBy { it.argb }
+    private val swatchByKey: Map<String, CategoryColorSwatch> = SWATCHES.associateBy { it.key }
+    private val fallbackCustomSwatches: List<CategoryColorSwatch> = listOf(
+        swatchByKey.getValue("cobalt"),
+        swatchByKey.getValue("orchid"),
+        swatchByKey.getValue("lime"),
+        swatchByKey.getValue("coral"),
+    )
+    private val serviceKeywords = listOf(
+        "软件", "服务", "订阅", "会员", "云", "ai", "saas", "app", "网络", "宽带",
+    )
+
+    private fun resolveSwatch(
+        iconKey: String,
+        type: TransactionType,
+        colorArgb: Long?,
+        categoryName: String?,
+    ): CategoryColorSwatch {
+        if (colorArgb != null) {
+            swatchByArgb[colorArgb]?.let { return it }
+        }
+        if (iconKey == "other_expense" && !categoryName.isNullOrBlank()) {
+            val normalized = categoryName.trim()
+            if (normalized != "其他") {
+                val lower = normalized.lowercase()
+                if (serviceKeywords.any { lower.contains(it) }) {
+                    return swatchByKey.getValue("orchid")
+                }
+                return fallbackCustomSwatches[Math.floorMod(normalized.hashCode(), fallbackCustomSwatches.size)]
+            }
+        }
+        val key = when (iconKey) {
+            "food", "coffee" -> "orange"
+            "transport", "travel" -> "blue"
+            "shopping" -> "rose"
+            "social", "subscription" -> "orchid"
+            "entertainment", "study" -> "indigo"
+            "salary", "bonus", "investment", "other_income" -> "emerald"
+            "housing" -> "teal"
+            "medical" -> "coral"
+            "daily" -> "amber"
+            "pets", "fitness" -> "lime"
+            "digital", "software" -> "cobalt"
+            "other_expense" -> "slate"
+            else -> if (type == TransactionType.INCOME) "emerald" else "slate"
+        }
+        return swatchByKey.getValue(key)
+    }
+
     fun styleFor(
         iconKey: String,
         type: TransactionType = TransactionType.EXPENSE,
         isDark: Boolean,
-    ): CategoryVisualStyle = when (iconKey) {
-        "food", "coffee" -> if (isDark) DarkOrange else LightOrange
-        "transport", "travel", "digital" -> if (isDark) DarkBlue else LightBlue
-        "shopping", "social" -> if (isDark) DarkRose else LightRose
-        "entertainment", "study" -> if (isDark) DarkIndigo else LightIndigo
-        "salary", "bonus", "investment", "other_income" -> if (isDark) DarkEmerald else LightEmerald
-        "housing", "medical" -> if (isDark) DarkTeal else LightTeal
-        "daily", "pets", "fitness" -> if (isDark) DarkAmber else LightAmber
-        "other_expense" -> if (isDark) DarkSlate else LightSlate
-        else -> when (type) {
-            TransactionType.INCOME -> if (isDark) DarkEmerald else LightEmerald
-            TransactionType.EXPENSE -> if (isDark) DarkSlate else LightSlate
-        }
+        colorArgb: Long? = null,
+        categoryName: String? = null,
+    ): CategoryVisualStyle {
+        val swatch = resolveSwatch(
+            iconKey = iconKey,
+            type = type,
+            colorArgb = colorArgb,
+            categoryName = categoryName,
+        )
+        return if (isDark) swatch.dark else swatch.light
     }
+
+    fun resolvedSwatchArgb(
+        iconKey: String,
+        type: TransactionType,
+        colorArgb: Long? = null,
+        categoryName: String? = null,
+    ): Long = resolveSwatch(
+        iconKey = iconKey,
+        type = type,
+        colorArgb = colorArgb,
+        categoryName = categoryName,
+    ).argb
 }
 
 @Composable
@@ -174,10 +316,18 @@ fun CategoryIconBadge(
     selected: Boolean = false,
     muted: Boolean = false,
     overrideIcon: ImageVector? = null,
+    colorArgb: Long? = null,
+    categoryName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val isDark = FinSparkDesign.colors.isDark
-    val style = CategoryColorPalette.styleFor(iconKey = iconKey, type = type, isDark = isDark)
+    val style = CategoryColorPalette.styleFor(
+        iconKey = iconKey,
+        type = type,
+        isDark = isDark,
+        colorArgb = colorArgb,
+        categoryName = categoryName,
+    )
     val bgColor = if (muted) MaterialTheme.colorScheme.surfaceVariant else style.containerColor
     val borderColor = when {
         muted -> MaterialTheme.colorScheme.outlineVariant
