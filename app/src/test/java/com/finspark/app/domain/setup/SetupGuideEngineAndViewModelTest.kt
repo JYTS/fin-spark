@@ -264,6 +264,11 @@ class SetupGuideEngineAndViewModelTest {
         advanceUntilIdle()
         assertEquals(SetupWizardStep.WELCOME, vm.uiState.value.currentStep)
 
+        // Resetting to WELCOME restores default scene selection
+        vm.resetWizardToStart(SetupWizardStep.WELCOME)
+        advanceUntilIdle()
+        assertEquals(SetupSceneSelection(), vm.uiState.value.sceneSelection)
+
         vm.setQuickRecordBarEnabled(true)
         vm.setEveningReminderEnabled(true)
         advanceUntilIdle()
@@ -298,6 +303,34 @@ class SetupGuideEngineAndViewModelTest {
         assertTrue(store.getAiProfiles().config.profiles.isEmpty())
     }
 
+    @Test
+    fun viewModel_testAndSaveDsFlashLow_handlesPersistenceErrorGracefully() = runTest(testDispatcher) {
+        val failingStore = EncryptedSettingsStore(
+            InMemoryPrefsDataStore(failOnWrite = true),
+            InMemoryTinkCryptoProvider(),
+            testDispatcher,
+        )
+        val vm = SetupGuideViewModel(failingStore, createLoopbackRedirectClient(), fixedClock)
+        advanceUntilIdle()
+
+        val secretKey = "sk-persist-fail-secret"
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"id":"chatcmpl-persist","model":"deepseek-flash","choices":[{"message":{"role":"assistant","content":"OK"}}]}"""),
+        )
+        vm.updateDsApiKeyInput(secretKey)
+        vm.testAndSaveDsFlashLow()
+        awaitAiTestDone(vm)
+
+        assertFalse(vm.uiState.value.isTestingAi)
+        assertEquals(false, vm.uiState.value.aiTestSucceeded)
+        val msg = vm.uiState.value.aiTestMessage.orEmpty()
+        assertTrue(msg.contains("保存失败"))
+        assertFalse(msg.contains(secretKey))
+        assertFalse(vm.uiState.value.hasConfiguredAiProfile)
+    }
+
     private fun kotlinx.coroutines.test.TestScope.awaitAiTestDone(vm: SetupGuideViewModel) {
         advanceUntilIdle()
         var waited = 0
@@ -322,12 +355,17 @@ class SetupGuideEngineAndViewModelTest {
         return OpenAiCompatibleClient(okHttp, allowInsecureHttpForTesting = true)
     }
 
-    private class InMemoryPrefsDataStore : DataStore<Preferences> {
+    private class InMemoryPrefsDataStore(
+        private val failOnWrite: Boolean = false,
+    ) : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())
         override val data: Flow<Preferences> = state
         override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
             mutex.withLock {
+                if (failOnWrite) {
+                    throw IllegalStateException("Simulated persistence failure")
+                }
                 val updated = transform(state.value)
                 state.value = updated
                 updated

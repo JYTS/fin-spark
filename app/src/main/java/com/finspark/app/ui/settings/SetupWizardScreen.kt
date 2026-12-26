@@ -65,6 +65,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -266,6 +267,10 @@ fun SetupWizardScreen(
     val totalSteps = uiState.activeSteps.size.coerceAtLeast(1)
     val stepIndex = uiState.currentStepIndex
     val progress = ((stepIndex + 1).toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+    val bodyScrollState = rememberScrollState()
+    LaunchedEffect(uiState.currentStep) {
+        bodyScrollState.scrollTo(0)
+    }
 
     Column(
         modifier = modifier
@@ -345,7 +350,7 @@ fun SetupWizardScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(bodyScrollState)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

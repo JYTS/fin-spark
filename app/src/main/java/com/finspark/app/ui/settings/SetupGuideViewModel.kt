@@ -199,9 +199,8 @@ class SetupGuideViewModel(
                 SetupWizardStep.QUICK_ENTRY,
                 SetupWizardStep.AUTO_CAPTURE,
                 -> current.sceneSelection.copy(includeAutoAndQuick = true)
-                SetupWizardStep.WELCOME,
-                SetupWizardStep.READY,
-                -> current.sceneSelection
+                SetupWizardStep.WELCOME -> SetupSceneSelection()
+                SetupWizardStep.READY -> current.sceneSelection
             }
             current.copy(
                 currentStep = initialStep,
@@ -358,20 +357,32 @@ class SetupGuideViewModel(
 
             when (result) {
                 is AiClientResult.Success -> {
-                    encryptedSettingsStore.upsertAiProfile(profile)
-                    encryptedSettingsStore.setDefaultAiProfile(profile.id)
-                    val dedicatedVision = encryptedSettingsStore.getAiProfiles().config.dedicatedVisionProfile()
-                    val successMessage = if (dedicatedVision != null && dedicatedVision.id != profile.id) {
-                        "连接成功（${result.latencyMs}ms）· 已设为默认模型（识图继续沿用：${dedicatedVision.name}）"
-                    } else {
-                        "连接成功（${result.latencyMs}ms）· 已设为默认与识图模型"
-                    }
-                    wizardLocalFlow.update {
-                        it.copy(
-                            isTestingAi = false,
-                            aiTestSucceeded = true,
-                            aiTestMessage = successMessage,
-                        )
+                    try {
+                        encryptedSettingsStore.upsertAiProfile(profile)
+                        encryptedSettingsStore.setDefaultAiProfile(profile.id)
+                        val dedicatedVision = encryptedSettingsStore.getAiProfiles().config.dedicatedVisionProfile()
+                        val successMessage = if (dedicatedVision != null && dedicatedVision.id != profile.id) {
+                            "连接成功（${result.latencyMs}ms）· 已设为默认模型（识图继续沿用：${dedicatedVision.name}）"
+                        } else {
+                            "连接成功（${result.latencyMs}ms）· 已设为默认与识图模型"
+                        }
+                        wizardLocalFlow.update {
+                            it.copy(
+                                isTestingAi = false,
+                                aiTestSucceeded = true,
+                                aiTestMessage = successMessage,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        wizardLocalFlow.update {
+                            it.copy(
+                                isTestingAi = false,
+                                aiTestSucceeded = false,
+                                aiTestMessage = "连接成功，但本地加密保存失败，请重试",
+                            )
+                        }
                     }
                 }
                 is AiClientResult.Failure -> {

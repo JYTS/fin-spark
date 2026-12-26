@@ -542,6 +542,7 @@ fun FinSparkAppRoot(
                         navController.popBackStack(FinSparkRoutes.SETUP_WIZARD, inclusive = true)
                     },
                     onOpenAiModelSettings = {
+                        setupGuideViewModel.cancelDsFlashLowTest()
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS) {
                             launchSingleTop = true
                         }
