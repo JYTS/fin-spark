@@ -193,7 +193,10 @@ class WebDavClient internal constructor(
                             handler(res.code, bodyString)
                         }
                     } catch (e: CancellationException) {
-                        throw e
+                        if (continuation.isActive) {
+                            continuation.cancel(e)
+                        }
+                        return
                     } catch (_: ResponseTooLargeException) {
                         WebDavResult.Failure("WebDAV 响应体超过 10 MB 上限")
                     } catch (_: IOException) {
@@ -325,7 +328,7 @@ class WebDavClient internal constructor(
                 parser.setInput(StringReader(xml))
 
                 var insideResponse = false
-                var href: String? = null
+                val hrefBuffer = StringBuilder()
                 val sizeBuffer = StringBuilder()
                 val lastModifiedBuffer = StringBuilder()
                 var sizeBytes: Long? = null
@@ -342,13 +345,14 @@ class WebDavClient internal constructor(
                             when (local) {
                                 "response" -> {
                                     insideResponse = true
-                                    href = null
+                                    hrefBuffer.setLength(0)
                                     sizeBuffer.setLength(0)
                                     lastModifiedBuffer.setLength(0)
                                     sizeBytes = null
                                     lastModified = null
                                     isCollection = false
                                 }
+                                "href" -> if (insideResponse) hrefBuffer.setLength(0)
                                 "getcontentlength" -> if (insideResponse) sizeBuffer.setLength(0)
                                 "getlastmodified" -> if (insideResponse) lastModifiedBuffer.setLength(0)
                                 "collection" -> if (insideResponse) isCollection = true
@@ -359,7 +363,7 @@ class WebDavClient internal constructor(
                                 val text = parser.text.orEmpty()
                                 if (text.isNotEmpty()) {
                                     when (currentTag) {
-                                        "href" -> href = (href ?: "") + text.trim()
+                                        "href" -> hrefBuffer.append(text)
                                         "getcontentlength" -> sizeBuffer.append(text)
                                         "getlastmodified" -> lastModifiedBuffer.append(text)
                                     }
@@ -370,14 +374,21 @@ class WebDavClient internal constructor(
                             val local = parser.name.lowercase()
                             when (local) {
                                 "getcontentlength" -> if (insideResponse) {
-                                    sizeBytes = sizeBuffer.toString().trim().toLongOrNull()
+                                    val parsedSize = sizeBuffer.toString().trim().toLongOrNull()
+                                    if (parsedSize != null) {
+                                        sizeBytes = parsedSize
+                                    }
                                 }
                                 "getlastmodified" -> if (insideResponse) {
-                                    lastModified = lastModifiedBuffer.toString().trim().ifEmpty { null }
+                                    val parsedLastMod = lastModifiedBuffer.toString().trim()
+                                    if (parsedLastMod.isNotEmpty()) {
+                                        lastModified = parsedLastMod
+                                    }
                                 }
                                 "response" -> if (insideResponse) {
-                                    if (!isCollection && !href.isNullOrBlank()) {
-                                        val candidate = extractFileNameFromHref(href!!)
+                                    val href = hrefBuffer.toString().trim()
+                                    if (!isCollection && href.isNotEmpty()) {
+                                        val candidate = extractFileNameFromHref(href)
                                         if (candidate != null && isSafeSnapshotFileName(candidate)) {
                                             results.add(
                                                 WebDavSnapshot(

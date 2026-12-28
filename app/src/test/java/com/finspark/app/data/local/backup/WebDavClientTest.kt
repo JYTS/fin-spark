@@ -177,6 +177,13 @@ class WebDavClientTest {
         assertTrue((dlFail as WebDavResult.Failure).message.contains("10 MB"))
         server.takeRequest()
 
+        // Chunked response without Content-Length must also be bounded while streaming
+        server.enqueue(MockResponse().setResponseCode(200).setChunkedBody(okio.Buffer().write(oversized), 16 * 1024))
+        val chunkedFail = client.downloadSnapshot(config, "finspark_backup_20261222_121530.json")
+        assertTrue(chunkedFail is WebDavResult.Failure)
+        assertTrue((chunkedFail as WebDavResult.Failure).message.contains("10 MB"))
+        server.takeRequest()
+
         val entityXml = """
             <?xml version="1.0" encoding="utf-8"?>
             <d:multistatus xmlns:d="DAV:">
@@ -185,6 +192,10 @@ class WebDavClientTest {
                 <d:propstat><d:prop>
                   <d:getcontentlength>40&#x39;6</d:getcontentlength>
                   <d:getlastmodified>Fri, 25 Dec 2026 &#x30;1:02:03 GMT</d:getlastmodified>
+                </d:prop></d:propstat>
+                <d:propstat><d:prop>
+                  <d:getcontentlength/>
+                  <d:getlastmodified/>
                 </d:prop></d:propstat>
               </d:response>
             </d:multistatus>

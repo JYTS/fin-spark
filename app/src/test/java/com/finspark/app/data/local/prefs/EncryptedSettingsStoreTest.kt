@@ -207,6 +207,17 @@ class EncryptedSettingsStoreTest {
         )
         val originalCipher = dataStore.data.first()[EncryptedSettingsStore.KEY_WEBDAV_CONFIG_ENC]
 
+        store.upsertAiProfile(
+            AiModelProfile(
+                id = "p1",
+                name = "Test",
+                baseUrl = "https://api.example.com/v1",
+                apiKey = "sk-test",
+                modelName = "test-model",
+            ),
+        )
+        val originalAiCipher = dataStore.data.first()[EncryptedSettingsStore.KEY_AI_PROFILES_ENC]
+
         val flakyCrypto = object : CryptoProvider {
             override fun encrypt(plaintext: String, associatedData: String): String =
                 throw java.io.IOException("transient keystore unavailable")
@@ -218,9 +229,18 @@ class EncryptedSettingsStoreTest {
         assertNull(state.config)
         assertFalse(state.isCorrupted)
         assertFalse(state.wasClearedDueToDecryptionFailure)
-        // Stored ciphertext MUST remain intact
+        // Stored ciphertexts MUST remain intact
         assertEquals(originalCipher, dataStore.data.first()[EncryptedSettingsStore.KEY_WEBDAV_CONFIG_ENC])
+
+        val aiState = flakyStore.getAiProfiles()
+        assertTrue(aiState.config.profiles.isEmpty())
+        assertFalse(aiState.isCorrupted)
+        assertFalse(aiState.wasClearedDueToDecryptionFailure)
+        assertEquals(originalAiCipher, dataStore.data.first()[EncryptedSettingsStore.KEY_AI_PROFILES_ENC])
+
+        class InvalidProtocolBufferException : java.io.IOException("corrupt proto")
         assertFalse(TinkCryptoManager.isPermanentKeysetCorruption(java.io.IOException("transient")))
+        assertTrue(TinkCryptoManager.isPermanentKeysetCorruption(InvalidProtocolBufferException()))
         assertTrue(TinkCryptoManager.isPermanentKeysetCorruption(java.security.GeneralSecurityException("bad key")))
     }
 }
