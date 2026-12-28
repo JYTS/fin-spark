@@ -121,7 +121,7 @@
 - **UI 与架构**：Kotlin 2.2 · Jetpack Compose (Material 3) · Navigation Compose · 手动 `AppContainer` DI
 - **存储与加密**：Room 2.8（KSP，Schema v3）· Jetpack DataStore · Google Tink（`AES256_GCM` + Android Keystore）
 - **网络与序列化**：OkHttp 4 · `kotlinx.serialization` · `ExifInterface`
-- **图表与测试**：原生 Compose 图表 & Vico 3 · JUnit 4 · Robolectric · MockWebServer
+- **图表与测试**：原生 Compose 图表 · JUnit 4 · Robolectric · MockWebServer
 - **构建工具**：Gradle 9.4 · AGP 9.2（Built-in Kotlin）· R8
 
 ### 安全与权限实现细节
