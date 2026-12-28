@@ -106,7 +106,12 @@ class AiInsightsViewModel(
         .map { it.selectedPeriod }
         .distinctUntilChanged()
 
-    private val periodWindowFlow = selectedPeriodFlow.map { period ->
+    private val windowRefreshTrigger = MutableStateFlow(0L)
+
+    private val periodWindowFlow = combine(
+        selectedPeriodFlow,
+        windowRefreshTrigger,
+    ) { period, _ ->
         resolvePeriodWindow(period, LocalDate.now(clock.withZone(zoneId)), zoneId)
     }
 
@@ -211,13 +216,18 @@ class AiInsightsViewModel(
                     return@launch
                 }
 
+                windowRefreshTrigger.value += 1L
                 val window = resolvePeriodWindow(
                     period = localState.value.selectedPeriod,
                     today = LocalDate.now(clock.withZone(zoneId)),
                     zoneId = zoneId,
                 )
-                // Always await the snapshot matching window.period so rapid period switching never sends stale data
-                val snapshot = localSnapshotFlow.first { it.first.period == window.period }.second
+                // Always await the snapshot matching exact window bounds so date rollovers or rapid switches never send stale data
+                val snapshot = localSnapshotFlow.first { (w, _) ->
+                    w.period == window.period &&
+                        w.periodStartMillis == window.periodStartMillis &&
+                        w.periodEndExclusiveMillis == window.periodEndExclusiveMillis
+                }.second
                 val focus = localState.value.customFocusInput.trim()
                 val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
 

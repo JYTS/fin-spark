@@ -434,7 +434,7 @@ class AiRecordViewModel(
      * Suspends to load fresh AI profiles, categories, and tags instead of reading uninitialized `.value`.
      */
     fun selectAndAutoParseImage(uri: Uri) {
-        val mySeq = acquireParsingLock() ?: return
+        val mySeq = acquireParsingLockForPreempt() ?: return
         thumbnailJob?.cancel()
         pendingImageBytes = null
         localState.update {
@@ -489,7 +489,7 @@ class AiRecordViewModel(
      * Cold-start-safe auto-parse for in-memory screenshot JPEG bytes (Option C on-demand screenshot).
      */
     fun selectAndAutoParseImageBytes(rawBytes: ByteArray) {
-        val mySeq = acquireParsingLock() ?: return
+        val mySeq = acquireParsingLockForPreempt() ?: return
         thumbnailJob?.cancel()
         pendingImageBytes = rawBytes
         localState.update {
@@ -808,6 +808,7 @@ class AiRecordViewModel(
             }
 
             localState.update { state ->
+                if (state.isCommitting) return@update state
                 val updatedDrafts = state.drafts.map { item ->
                     if (item.type == draftType && item.categorySuggestion == suggestion) {
                         item.copy(categoryId = resolvedCategoryId, categorySuggestion = null)
@@ -978,6 +979,24 @@ class AiRecordViewModel(
             }
         }
         return if (acquired) ++parseSeq else null
+    }
+
+    private fun acquireParsingLockForPreempt(): Long? {
+        var acquired = false
+        localState.update { state ->
+            if (state.isCommitting) {
+                state
+            } else {
+                acquired = true
+                state.copy(isParsing = true, errorMessage = null, inlineNotice = null)
+            }
+        }
+        if (!acquired) return null
+        activeParseJob?.cancel()
+        activeParseJob = null
+        thumbnailJob?.cancel()
+        thumbnailJob = null
+        return ++parseSeq
     }
 
     private fun handleParseResponse(

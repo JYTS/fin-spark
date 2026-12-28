@@ -2,8 +2,10 @@ package com.finspark.app.ai.client
 
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiReasoningEffort
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -278,10 +280,24 @@ class OpenAiCompatibleClient internal constructor(
         apiKeyForRedaction: String,
     ): AiModelsListResult {
         val code = response.code
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.contains("text/event-stream", ignoreCase = true)) {
+            return AiModelsListResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "服务端返回了流式 SSE 响应，请检查接口是否支持非流式请求",
+                httpCode = code,
+            )
+        }
         val bodyText = try {
-            response.body?.string().orEmpty()
+            readBoundedBody(call, response, MAX_RESPONSE_BYTES)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: ResponseTooLargeException) {
+            return AiModelsListResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "模型列表响应体超过 8 MB 上限",
+                httpCode = code,
+            )
         } catch (_: SocketTimeoutException) {
             return AiModelsListResult.Failure(
                 kind = if (call.isCanceled()) AiFailureKind.CANCELLED else AiFailureKind.TIMEOUT,
@@ -425,10 +441,24 @@ class OpenAiCompatibleClient internal constructor(
         apiKeyForRedaction: String,
     ): AiClientResult {
         val code = response.code
+        val contentType = response.header("Content-Type").orEmpty()
+        if (contentType.contains("text/event-stream", ignoreCase = true)) {
+            return AiClientResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "服务端返回了流式 SSE 响应，请检查反代或模型接口是否支持非流式输出",
+                httpCode = code,
+            )
+        }
         val bodyText = try {
-            response.body?.string().orEmpty()
+            readBoundedBody(call, response, MAX_RESPONSE_BYTES)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: ResponseTooLargeException) {
+            return AiClientResult.Failure(
+                kind = AiFailureKind.PARSE_ERROR,
+                userMessage = "AI 响应体超过 8 MB 上限",
+                httpCode = code,
+            )
         } catch (e: SocketTimeoutException) {
             return if (call.isCanceled()) {
                 AiClientResult.Failure(
@@ -884,6 +914,34 @@ class OpenAiCompatibleClient internal constructor(
                 if (ch.code !in 0x21..0x7E) return null
             }
             return trimmed
+        }
+
+        const val MAX_RESPONSE_BYTES: Int = 8 * 1024 * 1024 // 8 MiB
+
+        private class ResponseTooLargeException : IOException("AI response exceeded max size")
+
+        private fun readBoundedBody(call: Call, response: Response, maxBytes: Int): String {
+            val body = response.body ?: return ""
+            val declaredLen = body.contentLength()
+            if (declaredLen > maxBytes) {
+                throw ResponseTooLargeException()
+            }
+            val stream = body.byteStream()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                if (call.isCanceled()) throw IOException("canceled")
+                val read = stream.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                total += read
+                if (total > maxBytes) {
+                    throw ResponseTooLargeException()
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(StandardCharsets.UTF_8.name())
         }
     }
 }

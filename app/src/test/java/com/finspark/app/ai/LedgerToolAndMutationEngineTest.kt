@@ -453,6 +453,63 @@ class LedgerToolAndMutationEngineTest {
         assertTrue(rejectedOut.toolResultJson.contains("REJECTED"))
     }
 
+    @Test
+    fun proposeLedgerChanges_preventsOrphanTagsHandlesRenameReuseAndRejectsInvalidUpdateType() = runTest {
+        val food = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first()
+        val oldTag = (tagRepo.createTag("咖啡饮品") as TagMutationResult.Success).tag
+        val txId = (txRepo.createTransaction(2_000L, TransactionType.EXPENSE, food.id, "拿铁", fixedClock.millis()) as SaveTransactionResult.Success).transactionId
+
+        // 1. P1-5: Invalid second tag must NOT leave orphan CREATE_TAG #旅行
+        val orphanRejected = toolExecutor.executeToolCall(
+            AiToolCall(
+                "orphan1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"混合非法标签","operations":[
+                    {"op":"CREATE_TRANSACTION","type":"EXPENSE","amount":"15","category_name":"${food.name}","tags":["旅行","超长标签名超过十六个字符的测试内容"]}
+                ]}""",
+            ),
+        )
+        assertNull(orphanRejected.preparedProposal)
+        assertTrue(orphanRejected.toolResultJson.contains("REJECTED"))
+
+        // 2. P3-3: Invalid non-blank type in UPDATE_TRANSACTION must be rejected instead of falling back
+        val badTypeRejected = toolExecutor.executeToolCall(
+            AiToolCall(
+                "badtype1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"非法类型","operations":[
+                    {"op":"UPDATE_TRANSACTION","transaction_id":$txId,"type":"TRANSFER","note":"改备注"}
+                ]}""",
+            ),
+        )
+        assertNull(badTypeRejected.preparedProposal)
+        assertTrue(badTypeRejected.rejectionErrors.any { it.contains("TRANSFER") })
+
+        // 3. P2-7: RENAME_TAG + subsequent CREATE_TRANSACTION referencing new tag name reuses original tag ID
+        val renameAndCreate = toolExecutor.executeToolCall(
+            AiToolCall(
+                "ren1",
+                LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                """{"summary":"重命名并关联","operations":[
+                    {"op":"CREATE_TRANSACTION","type":"EXPENSE","amount":"18","category_name":"${food.name}","tags":["咖啡"]},
+                    {"op":"RENAME_TAG","tag_name":"咖啡饮品","new_tag_name":"咖啡"}
+                ]}""",
+            ),
+        )
+        val proposal = renameAndCreate.preparedProposal!!
+        assertEquals(2, proposal.items.size)
+        assertFalse(proposal.items.any { it.kind == ProposalOperationKind.CREATE_TAG })
+        val createItem = proposal.items.first { it.kind == ProposalOperationKind.CREATE_TRANSACTION }
+        val renameItem = proposal.items.first { it.kind == ProposalOperationKind.RENAME_TAG }
+        assertTrue(renameItem.itemId in createItem.dependsOnItemIds)
+
+        val exec = mutationEngine.executeProposal(proposal, proposal.items.map { it.itemId }.toSet())
+        assertTrue(exec is MutationExecutionResult.Success)
+        val allTags = tagRepo.observeAll().first()
+        assertEquals(1, allTags.count { it.name == "咖啡" })
+        assertEquals(oldTag.id, allTags.first { it.name == "咖啡" }.id)
+    }
+
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
         private val mutex = Mutex()
         private val state = MutableStateFlow<Preferences>(emptyPreferences())

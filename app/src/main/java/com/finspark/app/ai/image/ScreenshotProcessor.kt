@@ -19,6 +19,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 enum class ScreenshotFailureKind {
@@ -55,7 +57,8 @@ class ScreenshotProcessor(
     private val contentResolver: ContentResolver,
 ) {
     suspend fun processUri(uri: Uri): ScreenshotProcessResult = withContext(Dispatchers.IO) {
-        when (val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES)) {
+        val ctx = currentCoroutineContext()
+        when (val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES, ctx::ensureActive)) {
             BoundedReadResult.Unreadable -> ScreenshotProcessResult.Failure(
                 kind = ScreenshotFailureKind.UNREADABLE_URI,
                 userMessage = "无法读取所选图片，请重新选择截图",
@@ -71,7 +74,7 @@ class ScreenshotProcessor(
                         userMessage = "所选图片文件为空，请重新选择有效截图",
                     )
                 } else {
-                    processRawBytes(readResult.bytes)
+                    processRawBytes(readResult.bytes, ctx::ensureActive)
                 }
             }
         }
@@ -85,8 +88,10 @@ class ScreenshotProcessor(
         uri: Uri,
         maxSidePx: Int = DEFAULT_THUMBNAIL_MAX_SIDE,
     ): ImageBitmap? = withContext(Dispatchers.IO) {
+        val ctx = currentCoroutineContext()
+        var decoded: Bitmap? = null
         try {
-            val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES)
+            val readResult = readBoundedBytesFromUri(uri, MAX_RAW_INPUT_BYTES, ctx::ensureActive)
             val rawBytes = (readResult as? BoundedReadResult.Success)?.bytes
                 ?.takeIf { it.isNotEmpty() }
                 ?: return@withContext null
@@ -101,7 +106,7 @@ class ScreenshotProcessor(
                 maxShortSide = maxSidePx,
                 maxPixels = maxSidePx * maxSidePx,
             )
-            val decoded = BitmapFactory.decodeByteArray(
+            decoded = BitmapFactory.decodeByteArray(
                 rawBytes,
                 0,
                 rawBytes.size,
@@ -111,23 +116,27 @@ class ScreenshotProcessor(
             val oriented = applyExifOrientation(decoded, exifOrientation)
             if (oriented !== decoded) {
                 decoded.recycle()
+                decoded = null
             }
             oriented.asImageBitmap()
         } catch (e: CancellationException) {
+            decoded?.let { if (!it.isRecycled) it.recycle() }
             throw e
         } catch (_: Throwable) {
+            decoded?.let { if (!it.isRecycled) it.recycle() }
             null
         }
     }
 
     suspend fun processBytes(rawBytes: ByteArray): ScreenshotProcessResult = withContext(Dispatchers.IO) {
+        val ctx = currentCoroutineContext()
         if (rawBytes.isEmpty()) {
             ScreenshotProcessResult.Failure(
                 kind = ScreenshotFailureKind.DECODE_FAILED,
                 userMessage = "截图数据为空，请重试",
             )
         } else {
-            processRawBytes(rawBytes)
+            processRawBytes(rawBytes, ctx::ensureActive)
         }
     }
 
@@ -135,6 +144,7 @@ class ScreenshotProcessor(
         rawBytes: ByteArray,
         maxSidePx: Int = DEFAULT_THUMBNAIL_MAX_SIDE,
     ): ImageBitmap? = withContext(Dispatchers.IO) {
+        var decoded: Bitmap? = null
         try {
             if (rawBytes.isEmpty() || rawBytes.size > MAX_RAW_INPUT_BYTES) return@withContext null
             val exifOrientation = readExifOrientation(rawBytes)
@@ -148,7 +158,7 @@ class ScreenshotProcessor(
                 maxShortSide = maxSidePx,
                 maxPixels = maxSidePx * maxSidePx,
             )
-            val decoded = BitmapFactory.decodeByteArray(
+            decoded = BitmapFactory.decodeByteArray(
                 rawBytes,
                 0,
                 rawBytes.size,
@@ -158,16 +168,22 @@ class ScreenshotProcessor(
             val oriented = applyExifOrientation(decoded, exifOrientation)
             if (oriented !== decoded) {
                 decoded.recycle()
+                decoded = null
             }
             oriented.asImageBitmap()
         } catch (e: CancellationException) {
+            decoded?.let { if (!it.isRecycled) it.recycle() }
             throw e
         } catch (_: Throwable) {
+            decoded?.let { if (!it.isRecycled) it.recycle() }
             null
         }
     }
 
-    internal fun processRawBytes(rawBytes: ByteArray): ScreenshotProcessResult {
+    internal fun processRawBytes(
+        rawBytes: ByteArray,
+        checkActive: () -> Unit = {},
+    ): ScreenshotProcessResult {
         if (rawBytes.size > MAX_RAW_INPUT_BYTES) {
             return ScreenshotProcessResult.Failure(
                 kind = ScreenshotFailureKind.TOO_LARGE_RAW,
@@ -229,11 +245,12 @@ class ScreenshotProcessor(
                 kind = ScreenshotFailureKind.DECODE_FAILED,
                 userMessage = "图片处理失败",
             )
-            var compressed = compressWithinBudget(working, PRIMARY_QUALITY_LADDER, MAX_OUTPUT_JPEG_BYTES)
+            var compressed = compressWithinBudget(working, PRIMARY_QUALITY_LADDER, MAX_OUTPUT_JPEG_BYTES, checkActive)
 
             // Pass 2: Iterative 0.8x downscale fallback (up to 3 rounds) if dense image still > 1.5 MiB
             var round = 0
             while (compressed == null && round < MAX_FALLBACK_DOWNSCALE_ROUNDS) {
+                checkActive()
                 val nextW = (working.width * FALLBACK_SCALE_FACTOR).roundToInt().coerceAtLeast(1)
                 val nextH = (working.height * FALLBACK_SCALE_FACTOR).roundToInt().coerceAtLeast(1)
                 if (nextW == working.width && nextH == working.height) break
@@ -243,7 +260,7 @@ class ScreenshotProcessor(
                     working = smaller
                     currentBitmap = smaller
                 }
-                compressed = compressWithinBudget(working, FALLBACK_QUALITY_LADDER, MAX_OUTPUT_JPEG_BYTES)
+                compressed = compressWithinBudget(working, FALLBACK_QUALITY_LADDER, MAX_OUTPUT_JPEG_BYTES, checkActive)
                 round++
             }
 
@@ -284,10 +301,16 @@ class ScreenshotProcessor(
         }
     }
 
-    private fun readBoundedBytesFromUri(uri: Uri, maxBytes: Int): BoundedReadResult {
+    private fun readBoundedBytesFromUri(
+        uri: Uri,
+        maxBytes: Int,
+        onChunk: () -> Unit = {},
+    ): BoundedReadResult {
         return try {
             val stream = contentResolver.openInputStream(uri) ?: return BoundedReadResult.Unreadable
-            stream.use { readBoundedBytes(it, maxBytes) }
+            stream.use { readBoundedBytes(it, maxBytes, onChunk) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             BoundedReadResult.Unreadable
         }
@@ -330,9 +353,11 @@ class ScreenshotProcessor(
         bitmap: Bitmap,
         qualities: IntArray,
         maxBytes: Int,
+        checkActive: () -> Unit = {},
     ): ByteArray? {
         val out = ByteArrayOutputStream()
         for (quality in qualities) {
+            checkActive()
             out.reset()
             val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
             if (!ok) continue
@@ -364,13 +389,19 @@ class ScreenshotProcessor(
         /**
          * Streaming bounded reader distinguishing empty streams from over-limit inputs.
          */
-        internal fun readBoundedBytes(stream: InputStream, maxBytes: Int): BoundedReadResult {
+        internal fun readBoundedBytes(
+            stream: InputStream,
+            maxBytes: Int,
+            onChunk: () -> Unit = {},
+        ): BoundedReadResult {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             var total = 0
             while (true) {
+                onChunk()
                 val read = stream.read(buffer)
-                if (read <= 0) break
+                if (read < 0) break
+                if (read == 0) continue
                 total += read
                 if (total > maxBytes) {
                     return BoundedReadResult.ExceededLimit

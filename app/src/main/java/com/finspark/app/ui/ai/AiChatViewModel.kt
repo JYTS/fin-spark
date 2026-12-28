@@ -350,10 +350,13 @@ class AiChatViewModel(
         }
         if (!acquired) return
         chatSeq++
-        activeSendJob?.cancel()
+        val jobToCancel = activeSendJob
         activeSendJob = null
+        jobToCancel?.cancel()
         viewModelScope.launch {
             try {
+                // Wait for any in-flight send/append transaction to stop before clearing the session
+                jobToCancel?.join()
                 aiRepository.clearChatSession()
                 localState.update {
                     AiChatLocalState(

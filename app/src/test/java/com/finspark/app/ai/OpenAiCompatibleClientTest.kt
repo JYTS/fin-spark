@@ -416,4 +416,37 @@ class OpenAiCompatibleClientTest {
         assertEquals("call_1", resLegacy.toolCalls[0].id)
         assertEquals("search_transactions", resLegacy.toolCalls[0].name)
     }
+
+    @Test
+    fun client_fastFailsOnSseAndRejectsOversizedBody() = runTest {
+        val profile = AiModelProfile(
+            id = "p1",
+            name = "Test",
+            baseUrl = server.url("/v1").toString(),
+            apiKey = "sk-valid-key-9999",
+            modelName = "gpt-5",
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "text/event-stream; charset=utf-8")
+                .setBody("data: {\"choices\":[]}\n\n"),
+        )
+        val sseRes = client.chatCompletion(profile, listOf(AiChatMessage(role = "user", content = "hi")))
+        assertTrue(sseRes is AiClientResult.Failure)
+        assertTrue((sseRes as AiClientResult.Failure).userMessage.contains("SSE"))
+        server.takeRequest()
+
+        val oversized = ByteArray(OpenAiCompatibleClient.MAX_RESPONSE_BYTES + 1) { 'x'.code.toByte() }
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(okio.Buffer().write(oversized)),
+        )
+        val bigRes = client.chatCompletion(profile, listOf(AiChatMessage(role = "user", content = "hi")))
+        assertTrue(bigRes is AiClientResult.Failure)
+        assertTrue((bigRes as AiClientResult.Failure).userMessage.contains("8 MB"))
+        server.takeRequest()
+    }
 }

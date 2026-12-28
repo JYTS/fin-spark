@@ -755,6 +755,7 @@ class LedgerToolExecutor(
         val touchedTxIds = mutableSetOf<Long>()
         val touchedTagIds = mutableSetOf<Long>()
         val pendingRenameTargetsLower = mutableSetOf<String>()
+        val pendingRenamesByNewLower = mutableMapOf<String, Pair<String, TagRef.Existing>>() // newLower -> (renameItemId, existingRefWithNewName)
         var autoTagSeq = 1
 
         val preparedItems = mutableListOf<PreparedMutationItem>()
@@ -787,9 +788,13 @@ class LedgerToolExecutor(
             val op = readString(obj, "op")?.uppercase()
             op == "CREATE_CATEGORY" || op == "RESTORE_CATEGORY" || op == "CREATE_TAG"
         }
-        val mainOps = indexedOps.filterNot { (idx, _) -> prereqOps.any { it.first == idx } }
+        val renameTagOps = indexedOps.filter { (_, obj) ->
+            readString(obj, "op")?.uppercase() == "RENAME_TAG"
+        }
+        val prereqAndRenameIndices = (prereqOps + renameTagOps).map { it.first }.toSet()
+        val mainOps = indexedOps.filterNot { (idx, _) -> idx in prereqAndRenameIndices }
 
-        for ((idx, obj) in prereqOps + mainOps) {
+        for ((idx, obj) in prereqOps + renameTagOps + mainOps) {
             val op = readString(obj, "op")?.uppercase().orEmpty()
             val itemId = "item_${idx + 1}"
             when (op) {
@@ -825,6 +830,7 @@ class LedgerToolExecutor(
                         allTags = allTags,
                         pendingCategoriesByKey = pendingCategoriesByKey,
                         pendingTagsByLower = pendingTagsByLower,
+                        pendingRenamesByNewLower = pendingRenamesByNewLower,
                         preparedItems = preparedItems,
                         errors = errors,
                         nextAutoTagItemId = { "item_auto_tag_${autoTagSeq++}" },
@@ -841,6 +847,7 @@ class LedgerToolExecutor(
                         allTags = allTags,
                         pendingCategoriesByKey = pendingCategoriesByKey,
                         pendingTagsByLower = pendingTagsByLower,
+                        pendingRenamesByNewLower = pendingRenamesByNewLower,
                         preparedItems = preparedItems,
                         errors = errors,
                         nextAutoTagItemId = { "item_auto_tag_${autoTagSeq++}" },
@@ -866,6 +873,7 @@ class LedgerToolExecutor(
                         touchedTagIds = touchedTagIds,
                         pendingTagsByLower = pendingTagsByLower,
                         pendingRenameTargetsLower = pendingRenameTargetsLower,
+                        pendingRenamesByNewLower = pendingRenamesByNewLower,
                         preparedItems = preparedItems,
                         errors = errors,
                     )
@@ -1089,6 +1097,7 @@ class LedgerToolExecutor(
         allTags: List<TagEntity>,
         pendingCategoriesByKey: Map<String, Pair<String, CategoryRef.Pending>>,
         pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
+        pendingRenamesByNewLower: Map<String, Pair<String, TagRef.Existing>>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
         nextAutoTagItemId: () -> String,
@@ -1140,12 +1149,16 @@ class LedgerToolExecutor(
         val deps = linkedSetOf<String>()
         if (catDepId != null) deps.add(catDepId)
         val tagRefs = mutableListOf<TagRef>()
+        val stagedTagsByLower = linkedMapOf<String, Pair<String, TagRef.Pending>>()
+        val stagedTagItems = mutableListOf<PreparedMutationItem>()
         for (rawTag in tagNames) {
             val resolved = resolveOrSynthesizeTagForProposal(
                 rawName = rawTag,
                 allTags = allTags,
                 pendingTagsByLower = pendingTagsByLower,
-                preparedItems = preparedItems,
+                pendingRenamesByNewLower = pendingRenamesByNewLower,
+                stagedTagsByLower = stagedTagsByLower,
+                stagedTagItems = stagedTagItems,
                 nextAutoTagItemId = nextAutoTagItemId,
             )
             if (resolved == null) {
@@ -1155,6 +1168,9 @@ class LedgerToolExecutor(
             tagRefs.add(resolved.first)
             resolved.second?.let { deps.add(it) }
         }
+        // Commit synthesized CREATE_TAG prerequisites only after all validation passes
+        pendingTagsByLower.putAll(stagedTagsByLower)
+        preparedItems.addAll(stagedTagItems)
 
         val catDisplay = when (catRef) {
             is CategoryRef.Existing -> catRef.name
@@ -1210,6 +1226,7 @@ class LedgerToolExecutor(
         allTags: List<TagEntity>,
         pendingCategoriesByKey: Map<String, Pair<String, CategoryRef.Pending>>,
         pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
+        pendingRenamesByNewLower: Map<String, Pair<String, TagRef.Existing>>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
         nextAutoTagItemId: () -> String,
@@ -1230,7 +1247,15 @@ class LedgerToolExecutor(
         }
 
         val oldDomain = existing.toDomain()
-        val newType = readString(obj, "type")?.let { parseTypeStrict(it) } ?: oldDomain.type
+        val rawNewType = readString(obj, "type")?.trim()?.ifEmpty { null }
+        val newType = if (rawNewType == null) {
+            oldDomain.type
+        } else {
+            parseTypeStrict(rawNewType) ?: run {
+                errors.add("第 ${idx + 1} 项流水 #$txId 的 type 无效：$rawNewType（仅支持 EXPENSE 或 INCOME）")
+                return
+            }
+        }
         val newAmountCents = (readString(obj, "amount") ?: readString(obj, "amount_yuan"))?.let {
             AiRecordParser.parseAmountCentsStrict(it) ?: run {
                 errors.add("第 ${idx + 1} 项流水 #$txId 的新金额无效")
@@ -1289,6 +1314,8 @@ class LedgerToolExecutor(
         }
 
         val desiredTagRefs = linkedMapOf<String, TagRef>()
+        val stagedTagsByLower = linkedMapOf<String, Pair<String, TagRef.Pending>>()
+        val stagedTagItems = mutableListOf<PreparedMutationItem>()
         val setTagsElem = obj["set_tags"]
         val hasAddTags = obj["add_tags"].let { it != null && it !is JsonNull }
         val hasRemoveTags = obj["remove_tags"].let { it != null && it !is JsonNull }
@@ -1307,7 +1334,9 @@ class LedgerToolExecutor(
                     rawName = rawTag,
                     allTags = allTags,
                     pendingTagsByLower = pendingTagsByLower,
-                    preparedItems = preparedItems,
+                    pendingRenamesByNewLower = pendingRenamesByNewLower,
+                    stagedTagsByLower = stagedTagsByLower,
+                    stagedTagItems = stagedTagItems,
                     nextAutoTagItemId = nextAutoTagItemId,
                 ) ?: run {
                     errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$rawTag」")
@@ -1326,7 +1355,9 @@ class LedgerToolExecutor(
                     rawName = rawTag,
                     allTags = allTags,
                     pendingTagsByLower = pendingTagsByLower,
-                    preparedItems = preparedItems,
+                    pendingRenamesByNewLower = pendingRenamesByNewLower,
+                    stagedTagsByLower = stagedTagsByLower,
+                    stagedTagItems = stagedTagItems,
                     nextAutoTagItemId = nextAutoTagItemId,
                 ) ?: run {
                     errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$rawTag」")
@@ -1347,7 +1378,9 @@ class LedgerToolExecutor(
                     rawName = addTag,
                     allTags = allTags,
                     pendingTagsByLower = pendingTagsByLower,
-                    preparedItems = preparedItems,
+                    pendingRenamesByNewLower = pendingRenamesByNewLower,
+                    stagedTagsByLower = stagedTagsByLower,
+                    stagedTagItems = stagedTagItems,
                     nextAutoTagItemId = nextAutoTagItemId,
                 ) ?: run {
                     errors.add("第 ${idx + 1} 项流水 #$txId 的标签名无效：「#$addTag」")
@@ -1374,6 +1407,9 @@ class LedgerToolExecutor(
             errors.add("第 ${idx + 1} 项流水 #$txId 无任何实质变化，已跳过")
             return
         }
+        // Commit synthesized CREATE_TAG prerequisites only after all validation passes and op is not a no-op
+        pendingTagsByLower.putAll(stagedTagsByLower)
+        preparedItems.addAll(stagedTagItems)
 
         val showFixedDiff = newIsPeriodicFixed != oldDomain.isPeriodicFixed
         val beforeSummary = formatTxSummary(
@@ -1480,6 +1516,7 @@ class LedgerToolExecutor(
         touchedTagIds: MutableSet<Long>,
         pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
         pendingRenameTargetsLower: MutableSet<String>,
+        pendingRenamesByNewLower: MutableMap<String, Pair<String, TagRef.Existing>>,
         preparedItems: MutableList<PreparedMutationItem>,
         errors: MutableList<String>,
     ) {
@@ -1514,6 +1551,7 @@ class LedgerToolExecutor(
         }
         touchedTagIds.add(target.id)
         pendingRenameTargetsLower.add(newLower)
+        pendingRenamesByNewLower[newLower] = itemId to TagRef.Existing(target.id, newName)
         preparedItems.add(
             PreparedMutationItem(
                 itemId = itemId,
@@ -1701,26 +1739,35 @@ class LedgerToolExecutor(
     private fun resolveOrSynthesizeTagForProposal(
         rawName: String,
         allTags: List<TagEntity>,
-        pendingTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
-        preparedItems: MutableList<PreparedMutationItem>,
+        pendingTagsByLower: Map<String, Pair<String, TagRef.Pending>>,
+        pendingRenamesByNewLower: Map<String, Pair<String, TagRef.Existing>>,
+        stagedTagsByLower: MutableMap<String, Pair<String, TagRef.Pending>>,
+        stagedTagItems: MutableList<PreparedMutationItem>,
         nextAutoTagItemId: () -> String,
     ): Pair<TagRef, String?>? {
         val clean = rawName.trim().removePrefix("#").trim()
         if (clean.isEmpty() || clean.length > 16) return null
 
         val lower = clean.lowercase()
+        pendingRenamesByNewLower[lower]?.let { (depItemId, renamedRef) ->
+            return renamedRef to depItemId
+        }
         pendingTagsByLower[lower]?.let { (depItemId, pendingRef) ->
             return pendingRef to depItemId
+        }
+        stagedTagsByLower[lower]?.let { (depItemId, stagedRef) ->
+            return stagedRef to depItemId
         }
         findTagExactThenIgnoreCase(clean, allTags)?.let { existing ->
             return TagRef.Existing(existing.id, existing.name) to null
         }
 
         // Automatically synthesize a visible, checkable CREATE_TAG prerequisite item in the same proposal
+        // (staged locally so a later validation error in the same transaction op never leaks an orphan tag)
         val autoItemId = nextAutoTagItemId()
         val ref = TagRef.Pending(pendingKey = lower, name = clean)
-        pendingTagsByLower[lower] = autoItemId to ref
-        preparedItems.add(
+        stagedTagsByLower[lower] = autoItemId to ref
+        stagedTagItems.add(
             PreparedMutationItem(
                 itemId = autoItemId,
                 kind = ProposalOperationKind.CREATE_TAG,

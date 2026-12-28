@@ -38,7 +38,7 @@
 ## 3. 当前待办 / 下次接力起点
 
 - **下一步起点**：
-  1. **配置与 Lint 清理 + 业务代码 Bug 审计**：在独立 worktree `fix/config-lint-audit` 完成废弃依赖/无障碍标签/Lint 告警清理并排查业务代码隐患。
+  1. **配置/Lint 清理与审计修复收口**（分支 `fix/config-lint-audit`，隔离 worktree）：已完成配置/Lint 清零（`82c246f`）及 Stage 2 深度审计发现的 5 个 P1 / 13 个 P2 / 6 个 P3 全部修复与回归单测，待用户确认后合入 `main`。
   2. **可选扩展**：如后续有季付/年付需求，可规划归属月与按月分摊（Amortization）以及周期自动入账模板。
   3. **真机/实网验证**：按需验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实 WebDAV 服务端备份。
 - **未验证项**：

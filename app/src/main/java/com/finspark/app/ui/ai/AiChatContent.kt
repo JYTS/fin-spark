@@ -184,6 +184,45 @@ fun AiChatContent(
             )
         }
 
+        val hasVisibleUndoCard = uiState.undoableProposalId != null &&
+            uiState.messages.any { it.proposalCard?.proposal?.proposalId == uiState.undoableProposalId }
+        if (uiState.undoableProposalId != null && !hasVisibleUndoCard) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "最近一次批量变更可撤销",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    TextButton(
+                        enabled = !uiState.isSending && !uiState.isMutating,
+                        onClick = { onUndoLatestExecution(uiState.undoableProposalId) },
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("撤销最近变更", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
         // Bounded LazyColumn (NEVER wrapped in verticalScroll!)
         LazyColumn(
             state = listState,
