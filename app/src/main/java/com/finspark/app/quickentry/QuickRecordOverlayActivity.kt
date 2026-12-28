@@ -228,6 +228,10 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                             startActivity(mainIntent)
                             finish()
                         },
+                        onAiAddCustomRule = aiRecordViewModel::addCustomRule,
+                        onAiUpdateCustomRule = aiRecordViewModel::updateCustomRule,
+                        onAiToggleCustomRule = aiRecordViewModel::toggleCustomRule,
+                        onAiDeleteCustomRule = aiRecordViewModel::deleteCustomRule,
                     )
                 }
             }

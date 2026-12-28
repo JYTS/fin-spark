@@ -48,13 +48,21 @@ private data class StatsQueryKey(
 private data class StatsControlState(
     val mode: StatsPeriodMode = StatsPeriodMode.MONTH,
     val viewMode: StatsViewMode = StatsViewMode.EXPENSE,
-    val scope: StatsLedgerScope = StatsLedgerScope.ALL,
+    val expenseScope: StatsLedgerScope = StatsLedgerScope.DAILY,
+    val incomeScope: StatsLedgerScope = StatsLedgerScope.ALL,
     val selectedWeekStart: LocalDate,
     val selectedMonth: YearMonth,
     val selectedYear: Int,
     val selectedCategoryIds: Set<Long> = emptySet(),
     val selectedBucketIndex: Int? = null,
-)
+) {
+    val activeScope: StatsLedgerScope
+        get() = when (viewMode) {
+            StatsViewMode.EXPENSE -> expenseScope
+            StatsViewMode.INCOME -> incomeScope
+            StatsViewMode.COMPARE -> StatsLedgerScope.ALL
+        }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatsViewModel(
@@ -131,7 +139,7 @@ class StatsViewModel(
             zoneId = zoneId,
             today = today,
             categoryNameById = typeCats.associate { it.id to it.name },
-            scope = control.scope,
+            scope = control.activeScope,
         )
 
         // All selectable categories: active categories + any archived category present in this period's transactions
@@ -178,6 +186,7 @@ class StatsViewModel(
                 transactions = emptyList(),
                 zoneId = zoneId,
                 today = initialToday,
+                scope = StatsLedgerScope.DAILY,
             ),
             isLoaded = false,
         ),
@@ -206,14 +215,18 @@ class StatsViewModel(
                             YearMonth.of(state.selectedYear, state.selectedMonth.monthValue)
                         else -> state.selectedMonth
                     }
-                    val nextScope = if (mode == StatsPeriodMode.WEEK && state.scope == StatsLedgerScope.FIXED) {
-                        StatsLedgerScope.ALL
+                    val nextExpenseScope = if (
+                        mode == StatsPeriodMode.WEEK &&
+                        state.viewMode == StatsViewMode.EXPENSE &&
+                        state.expenseScope == StatsLedgerScope.FIXED
+                    ) {
+                        StatsLedgerScope.DAILY
                     } else {
-                        state.scope
+                        state.expenseScope
                     }
                     state.copy(
                         mode = mode,
-                        scope = nextScope,
+                        expenseScope = nextExpenseScope,
                         selectedMonth = syncedMonth,
                         selectedYear = syncedYear,
                         selectedBucketIndex = null,
@@ -238,7 +251,6 @@ class StatsViewModel(
                         state.copy(
                             viewMode = viewMode,
                             mode = StatsPeriodMode.YEAR,
-                            scope = StatsLedgerScope.ALL,
                             selectedYear = syncedYear,
                             selectedCategoryIds = emptySet(),
                             selectedBucketIndex = null,
@@ -263,11 +275,22 @@ class StatsViewModel(
                             selectedBucketIndex = null,
                         )
                     }
-                    StatsViewMode.EXPENSE -> state.copy(
-                        viewMode = viewMode,
-                        selectedCategoryIds = emptySet(),
-                        selectedBucketIndex = null,
-                    )
+                    StatsViewMode.EXPENSE -> {
+                        val nextExpenseScope = if (
+                            state.mode == StatsPeriodMode.WEEK &&
+                            state.expenseScope == StatsLedgerScope.FIXED
+                        ) {
+                            StatsLedgerScope.DAILY
+                        } else {
+                            state.expenseScope
+                        }
+                        state.copy(
+                            viewMode = viewMode,
+                            expenseScope = nextExpenseScope,
+                            selectedCategoryIds = emptySet(),
+                            selectedBucketIndex = null,
+                        )
+                    }
                 }
             }
         }
@@ -275,13 +298,28 @@ class StatsViewModel(
 
     fun selectScope(scope: StatsLedgerScope) {
         controlState.update { state ->
-            if (state.viewMode == StatsViewMode.COMPARE) return@update state
-            val effective = if (state.mode == StatsPeriodMode.WEEK && scope == StatsLedgerScope.FIXED) {
-                StatsLedgerScope.ALL
-            } else {
-                scope
+            when (state.viewMode) {
+                StatsViewMode.COMPARE -> state
+                StatsViewMode.EXPENSE -> {
+                    val effective = if (state.mode == StatsPeriodMode.WEEK && scope == StatsLedgerScope.FIXED) {
+                        StatsLedgerScope.DAILY
+                    } else {
+                        scope
+                    }
+                    if (state.expenseScope == effective) {
+                        state
+                    } else {
+                        state.copy(expenseScope = effective, selectedBucketIndex = null)
+                    }
+                }
+                StatsViewMode.INCOME -> {
+                    if (state.incomeScope == scope) {
+                        state
+                    } else {
+                        state.copy(incomeScope = scope, selectedBucketIndex = null)
+                    }
+                }
             }
-            if (state.scope == effective) state else state.copy(scope = effective, selectedBucketIndex = null)
         }
     }
 

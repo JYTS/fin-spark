@@ -92,11 +92,13 @@ class QuickReplyProcessor(
         }
 
         val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
+        val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
         val messages = aiRecordParser.buildTextMessages(
             userText = trimmed.take(MAX_AI_INPUT_CHARS),
             activeExpenseCategories = activeExpense,
             activeIncomeCategories = activeIncome,
             today = today,
+            customRules = customRules,
         )
 
         val aiResponse = aiSemaphore.withPermit {

@@ -199,11 +199,13 @@ class AutoCaptureProcessor(
             .joinToString("\n")
             .take(MAX_AI_INPUT_CHARS)
         val today = Instant.ofEpochMilli(clock.millis()).atZone(zoneId).toLocalDate()
+        val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
         val messages = aiRecordParser.buildTextMessages(
             userText = combinedText,
             activeExpenseCategories = activeExpenseCategories,
             activeIncomeCategories = activeIncomeCategories,
             today = today,
+            customRules = customRules,
         )
 
         return aiSemaphore.withPermit {

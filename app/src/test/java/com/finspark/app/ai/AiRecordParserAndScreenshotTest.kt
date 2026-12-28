@@ -9,6 +9,7 @@ import com.finspark.app.ai.image.ScreenshotProcessor
 import com.finspark.app.ai.parser.AiParseResult
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.data.local.prefs.AiCustomRule
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
@@ -188,5 +189,37 @@ class AiRecordParserAndScreenshotTest {
         val bad = processor.processRawBytes("not an image".toByteArray())
         assertTrue(bad is ScreenshotProcessResult.Failure)
         assertEquals(ScreenshotFailureKind.DECODE_FAILED, (bad as ScreenshotProcessResult.Failure).kind)
+    }
+
+    @Test
+    fun prompts_includeOnlyEnabledCustomRules() {
+        val rules = listOf(
+            AiCustomRule(id = "1", content = "吃饭的支出截图备注固定写「午饭」", enabled = true),
+            AiCustomRule(id = "2", content = "这条已禁用不要出现", enabled = false),
+        )
+
+        val textMsgs = parser.buildTextMessages(
+            userText = "牛肉面 28",
+            activeExpenseCategories = activeExpenses,
+            activeIncomeCategories = activeIncomes,
+            today = today,
+            existingTags = listOf(Tag(1L, "午餐")),
+            customRules = rules,
+        )
+        val textSystem = textMsgs.first().content.orEmpty()
+        assertTrue(textSystem.contains("吃饭的支出截图备注固定写「午饭」"))
+        assertFalse(textSystem.contains("这条已禁用不要出现"))
+
+        val imageMsgs = parser.buildImageMessages(
+            imageDataUri = "data:image/jpeg;base64,AAAA",
+            optionalHint = "",
+            activeExpenseCategories = activeExpenses,
+            activeIncomeCategories = activeIncomes,
+            today = today,
+            customRules = rules,
+        )
+        val imageSystem = imageMsgs.first().content.orEmpty()
+        assertTrue(imageSystem.contains("吃饭的支出截图备注固定写「午饭」"))
+        assertFalse(imageSystem.contains("这条已禁用不要出现"))
     }
 }

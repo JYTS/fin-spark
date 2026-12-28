@@ -137,4 +137,56 @@ class EncryptedSettingsStoreTest {
         store.setSetupGuideCompleted(false)
         assertFalse(store.observeSetupGuideCompleted().first())
     }
+
+    @Test
+    fun aiCustomRules_supportsCrudSanitizationDeduplicationToggleAndMaxLimit() = runTest {
+        val dsFile = File(tempFolder.root, "enc_settings_rules.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+
+        assertTrue(store.getAiCustomRules().rules.isEmpty())
+
+        // Blank rejected
+        assertEquals(
+            AiRuleMutationResult.BlankContent,
+            store.addAiCustomRule("  \n\t  ", createdAtEpochMillis = 100L),
+        )
+
+        // Whitespace/newlines sanitized
+        val added = store.addAiCustomRule(
+            "  吃饭的支出截图\n备注固定写\t午饭  ",
+            createdAtEpochMillis = 100L,
+        ) as AiRuleMutationResult.Success
+        assertEquals("吃饭的支出截图 备注固定写 午饭", added.rule.content)
+        assertTrue(added.rule.enabled)
+
+        // Duplicate rejected (case-insensitive)
+        val r2 = store.addAiCustomRule("Coffee -> 餐饮", createdAtEpochMillis = 200L) as AiRuleMutationResult.Success
+        assertTrue(
+            store.addAiCustomRule("coffee -> 餐饮", createdAtEpochMillis = 300L) is AiRuleMutationResult.AlreadyExists,
+        )
+
+        // Update content
+        val updated = store.updateAiCustomRuleContent(r2.rule.id, "瑞幸固定打 #咖啡 标签")
+        assertTrue(updated is AiRuleMutationResult.Success)
+        assertEquals("瑞幸固定打 #咖啡 标签", (updated as AiRuleMutationResult.Success).rule.content)
+
+        // Toggle disabled removes from enabledRules while keeping stored
+        assertTrue(store.setAiCustomRuleEnabled(r2.rule.id, false))
+        assertEquals(2, store.getAiCustomRules().rules.size)
+        assertEquals(1, store.getAiCustomRules().enabledRules.size)
+
+        // Delete
+        assertTrue(store.deleteAiCustomRule(r2.rule.id))
+        assertEquals(1, store.getAiCustomRules().rules.size)
+
+        // Max limit enforced (already have 1)
+        for (i in 2..AiCustomRulesConfig.MAX_RULES) {
+            val res = store.addAiCustomRule("规则 $i", createdAtEpochMillis = i.toLong())
+            assertTrue("Expected success for rule $i", res is AiRuleMutationResult.Success)
+        }
+        val overflow = store.addAiCustomRule("规则超限", createdAtEpochMillis = 999L)
+        assertTrue(overflow is AiRuleMutationResult.LimitReached)
+        assertEquals(AiCustomRulesConfig.MAX_RULES, store.getAiCustomRules().rules.size)
+    }
 }

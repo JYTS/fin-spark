@@ -6,9 +6,12 @@ import com.finspark.app.ai.client.AiClientResult
 import com.finspark.app.ai.client.AiModelsListResult
 import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.data.local.prefs.AiChatMemoryConfig
+import com.finspark.app.data.local.prefs.AiCustomRule
+import com.finspark.app.data.local.prefs.AiCustomRulesConfig
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiProfilesConfig
 import com.finspark.app.data.local.prefs.AiReasoningEffort
+import com.finspark.app.data.local.prefs.AiRuleMutationResult
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.AiRepository
 import java.time.Clock
@@ -99,12 +102,16 @@ data class ProfileTestStatus(
 data class AiModelSettingsUiState(
     val config: AiProfilesConfig = AiProfilesConfig(),
     val chatMemoryConfig: AiChatMemoryConfig = AiChatMemoryConfig(),
+    val customRules: List<AiCustomRule> = emptyList(),
     val showDecryptionResetNotice: Boolean = false,
     val editorForm: AiProfileFormState? = null,
     val profileTestStatuses: Map<String, ProfileTestStatus> = emptyMap(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
-)
+) {
+    val enabledCustomRuleCount: Int
+        get() = customRules.count { it.enabled && AiCustomRulesConfig.sanitizeContent(it.content).isNotEmpty() }
+}
 
 private data class AiSettingsLocalState(
     val editorForm: AiProfileFormState? = null,
@@ -131,15 +138,18 @@ class AiModelSettingsViewModel(
     private val profilesFlow = encryptedSettingsStore.observeAiProfiles()
     private val chatMemoryConfigFlow = aiRepository?.observeChatMemoryConfig()
         ?: encryptedSettingsStore.observeAiChatMemoryConfig()
+    private val customRulesFlow = encryptedSettingsStore.observeAiCustomRules()
 
     val uiState: StateFlow<AiModelSettingsUiState> = combine(
         profilesFlow,
         chatMemoryConfigFlow,
+        customRulesFlow,
         localState,
-    ) { storeState, memCfg, local ->
+    ) { storeState, memCfg, rulesCfg, local ->
         AiModelSettingsUiState(
             config = storeState.config,
             chatMemoryConfig = memCfg,
+            customRules = rulesCfg.rules,
             showDecryptionResetNotice = storeState.wasClearedDueToDecryptionFailure || storeState.isCorrupted,
             editorForm = local.editorForm,
             profileTestStatuses = local.profileTestStatuses,
@@ -186,6 +196,52 @@ class AiModelSettingsViewModel(
                     statusMessage = "已更新对话记忆配置：保留 ${saved.maxSavedMessages} 条，携带上下文 ${saved.contextWindowMessages} 条",
                     errorMessage = null,
                 )
+            }
+        }
+    }
+
+    fun addCustomRule(rawContent: String, onResult: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val error = when (val res = encryptedSettingsStore.addAiCustomRule(rawContent, clock.millis())) {
+                is AiRuleMutationResult.Success -> {
+                    localState.update { it.copy(statusMessage = "已添加持久化 AI 规则", errorMessage = null) }
+                    null
+                }
+                AiRuleMutationResult.BlankContent -> "规则内容不能为空"
+                is AiRuleMutationResult.AlreadyExists -> "已存在相同规则"
+                is AiRuleMutationResult.LimitReached -> "最多支持 ${res.maxRules} 条持久化规则"
+                AiRuleMutationResult.NotFound -> "保存失败，请重试"
+            }
+            onResult(error)
+        }
+    }
+
+    fun updateCustomRule(ruleId: String, rawContent: String, onResult: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val error = when (val res = encryptedSettingsStore.updateAiCustomRuleContent(ruleId, rawContent)) {
+                is AiRuleMutationResult.Success -> {
+                    localState.update { it.copy(statusMessage = "已更新持久化 AI 规则", errorMessage = null) }
+                    null
+                }
+                AiRuleMutationResult.BlankContent -> "规则内容不能为空"
+                is AiRuleMutationResult.AlreadyExists -> "已存在相同规则"
+                is AiRuleMutationResult.LimitReached -> "最多支持 ${res.maxRules} 条持久化规则"
+                AiRuleMutationResult.NotFound -> "未找到该规则"
+            }
+            onResult(error)
+        }
+    }
+
+    fun toggleCustomRule(ruleId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            encryptedSettingsStore.setAiCustomRuleEnabled(ruleId, enabled)
+        }
+    }
+
+    fun deleteCustomRule(ruleId: String) {
+        viewModelScope.launch {
+            if (encryptedSettingsStore.deleteAiCustomRule(ruleId)) {
+                localState.update { it.copy(statusMessage = "已删除持久化 AI 规则", errorMessage = null) }
             }
         }
     }

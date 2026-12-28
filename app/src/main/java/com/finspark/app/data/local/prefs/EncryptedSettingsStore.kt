@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 private val Context.encryptedSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = EncryptedSettingsStore.DATASTORE_NAME,
@@ -141,6 +142,63 @@ data class AiChatMemoryConfig(
         const val MIN_CONTEXT_WINDOW_MESSAGES: Int = 0
         const val MAX_CONTEXT_WINDOW_MESSAGES: Int = 50
     }
+}
+
+@Serializable
+data class AiCustomRule(
+    val id: String,
+    val content: String,
+    val enabled: Boolean = true,
+    val createdAtEpochMillis: Long = 0L,
+)
+
+@Serializable
+data class AiCustomRulesConfig(
+    val rules: List<AiCustomRule> = emptyList(),
+) {
+    val enabledRules: List<AiCustomRule>
+        get() = rules.filter { it.enabled && sanitizeContent(it.content).isNotEmpty() }
+
+    fun normalized(): AiCustomRulesConfig {
+        val seenIds = mutableSetOf<String>()
+        val seenContents = mutableSetOf<String>()
+        val sanitized = mutableListOf<AiCustomRule>()
+        for (rule in rules) {
+            val cleanId = rule.id.trim()
+            val cleanContent = sanitizeContent(rule.content)
+            if (cleanId.isEmpty() || cleanContent.isEmpty()) continue
+            val dupKey = normalizeForDuplicateCheck(cleanContent)
+            if (!seenIds.add(cleanId) || !seenContents.add(dupKey)) continue
+            sanitized.add(rule.copy(id = cleanId, content = cleanContent))
+            if (sanitized.size >= MAX_RULES) break
+        }
+        return AiCustomRulesConfig(rules = sanitized)
+    }
+
+    companion object {
+        const val MAX_RULES: Int = 20
+        const val MAX_RULE_LENGTH: Int = 120
+
+        private val WHITESPACE_CONTROL_REGEX = Regex("[\\r\\n\\t]+")
+        private val MULTI_SPACE_REGEX = Regex(" {2,}")
+
+        fun sanitizeContent(raw: String): String =
+            raw.replace(WHITESPACE_CONTROL_REGEX, " ")
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
+                .take(MAX_RULE_LENGTH)
+
+        fun normalizeForDuplicateCheck(raw: String): String =
+            sanitizeContent(raw).lowercase()
+    }
+}
+
+sealed interface AiRuleMutationResult {
+    data class Success(val rule: AiCustomRule) : AiRuleMutationResult
+    data object BlankContent : AiRuleMutationResult
+    data class AlreadyExists(val existing: AiCustomRule) : AiRuleMutationResult
+    data class LimitReached(val maxRules: Int) : AiRuleMutationResult
+    data object NotFound : AiRuleMutationResult
 }
 
 @Serializable
@@ -515,6 +573,131 @@ class EncryptedSettingsStore(
 
     // endregion
 
+    // region AI Persistent Custom Rules (non-sensitive preferences)
+
+    fun observeAiCustomRules(): Flow<AiCustomRulesConfig> =
+        dataStore.data
+            .map { prefs -> decodeAiCustomRules(prefs) }
+            .flowOn(ioDispatcher)
+
+    suspend fun getAiCustomRules(): AiCustomRulesConfig =
+        observeAiCustomRules().first()
+
+    suspend fun addAiCustomRule(
+        rawContent: String,
+        createdAtEpochMillis: Long,
+        explicitId: String? = null,
+        enabled: Boolean = true,
+    ): AiRuleMutationResult {
+        val cleanContent = AiCustomRulesConfig.sanitizeContent(rawContent)
+        if (cleanContent.isEmpty()) return AiRuleMutationResult.BlankContent
+        val dupKey = AiCustomRulesConfig.normalizeForDuplicateCheck(cleanContent)
+        var outcome: AiRuleMutationResult = AiRuleMutationResult.BlankContent
+
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val existingDup = current.firstOrNull {
+                AiCustomRulesConfig.normalizeForDuplicateCheck(it.content) == dupKey
+            }
+            if (existingDup != null) {
+                outcome = AiRuleMutationResult.AlreadyExists(existingDup)
+                return@edit
+            }
+            if (current.size >= AiCustomRulesConfig.MAX_RULES) {
+                outcome = AiRuleMutationResult.LimitReached(AiCustomRulesConfig.MAX_RULES)
+                return@edit
+            }
+            val ruleId = explicitId?.trim()?.takeIf { id -> id.isNotEmpty() && current.none { it.id == id } }
+                ?: UUID.randomUUID().toString()
+            val newRule = AiCustomRule(
+                id = ruleId,
+                content = cleanContent,
+                enabled = enabled,
+                createdAtEpochMillis = createdAtEpochMillis,
+            )
+            val updated = AiCustomRulesConfig(rules = current + newRule).normalized()
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(updated)
+            outcome = AiRuleMutationResult.Success(newRule)
+        }
+        return outcome
+    }
+
+    suspend fun updateAiCustomRuleContent(
+        ruleId: String,
+        rawContent: String,
+    ): AiRuleMutationResult {
+        val cleanContent = AiCustomRulesConfig.sanitizeContent(rawContent)
+        if (cleanContent.isEmpty()) return AiRuleMutationResult.BlankContent
+        val dupKey = AiCustomRulesConfig.normalizeForDuplicateCheck(cleanContent)
+        var outcome: AiRuleMutationResult = AiRuleMutationResult.NotFound
+
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val targetIdx = current.indexOfFirst { it.id == ruleId }
+            if (targetIdx < 0) {
+                outcome = AiRuleMutationResult.NotFound
+                return@edit
+            }
+            val existingDup = current.firstOrNull {
+                it.id != ruleId && AiCustomRulesConfig.normalizeForDuplicateCheck(it.content) == dupKey
+            }
+            if (existingDup != null) {
+                outcome = AiRuleMutationResult.AlreadyExists(existingDup)
+                return@edit
+            }
+            val updatedRule = current[targetIdx].copy(content = cleanContent)
+            val mutable = current.toMutableList()
+            mutable[targetIdx] = updatedRule
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(AiCustomRulesConfig(rules = mutable))
+            outcome = AiRuleMutationResult.Success(updatedRule)
+        }
+        return outcome
+    }
+
+    suspend fun setAiCustomRuleEnabled(
+        ruleId: String,
+        enabled: Boolean,
+    ): Boolean {
+        var updated = false
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val targetIdx = current.indexOfFirst { it.id == ruleId }
+            if (targetIdx < 0) return@edit
+            if (current[targetIdx].enabled == enabled) {
+                updated = true
+                return@edit
+            }
+            val mutable = current.toMutableList()
+            mutable[targetIdx] = mutable[targetIdx].copy(enabled = enabled)
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(AiCustomRulesConfig(rules = mutable))
+            updated = true
+        }
+        return updated
+    }
+
+    suspend fun deleteAiCustomRule(ruleId: String): Boolean {
+        var deleted = false
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val remaining = current.filterNot { it.id == ruleId }
+            if (remaining.size == current.size) return@edit
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(AiCustomRulesConfig(rules = remaining))
+            deleted = true
+        }
+        return deleted
+    }
+
+    private fun decodeAiCustomRules(prefs: Preferences): AiCustomRulesConfig {
+        val raw = prefs[KEY_AI_CUSTOM_RULES] ?: return AiCustomRulesConfig()
+        return try {
+            json.decodeFromString<AiCustomRulesConfig>(raw).normalized()
+        } catch (_: Exception) {
+            AiCustomRulesConfig()
+        }
+    }
+
+    // endregion
+
     // region Auto-Capture Config (non-sensitive preferences)
 
     fun observeAutoCaptureConfig(): Flow<AutoCaptureConfig> =
@@ -686,6 +869,7 @@ class EncryptedSettingsStore(
         internal val KEY_AI_PROFILES_ENC = stringPreferencesKey("ai_profiles_enc_v1")
         internal val KEY_AI_CHAT_MAX_SAVED = intPreferencesKey("ai_chat_max_saved_v1")
         internal val KEY_AI_CHAT_CONTEXT_WINDOW = intPreferencesKey("ai_chat_context_window_v1")
+        internal val KEY_AI_CUSTOM_RULES = stringPreferencesKey("ai_custom_rules_v1")
         internal val KEY_AUTO_CAPTURE_CONFIG = stringPreferencesKey("auto_capture_config_v1")
         internal val KEY_QUICK_ENTRY_CONFIG = stringPreferencesKey("quick_entry_config_v1")
         internal val KEY_EVENING_REMINDER_LAST_FIRED = stringPreferencesKey("evening_reminder_last_fired_date_v1")

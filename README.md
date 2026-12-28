@@ -6,7 +6,7 @@
 
 不用注册 · 没有广告 · 账单只存自己手机 · 支持自动记账与可选 AI 助手
 
-[![Release](https://img.shields.io/badge/最新版本-v0.3.0-059669?style=flat-square)](https://github.com/JYTS/fin-spark/releases/tag/v0.3.0)
+[![Release](https://img.shields.io/badge/最新版本-v0.3.1-059669?style=flat-square)](https://github.com/JYTS/fin-spark/releases/tag/v0.3.1)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/JYTS/fin-spark/releases)
 [![Offline First](https://img.shields.io/badge/纯本地存储-无官方服务器-475569?style=flat-square)](#常见疑问与安全承诺)
 [![License](https://img.shields.io/badge/开源协议-GPLv3-F59E0B?style=flat-square)](LICENSE)
@@ -46,7 +46,7 @@
 - **键盘自带加减计算**：买了几样东西直接敲 `18+6.5`，实时算出结果并记账，不用切出去开计算器。
 - **把“日常开销”和“固定收支”分开**：房租、工资这类每月固定的大额收支可以标为「周期固定」，首页默认折叠收纳，不会把你每天的日常花销节奏带偏。
 - **首页一眼看懂花钱节奏**：首页顶部卡片支持在 **「分类占比环图」** 和 **「每日消费热力图」** 之间一键切换，支持浅色 / 深色模式自适应。
-- **更好翻的统计页**：支持切换 **支出 / 收入 / 结余**，左右滑动即可切换周、月、年；还能只看「日常」或只看「固定」，横屏时自动铺满全屏看大图。
+- **更好翻的统计页**：支持切换 **支出 / 收入 / 结余**，左右滑动即可切换周、月、年；支出默认聚焦「仅日常」，右上可一键切换「全部 / 仅日常 / 仅固定」，横屏时自动铺满全屏看大图。
 
 ### 2. 懒人记账：不用打开 App 也能记
 
@@ -64,6 +64,7 @@
 - **像聊天一样查账**：直接问“上个月点外卖花了多少？”“我最近几个月有哪些重复扣费的会员？”，它会直接查你的本地账本回答。
 - **帮你批量整理账单**：比如让 AI 帮你批量改分类、加标签或清理错账。**它绝不会偷偷改你的账本**，而是先列出一张修改清单让你逐条勾选批准；涉及删除或批量改动时会再次确认，改完反悔也能按顺序一键撤销。
 - **消费复盘报告**：结合近几个月的记录，自动找出疑似周期扣费，并生成一份清晰的消费分析报告。
+- **持久化自定义规则与记忆**：可添加最多 20 条长期偏好（如“吃饭支出截图固定备注午饭”），在截图/文字记账、速记兜底、对话与洞察中全局生效，也支持直接对话让 AI 提案添加。
 
 ### 4. 数据自由：随时导出，不怕换手机
 
@@ -77,9 +78,9 @@
 
 ### 第一步：下载安装
 
-前往 **[GitHub Releases](https://github.com/JYTS/fin-spark/releases)** 下载最新安装包：**`FinSpark-v0.3.0-release.apk`**（约 3.4 MB，支持 Android 8.0 及以上）。
+前往 **[GitHub Releases](https://github.com/JYTS/fin-spark/releases)** 下载最新安装包：**`FinSpark-v0.3.1-release.apk`**（约 3.4 MB，支持 Android 8.0 及以上）。
 
-> **覆盖升级说明**：已安装 `v0.1.0` / `v0.2.x` 正式版的用户可以直接覆盖安装，本地账单和设置不会丢失。
+> **覆盖升级说明**：已安装 `v0.1.0` / `v0.2.x` / `v0.3.0` 正式版的用户可以直接覆盖安装，本地账单和设置不会丢失。
 
 ### 第二步：按自己的需要勾选引导即可
 

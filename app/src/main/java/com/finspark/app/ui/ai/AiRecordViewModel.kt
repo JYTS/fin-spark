@@ -17,7 +17,10 @@ import com.finspark.app.ai.parser.AiParseResult
 import com.finspark.app.ai.parser.AiParsedRecordDraft
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.data.local.prefs.AiCustomRule
+import com.finspark.app.data.local.prefs.AiCustomRulesConfig
 import com.finspark.app.data.local.prefs.AiProfilesConfig
+import com.finspark.app.data.local.prefs.AiRuleMutationResult
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.CreateCategoryResult
@@ -88,6 +91,7 @@ data class AiRecordUiState(
     val activeIncomeCategories: List<Category> = emptyList(),
     val allTags: List<Tag> = emptyList(),
     val aiConfig: AiProfilesConfig = AiProfilesConfig(),
+    val customRules: List<AiCustomRule> = emptyList(),
     val errorMessage: String? = null,
     val inlineNotice: String? = null,
     val today: LocalDate = LocalDate.now(),
@@ -96,6 +100,8 @@ data class AiRecordUiState(
     val hasVisionProfile: Boolean get() = aiConfig.resolveVisionProfile() != null
     val textProfileName: String? get() = aiConfig.resolveTextProfile()?.name
     val visionProfileName: String? get() = aiConfig.resolveVisionProfile()?.name
+    val enabledCustomRuleCount: Int
+        get() = customRules.count { it.enabled && AiCustomRulesConfig.sanitizeContent(it.content).isNotEmpty() }
     val hasDrafts: Boolean get() = drafts.isNotEmpty()
     val allDraftsValid: Boolean
         get() = drafts.isNotEmpty() && drafts.all { it.parsedAmountCents != null }
@@ -154,15 +160,31 @@ class AiRecordViewModel(
     private val aiProfilesFlow = encryptedSettingsStore.observeAiProfiles()
         .stateIn(viewModelScope, SharingStarted.Eagerly, com.finspark.app.data.local.prefs.AiProfilesState())
 
-    val uiState: StateFlow<AiRecordUiState> = combine(
-        localState,
+    private val aiCustomRulesFlow = encryptedSettingsStore.observeAiCustomRules()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AiCustomRulesConfig())
+
+    private data class CatalogSnapshot(
+        val allExpenses: List<Category>,
+        val allIncomes: List<Category>,
+        val allTags: List<Tag>,
+    )
+
+    private val catalogFlow = combine(
         allExpenseCategoriesFlow,
         allIncomeCategoriesFlow,
         allTagsFlow,
+    ) { allExpenses, allIncomes, tags ->
+        CatalogSnapshot(allExpenses, allIncomes, tags)
+    }
+
+    val uiState: StateFlow<AiRecordUiState> = combine(
+        localState,
+        catalogFlow,
         aiProfilesFlow,
-    ) { local, allExpenses, allIncomes, tags, profilesState ->
-        val activeExpenses = allExpenses.filter { !it.isArchived }
-        val activeIncomes = allIncomes.filter { !it.isArchived }
+        aiCustomRulesFlow,
+    ) { local, catalog, profilesState, rulesConfig ->
+        val activeExpenses = catalog.allExpenses.filter { !it.isArchived }
+        val activeIncomes = catalog.allIncomes.filter { !it.isArchived }
         AiRecordUiState(
             inputMode = local.inputMode,
             textInput = local.textInput,
@@ -176,8 +198,9 @@ class AiRecordViewModel(
             drafts = local.drafts,
             activeExpenseCategories = activeExpenses,
             activeIncomeCategories = activeIncomes,
-            allTags = tags,
+            allTags = catalog.allTags,
             aiConfig = profilesState.config,
+            customRules = rulesConfig.rules,
             errorMessage = local.errorMessage,
             inlineNotice = local.inlineNotice,
             today = currentLocalDate(),
@@ -270,6 +293,7 @@ class AiRecordViewModel(
                 val activeExpenses = allExpenses.filter { !it.isArchived }
                 val activeIncomes = allIncomes.filter { !it.isArchived }
                 val today = currentLocalDate()
+                val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
 
                 val messages = aiRecordParser.buildTextMessages(
                     userText = rawText,
@@ -277,6 +301,7 @@ class AiRecordViewModel(
                     activeIncomeCategories = activeIncomes,
                     today = today,
                     existingTags = allTagsFlow.value,
+                    customRules = customRules,
                 )
                 when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
                     is AiClientResult.Failure -> {
@@ -357,6 +382,7 @@ class AiRecordViewModel(
                 val activeExpenses = allExpenses.filter { !it.isArchived }
                 val activeIncomes = allIncomes.filter { !it.isArchived }
                 val today = currentLocalDate()
+                val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
 
                 val messages = aiRecordParser.buildImageMessages(
                     imageDataUri = processed.base64DataUri,
@@ -365,6 +391,7 @@ class AiRecordViewModel(
                     activeIncomeCategories = activeIncomes,
                     today = today,
                     existingTags = allTagsFlow.value,
+                    customRules = customRules,
                 )
                 when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
                     is AiClientResult.Failure -> {
@@ -553,6 +580,7 @@ class AiRecordViewModel(
         val activeExpenses = allExpenses.filter { !it.isArchived }
         val activeIncomes = allIncomes.filter { !it.isArchived }
         val today = currentLocalDate()
+        val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
         val messages = aiRecordParser.buildImageMessages(
             imageDataUri = processed.base64DataUri,
             optionalHint = localState.value.imageHintInput,
@@ -560,6 +588,7 @@ class AiRecordViewModel(
             activeIncomeCategories = activeIncomes,
             today = today,
             existingTags = allTags,
+            customRules = customRules,
         )
 
         when (val result = openAiCompatibleClient.chatCompletion(profile, messages)) {
@@ -1017,6 +1046,44 @@ class AiRecordViewModel(
             source = source,
             rawContent = if (source == TransactionSource.AI_IMAGE) null else rawContent,
         )
+    }
+
+    fun addCustomRule(rawContent: String, onResult: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val error = when (val res = encryptedSettingsStore.addAiCustomRule(rawContent, clock.millis())) {
+                is AiRuleMutationResult.Success -> null
+                AiRuleMutationResult.BlankContent -> "规则内容不能为空"
+                is AiRuleMutationResult.AlreadyExists -> "已存在相同规则"
+                is AiRuleMutationResult.LimitReached -> "最多支持 ${res.maxRules} 条持久化规则"
+                AiRuleMutationResult.NotFound -> "保存失败，请重试"
+            }
+            onResult(error)
+        }
+    }
+
+    fun updateCustomRule(ruleId: String, rawContent: String, onResult: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            val error = when (val res = encryptedSettingsStore.updateAiCustomRuleContent(ruleId, rawContent)) {
+                is AiRuleMutationResult.Success -> null
+                AiRuleMutationResult.BlankContent -> "规则内容不能为空"
+                is AiRuleMutationResult.AlreadyExists -> "已存在相同规则"
+                is AiRuleMutationResult.LimitReached -> "最多支持 ${res.maxRules} 条持久化规则"
+                AiRuleMutationResult.NotFound -> "未找到该规则"
+            }
+            onResult(error)
+        }
+    }
+
+    fun toggleCustomRule(ruleId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            encryptedSettingsStore.setAiCustomRuleEnabled(ruleId, enabled)
+        }
+    }
+
+    fun deleteCustomRule(ruleId: String) {
+        viewModelScope.launch {
+            encryptedSettingsStore.deleteAiCustomRule(ruleId)
+        }
     }
 
     private fun updateDraft(draftKey: String, transform: (EditableAiDraft) -> EditableAiDraft) {

@@ -118,7 +118,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.AutoAwesome,
                     badgeKey = "daily",
                     title = "AI 模型配置",
-                    subtitle = "管理默认模型与识图专用模型、连通性测试",
+                    subtitle = "管理默认与识图模型、对话记忆与 AI 持久化规则",
                     onClick = onOpenAiModelSettings,
                 )
                 HorizontalDivider(

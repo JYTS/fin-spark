@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +107,10 @@ fun AiHubScreen(
     // Shared settings nav
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddCustomRule: (String, (String?) -> Unit) -> Unit = { _, _ -> },
+    onUpdateCustomRule: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onToggleCustomRule: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteCustomRule: (String) -> Unit = {},
     chatDraftInput: String = chatUiState.draftInput,
     recordTextInput: String = recordUiState.textInput,
     recordImageHintInput: String = recordUiState.imageHintInput,
@@ -115,6 +120,7 @@ fun AiHubScreen(
 ) {
     var activeSection by rememberSaveable { mutableStateOf(AiHubSection.CHAT) }
     var showMemoryDialog by remember { mutableStateOf(false) }
+    var showRulesDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -138,8 +144,50 @@ fun AiHubScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (chatUiState.enabledCustomRuleCount > 0) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showRulesDialog = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BookmarkAdded,
+                            contentDescription = "AI 持久化规则",
+                            tint = if (chatUiState.enabledCustomRuleCount > 0) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (chatUiState.enabledCustomRuleCount > 0) {
+                                "规则 ${chatUiState.enabledCustomRuleCount}"
+                            } else {
+                                "规则"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (chatUiState.enabledCustomRuleCount > 0) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
                 if (activeSection == AiHubSection.CHAT) {
                     IconButton(
                         onClick = { showMemoryDialog = true },
@@ -350,6 +398,8 @@ fun AiHubScreen(
                                 onAdoptCategorySuggestion = onAdoptCategorySuggestion,
                                 onCommitDrafts = onCommitDrafts,
                                 onOpenAiModelSettings = onOpenAiModelSettings,
+                                enabledCustomRuleCount = recordUiState.enabledCustomRuleCount,
+                                onOpenCustomRules = { showRulesDialog = true },
                             )
                         }
                     }
@@ -377,6 +427,17 @@ fun AiHubScreen(
             currentConfig = chatUiState.memoryConfig,
             onSave = onChatUpdateMemoryConfig,
             onDismiss = { showMemoryDialog = false },
+        )
+    }
+
+    if (showRulesDialog) {
+        AiCustomRulesDialog(
+            rules = chatUiState.customRules,
+            onAddRule = onAddCustomRule,
+            onUpdateRule = onUpdateCustomRule,
+            onToggleRule = onToggleCustomRule,
+            onDeleteRule = onDeleteCustomRule,
+            onDismiss = { showRulesDialog = false },
         )
     }
 }

@@ -75,6 +75,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.AiReasoningEffort
 import com.finspark.app.ui.ai.AiChatMemoryConfigDialog
+import com.finspark.app.ui.ai.AiCustomRulesDialog
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
 import com.finspark.app.ui.theme.tabularNums
@@ -113,6 +114,10 @@ fun AiModelSettingsRoute(
         onCancelEditorTest = viewModel::cancelEditorTest,
         onSaveEditor = viewModel::saveEditorProfile,
         onUpdateChatMemoryConfig = viewModel::updateChatMemoryConfig,
+        onAddCustomRule = viewModel::addCustomRule,
+        onUpdateCustomRule = viewModel::updateCustomRule,
+        onToggleCustomRule = viewModel::toggleCustomRule,
+        onDeleteCustomRule = viewModel::deleteCustomRule,
         modifier = modifier,
     )
 }
@@ -144,10 +149,15 @@ fun AiModelSettingsScreen(
     onCancelEditorTest: () -> Unit,
     onSaveEditor: () -> Unit,
     onUpdateChatMemoryConfig: (Int, Int) -> Unit,
+    onAddCustomRule: (String, (String?) -> Unit) -> Unit = { _, _ -> },
+    onUpdateCustomRule: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
+    onToggleCustomRule: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteCustomRule: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pendingDeleteProfile by remember { mutableStateOf<AiModelProfile?>(null) }
     var showMemoryConfigDialog by remember { mutableStateOf(false) }
+    var showRulesDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -347,6 +357,51 @@ fun AiModelSettingsScreen(
                 }
             }
 
+            // Persistent AI Rules / Memory Config Card
+            Surface(
+                shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "AI 持久化规则与记忆",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val ruleSummary = if (uiState.customRules.isEmpty()) {
+                            "可添加固定备注、分类等长期规则，全局生效"
+                        } else {
+                            "已启用 ${uiState.enabledCustomRuleCount} 条 · 共 ${uiState.customRules.size} 条（全局生效）"
+                        }
+                        Text(
+                            text = ruleSummary,
+                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { showRulesDialog = true },
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                    ) {
+                        Text("管理", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
             // Saved Profiles List or Empty State
             if (uiState.config.profiles.isEmpty()) {
                 Surface(
@@ -468,6 +523,17 @@ fun AiModelSettingsScreen(
             currentConfig = uiState.chatMemoryConfig,
             onSave = onUpdateChatMemoryConfig,
             onDismiss = { showMemoryConfigDialog = false },
+        )
+    }
+
+    if (showRulesDialog) {
+        AiCustomRulesDialog(
+            rules = uiState.customRules,
+            onAddRule = onAddCustomRule,
+            onUpdateRule = onUpdateCustomRule,
+            onToggleRule = onToggleCustomRule,
+            onDeleteRule = onDeleteCustomRule,
+            onDismiss = { showRulesDialog = false },
         )
     }
 }

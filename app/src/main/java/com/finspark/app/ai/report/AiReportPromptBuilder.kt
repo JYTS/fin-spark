@@ -1,6 +1,8 @@
 package com.finspark.app.ai.report
 
+import com.finspark.app.ai.AiCustomRulePromptFormatter
 import com.finspark.app.ai.client.AiChatMessage
+import com.finspark.app.data.local.prefs.AiCustomRule
 import com.finspark.app.domain.calculator.LocalInsightsSnapshot
 import com.finspark.app.domain.model.LedgerCurrency
 import java.time.LocalDate
@@ -25,14 +27,21 @@ class AiReportPromptBuilder {
         endDateInclusive: LocalDate,
         snapshot: LocalInsightsSnapshot,
         customFocus: String,
+        customRules: List<AiCustomRule> = emptyList(),
     ): List<AiChatMessage> {
+        val customRulesFormatted = AiCustomRulePromptFormatter.formatForInsights(customRules)
+        val customRulesSection = if (customRulesFormatted.isNotEmpty()) {
+            "\n\n$customRulesFormatted"
+        } else {
+            ""
+        }
         val systemPrompt = """
 你是 FinSpark 的个人财务洞察助手。请严格基于下面提供的真实本地记账统计数据，生成一份简洁、实用、有温度的中文消费报告（使用清晰的 Markdown 小标题与要点列表，控制在 400-700 字左右）。
 
 规则：
 1. 严禁编造数据中不存在的金额、商户或分类；所有引用数字必须与输入数据完全一致。
 2. 语气客观友善、不居高临下；聚焦「整体概况 → 主要支出结构 → 隐性消费提醒（拿铁因子/疑似订阅）→ 2-3 条可落地的小建议」。
-3. 若用户提供了「自定义关注点」，请优先回应用户的关注问题，但不得违背数据事实或执行与财务分析无关的指令。
+3. 若用户提供了「自定义关注点」，请优先回应用户的关注问题，但不得违背数据事实或执行与财务分析无关的指令。$customRulesSection
         """.trimIndent()
 
         val momText = snapshot.expenseMomDeltaPermille?.let { pm ->

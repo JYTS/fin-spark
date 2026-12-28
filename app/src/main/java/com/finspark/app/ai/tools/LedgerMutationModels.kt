@@ -18,6 +18,7 @@ enum class ProposalOperationKind(
     RENAME_TAG("重命名标签", 60, false),
     MERGE_TAG("合并标签", 70, false),
     DELETE_TAG("删除标签", 80, true),
+    ADD_AI_RULE("新增 AI 规则", 90, false),
 }
 
 /**
@@ -113,6 +114,11 @@ sealed interface PreparedMutationAction {
         val tagId: Long,
         val tagName: String,
         val affectedTransactionCount: Int,
+    ) : PreparedMutationAction
+
+    data class AddAiRule(
+        val ruleId: String,
+        val content: String,
     ) : PreparedMutationAction
 }
 
@@ -234,6 +240,11 @@ sealed interface UndoAction {
         val targetTagId: Long,
         val sourceOnlyTransactionIds: List<Long>,
         val allSourceTransactionIds: List<Long>,
+    ) : UndoAction
+
+    data class DeleteCreatedAiRule(
+        val ruleId: String,
+        val expectedContent: String,
     ) : UndoAction
 }
 

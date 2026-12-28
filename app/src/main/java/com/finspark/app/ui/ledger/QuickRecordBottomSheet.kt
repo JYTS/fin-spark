@@ -77,6 +77,7 @@ import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.ai.AiRecordInputMode
 import com.finspark.app.ui.ai.AiRecordUiState
+import com.finspark.app.ui.ai.AiCustomRulesDialog
 import com.finspark.app.ui.ai.AiRecordWorkspaceContent
 import com.finspark.app.ui.theme.CategoryIconBadge
 import com.finspark.app.ui.theme.CategoryIconMapper
@@ -131,6 +132,10 @@ fun QuickRecordBottomSheet(
     onAiAdoptCategorySuggestion: (String) -> Unit = {},
     onAiCommitDrafts: () -> Unit = {},
     onOpenAiModelSettings: () -> Unit = {},
+    onAiAddCustomRule: ((String, (String?) -> Unit) -> Unit)? = null,
+    onAiUpdateCustomRule: ((String, String, (String?) -> Unit) -> Unit)? = null,
+    onAiToggleCustomRule: ((String, Boolean) -> Unit)? = null,
+    onAiDeleteCustomRule: ((String) -> Unit)? = null,
     noteInput: String = uiState.note,
     aiTextInput: String = aiUiState?.textInput.orEmpty(),
     aiImageHintInput: String = aiUiState?.imageHintInput.orEmpty(),
@@ -139,6 +144,11 @@ fun QuickRecordBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val focusManager = LocalFocusManager.current
+    var showAiRulesDialog by remember { mutableStateOf(false) }
+    val hasRulesCallbacks = onAiAddCustomRule != null &&
+        onAiUpdateCustomRule != null &&
+        onAiToggleCustomRule != null &&
+        onAiDeleteCustomRule != null
     val effectiveTab = if (uiState.isEditMode || aiUiState == null) {
         QuickRecordEntryTab.MANUAL
     } else {
@@ -248,6 +258,12 @@ fun QuickRecordBottomSheet(
                     onAdoptCategorySuggestion = onAiAdoptCategorySuggestion,
                     onCommitDrafts = onAiCommitDrafts,
                     onOpenAiModelSettings = onOpenAiModelSettings,
+                    enabledCustomRuleCount = aiUiState.enabledCustomRuleCount,
+                    onOpenCustomRules = if (hasRulesCallbacks) {
+                        { showAiRulesDialog = true }
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .navigationBarsPadding()
@@ -256,6 +272,17 @@ fun QuickRecordBottomSheet(
                 )
             }
         }
+    }
+
+    if (showAiRulesDialog && aiUiState != null && hasRulesCallbacks) {
+        AiCustomRulesDialog(
+            rules = aiUiState.customRules,
+            onAddRule = onAiAddCustomRule!!,
+            onUpdateRule = onAiUpdateCustomRule!!,
+            onToggleRule = onAiToggleCustomRule!!,
+            onDeleteRule = onAiDeleteCustomRule!!,
+            onDismiss = { showAiRulesDialog = false },
+        )
     }
 }
 

@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -107,6 +108,8 @@ fun AiRecordWorkspaceContent(
     imageHintOverride: String = uiState.imageHintInput,
     draftAmountOverrides: Map<String, String> = emptyMap(),
     draftNoteOverrides: Map<String, String> = emptyMap(),
+    enabledCustomRuleCount: Int = uiState.enabledCustomRuleCount,
+    onOpenCustomRules: (() -> Unit)? = null,
 ) {
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -160,6 +163,8 @@ fun AiRecordWorkspaceContent(
                         isParsing = uiState.isParsing,
                         hasModel = uiState.hasTextProfile,
                         activeModelName = uiState.textProfileName,
+                        enabledCustomRuleCount = enabledCustomRuleCount,
+                        onOpenCustomRules = onOpenCustomRules,
                         onUpdateText = onUpdateTextInput,
                         onParse = onParseText,
                         onCancel = onCancelParsing,
@@ -168,6 +173,8 @@ fun AiRecordWorkspaceContent(
                     AiImageInputPanel(
                         uiState = uiState,
                         imageHint = imageHintOverride,
+                        enabledCustomRuleCount = enabledCustomRuleCount,
+                        onOpenCustomRules = onOpenCustomRules,
                         onPickImage = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -404,6 +411,8 @@ private fun AiTextInputPanel(
     isParsing: Boolean,
     hasModel: Boolean,
     activeModelName: String?,
+    enabledCustomRuleCount: Int = 0,
+    onOpenCustomRules: (() -> Unit)? = null,
     onUpdateText: (String) -> Unit,
     onParse: () -> Unit,
     onCancel: () -> Unit,
@@ -449,6 +458,13 @@ private fun AiTextInputPanel(
                     }
                 }
             }
+        }
+
+        if (onOpenCustomRules != null) {
+            AiRulesQuickChip(
+                enabledCount = enabledCustomRuleCount,
+                onClick = onOpenCustomRules,
+            )
         }
 
         Row(
@@ -497,9 +513,56 @@ private fun AiTextInputPanel(
 }
 
 @Composable
+private fun AiRulesQuickChip(
+    enabledCount: Int,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (enabledCount > 0) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BookmarkAdded,
+                contentDescription = null,
+                tint = if (enabledCount > 0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = if (enabledCount > 0) "AI 规则 · ${enabledCount}条生效" else "添加 AI 规则（固定备注/分类）",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (enabledCount > 0) FontWeight.Medium else FontWeight.Normal,
+                color = if (enabledCount > 0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun AiImageInputPanel(
     uiState: AiRecordUiState,
     imageHint: String,
+    enabledCustomRuleCount: Int = 0,
+    onOpenCustomRules: (() -> Unit)? = null,
     onPickImage: () -> Unit,
     onClearImage: () -> Unit,
     onUpdateHint: (String) -> Unit,
@@ -629,6 +692,13 @@ private fun AiImageInputPanel(
             enabled = !uiState.isParsing,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        if (onOpenCustomRules != null) {
+            AiRulesQuickChip(
+                enabledCount = enabledCustomRuleCount,
+                onClick = onOpenCustomRules,
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

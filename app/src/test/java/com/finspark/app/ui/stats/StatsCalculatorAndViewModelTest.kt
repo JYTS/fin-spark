@@ -8,6 +8,7 @@ import com.finspark.app.data.local.db.PrepopulateCallback
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.SaveTransactionResult
 import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.calculator.StatsLedgerScope
 import com.finspark.app.domain.calculator.StatsPeriodCalculator
 import com.finspark.app.domain.calculator.StatsPeriodMode
 import com.finspark.app.domain.calculator.StatsViewMode
@@ -269,7 +270,8 @@ class StatsCalculatorAndViewModelTest {
         val collector = backgroundScope.launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
-        // Default MONTH + EXPENSE + ALL: breakdown visible, inline details off
+        // Default MONTH + EXPENSE + DAILY: breakdown visible, inline details off
+        assertEquals(StatsLedgerScope.DAILY, vm.uiState.value.report.scope)
         assertEquals(6_600L, vm.uiState.value.report.totalExpenseCents)
         assertFalse(vm.uiState.value.report.showInlineDetails)
         assertEquals(2, vm.uiState.value.report.categoryBreakdown.size)
@@ -435,6 +437,74 @@ class StatsCalculatorAndViewModelTest {
         assertTrue(rightSmall in 1f..rightLarge)
         assertTrue(rightLarge < 96f)
         assertEquals(-rightSmall, computeSwipeDragOffset(-30f, 96f), 0.001f)
+    }
+
+    @Test
+    fun statsViewModel_defaultsExpenseToDailyAndIncomeToAllAndPreservesScopesAcrossTabs() = runTest(testDispatcher) {
+        val expenseCats = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first()
+        val food = expenseCats.first { it.name == "餐饮" }
+        val housing = expenseCats.first { it.name == "居住" }
+        val salary = categoryRepo.observeActiveByType(TransactionType.INCOME).first().first { it.name == "工资" }
+
+        val dec1 = LocalDate.of(2026, 12, 1).atTime(10, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec10 = LocalDate.of(2026, 12, 10).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val dec22 = LocalDate.of(2026, 12, 22).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+
+        txRepo.createTransaction(300_000L, TransactionType.EXPENSE, housing.id, "房租", dec1) // fixed default
+        txRepo.createTransaction(4_800L, TransactionType.EXPENSE, food.id, "午饭", dec22) // daily default
+        txRepo.createTransaction(1_200_000L, TransactionType.INCOME, salary.id, "工资", dec10) // fixed default
+
+        val vm = StatsViewModel(txRepo, categoryRepo, fixedClock, zone, testDispatcher)
+        val collector = backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Expense defaults to DAILY (excludes rent)
+        assertEquals(StatsLedgerScope.DAILY, vm.uiState.value.report.scope)
+        assertEquals(4_800L, vm.uiState.value.report.totalExpenseCents)
+        assertEquals("本月日常支出", vm.uiState.value.report.overview.title)
+
+        // Income defaults to ALL (includes salary)
+        vm.selectViewMode(StatsViewMode.INCOME)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.ALL, vm.uiState.value.report.scope)
+        assertEquals(1_200_000L, vm.uiState.value.report.totalIncomeCents)
+
+        // Compare locks to ALL
+        vm.selectViewMode(StatsViewMode.COMPARE)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.ALL, vm.uiState.value.report.scope)
+        assertEquals(304_800L, vm.uiState.value.report.totalExpenseCents)
+        assertEquals(1_200_000L, vm.uiState.value.report.totalIncomeCents)
+
+        // Returning to Expense preserves DAILY
+        vm.selectMode(StatsPeriodMode.MONTH)
+        vm.selectViewMode(StatsViewMode.EXPENSE)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.DAILY, vm.uiState.value.report.scope)
+        assertEquals(4_800L, vm.uiState.value.report.totalExpenseCents)
+
+        // Manual switch to ALL and FIXED works
+        vm.selectScope(StatsLedgerScope.ALL)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.ALL, vm.uiState.value.report.scope)
+        assertEquals(304_800L, vm.uiState.value.report.totalExpenseCents)
+
+        vm.selectScope(StatsLedgerScope.FIXED)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.FIXED, vm.uiState.value.report.scope)
+        assertEquals(300_000L, vm.uiState.value.report.totalExpenseCents)
+
+        // Switching to WEEK while Expense scope is FIXED coerces to DAILY
+        vm.selectMode(StatsPeriodMode.WEEK)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.DAILY, vm.uiState.value.report.scope)
+
+        // Switching to Income still remembers its own ALL scope
+        vm.selectViewMode(StatsViewMode.INCOME)
+        advanceUntilIdle()
+        assertEquals(StatsLedgerScope.ALL, vm.uiState.value.report.scope)
+
+        collector.cancel()
     }
 
     private fun sampleTx(

@@ -455,6 +455,10 @@ fun FinSparkAppRoot(
                     onOpenAiModelSettings = {
                         navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
                     },
+                    onAddCustomRule = aiChatViewModel::addCustomRule,
+                    onUpdateCustomRule = aiChatViewModel::updateCustomRule,
+                    onToggleCustomRule = aiChatViewModel::toggleCustomRule,
+                    onDeleteCustomRule = aiChatViewModel::deleteCustomRule,
                     chatDraftInput = aiChatViewModel.draftInputState,
                     recordTextInput = aiRecordViewModel.textInputState,
                     recordImageHintInput = aiRecordViewModel.imageHintInputState,
@@ -740,6 +744,10 @@ fun FinSparkAppRoot(
                 showQuickRecordSheet = false
                 navController.navigate(FinSparkRoutes.SETTINGS_AI_MODELS)
             },
+            onAiAddCustomRule = aiRecordViewModel::addCustomRule,
+            onAiUpdateCustomRule = aiRecordViewModel::updateCustomRule,
+            onAiToggleCustomRule = aiRecordViewModel::toggleCustomRule,
+            onAiDeleteCustomRule = aiRecordViewModel::deleteCustomRule,
         )
     }
 }

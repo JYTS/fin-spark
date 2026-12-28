@@ -11,7 +11,7 @@
 - **当前阶段**：Phase 2 — **`v0.3.0` 已发布（含方案 A 视觉、周期固定/统计 v3、12 色配色、Setup & Guide 与 AI 提案卡修复）**
 - **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 及 **`v0.3.0`** 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`）与 PR #2（`80c49cc`），完成周期固定分层（Room v3）、统计页 v3、12 色分类配色、AI 周期固定适配与提案审批卡可靠性修复，并补齐 MIT `LICENSE` 与新版 `README.md`。
 - **当前分支**：`main`（已真机验收并推送 `origin/main` 与 tag `v0.3.0`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **154/154**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 v2 签名包 **3.34 MB** 真机 `659e2218` 无损覆盖安装 + 真实模型提案审批卡生成/批准/撤销还原全通 **0 crash**）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **159/159**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过；含统计默认「仅日常」与全局 AI 持久化规则改动，待真机/实网核验）
 
 ---
 
@@ -68,3 +68,5 @@
 | 2026-12-26 | 周期固定分层（Room v3）、统计页 v3 与 12 色分类配色 | 经交互式预览确认并合并 PR #1（`61084ee`）后落地：Room v2→v3 新增 `isPeriodicFixed` / `isPeriodicFixedDefault`（内置 `居住`/`工资` 默认固定，AI/自动捕获/速记自动继承，JSON 向后兼容，CSV 末尾追加列）；首页彩环含固定、热力图仅日常，新增默认折叠「本月固定 (N)」卡；统计页顶栏固定 `支出 \| 收入 \| 结余`（支出周/月/年，收入月/年，结余按年双柱锁全部），口径收进右上下拉 `全部/仅日常/仅固定`；扩展 `CategoryColorPalette` 至 12 套无撞色 Vivid-Soft 色系，新增 `software`/`subscription` 图标并在分类编辑弹窗加入 12 色选择器（复用 `colorArgb` 零迁移）。 |
 | 2026-12-26 | 新手向导与配置中心（Setup & Guide） | 因暂无存量老用户，移除老用户静默跳过判断，全新安装直接进 Step 0 按需分流（仅存 `setup_guide_completed_v1`）；AI 步骤提供「还没有 API Key / 已有 API Key」切换，前者分 3 步引导至 DeepSeek 开放平台并一键推荐 `ds-flash-low`（`deepseek-flash` + 思考强度 `low` + 支持识图）；向导严格不自动开启无确认入账或 AI 文本兜底。 |
 | 2026-12-26 | 修复 AI 声称已提交提案但未弹出审批卡片 | 从协议层、工具层、编排层与 UI 层闭环修复：`OpenAiCompatibleClient` 兼容缺失 `id` 的 `tool_call`、透传 `extra_content` 并支持旧式 `function_call`；`AiRecordParser` 支持 `元` 后缀；`LedgerToolExecutor` 新增账本分类/标签元数据注入、字段别名容错（`id`/`amount_yuan`/`category`/`tags`、字符串化 `operations`、`#id`）与引用新标签时自动合成可勾选前置 `CREATE_TAG` 依赖项；`AiChatViewModel` 将 `MAX_TOOL_ROUNDS` 提至 6、注入分类/标签清单与硬约束，并增加 1-Shot 幻觉自纠（检测到口头声称已提交提案却无提案对象时自动纠偏）及兜底警示；`AiChatContent` 将审批卡片拆为独立 `LazyColumn` item 并修复自动滚动。`:app:testDebugUnitTest` **154/154**、`:app:lintDebug` **0 error**、`:app:assembleRelease` 通过，并在真机 `659e2218` 真实模型下完成「生成提案审批卡 → 批准执行 → LIFO 撤销还原」实测通过（0 crash，测试后账本完全恢复）。 |
+| 2026-12-29 | 统计默认「仅日常」与 AI 持久化规则/记忆 | 1) `StatsViewModel`：统计页「支出」默认口径由 `全部` 改为 `仅日常`（「收入」因工资默认固定保持 `全部`，「结余」锁 `全部`），`expenseScope`/`incomeScope` 跨 Tab 独立保留并保留下拉切换，首页不受影响。2) 全局 AI 持久化规则：`EncryptedSettingsStore` 存储最多 20 条/120 字规则（去重/清洗/启停开关），经 `AiCustomRulePromptFormatter` 全链路注入 AI 截图/文字记账、`RemoteInput` 速记兜底、通知自动捕获 AI 兜底、Spark AI 对话（工具/降级双模式）与消费洞察；新增复用弹窗 `AiCustomRulesDialog`（AI Tab 顶栏、AI 记账输入区与 `QuickRecordBottomSheet`、`设置 → AI 模型配置` 均可管理）；Spark AI 对话支持 `ADD_AI_RULE` 经提案审批卡确认新增与冲突安全撤销。`:app:testDebugUnitTest` **159/159**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过（待真机核验真实模型对自定义规则的遵循效果）。 |
+| 2026-12-29 | 开源协议切换为 GPLv3 | 将根目录 `LICENSE` 由 MIT 切换为 GNU GPLv3 并同步更新 `README.md` 徽章与说明，防止闭源换皮分发；历史已发布版本（`v0.1.0`–`v0.3.0`）保留原发布协议。 |

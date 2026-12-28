@@ -505,7 +505,7 @@ private fun GuideAccordionContent(
         iconKey = "salary",
         icon = Icons.Rounded.PieChart,
         title = "首页与统计隐藏技巧",
-        body = "首页总览卡右上角可切换「分类彩环 ⇄ 月度消费热力图」；统计页顶部切换「支出 | 收入 | 结余」，右上筛选「全部/仅日常/仅固定」，支持左右滑动切周期、多选分类与横屏全屏柱图。",
+        body = "首页总览卡右上角可切换「分类彩环 ⇄ 月度消费热力图」；统计页顶部切换「支出 | 收入 | 结余」（支出默认看「仅日常」，收入默认「全部」），右上可随时切换「全部/仅日常/仅固定」，支持左右滑动切周期、多选分类与横屏全屏柱图。",
         ctaLabel = null,
         onCtaClick = null,
     )
@@ -517,7 +517,7 @@ private fun GuideAccordionContent(
         iconKey = "entertainment",
         icon = Icons.Rounded.AutoAwesome,
         title = "Spark AI 玩法与撤销",
-        body = "「对话」支持查账与受控批量修改（逐项审批 + LIFO 撤销）；「记账」可一次解析多笔文字/截图；「洞察」结合近 3–4 月识别疑似订阅。新手推荐配置 DeepSeek ds-flash-low。",
+        body = "「对话」支持查账与受控批量修改（逐项审批 + LIFO 撤销）；「记账」可一次解析多笔文字/截图；「洞察」结合近 3–4 月识别疑似订阅。支持添加「AI 持久化规则」（顶栏/设置或直接对话提案添加），截图/文字记账、对话与洞察全局生效。新手推荐配置 DeepSeek ds-flash-low。",
         ctaLabel = "去配置 AI 模型",
         onCtaClick = onOpenAiModelSettings,
     )

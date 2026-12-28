@@ -219,6 +219,7 @@ class AiInsightsViewModel(
                 // Always await the snapshot matching window.period so rapid period switching never sends stale data
                 val snapshot = localSnapshotFlow.first { it.first.period == window.period }.second
                 val focus = localState.value.customFocusInput.trim()
+                val customRules = encryptedSettingsStore.getAiCustomRules().enabledRules
 
                 val messages = reportPromptBuilder.buildReportMessages(
                     periodLabel = window.period.displayLabel,
@@ -226,6 +227,7 @@ class AiInsightsViewModel(
                     endDateInclusive = window.endDateInclusive,
                     snapshot = snapshot,
                     customFocus = focus,
+                    customRules = customRules,
                 )
 
                 when (val result = openAiCompatibleClient.chatCompletion(activeProfile, messages, tools = null)) {

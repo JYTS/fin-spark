@@ -7,6 +7,8 @@ import com.finspark.app.data.local.db.CategoryEntity
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.TagEntity
 import com.finspark.app.data.local.db.TransactionWithDetails
+import com.finspark.app.data.local.prefs.AiCustomRulesConfig
+import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.toDomain
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
@@ -59,6 +61,7 @@ class LedgerToolExecutor(
     private val spendingPatternAnalyzer: SpendingPatternAnalyzer,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    private val encryptedSettingsStore: EncryptedSettingsStore? = null,
 ) {
     private val categoryDao = database.categoryDao()
     private val tagDao = database.tagDao()
@@ -175,7 +178,7 @@ class LedgerToolExecutor(
                                                 put(
                                                     "op",
                                                     stringProp(
-                                                        "操作类型：UPDATE_TRANSACTION / DELETE_TRANSACTION / CREATE_TRANSACTION / CREATE_CATEGORY / RESTORE_CATEGORY / CREATE_TAG / RENAME_TAG / DELETE_TAG / MERGE_TAG",
+                                                        "操作类型：UPDATE_TRANSACTION / DELETE_TRANSACTION / CREATE_TRANSACTION / CREATE_CATEGORY / RESTORE_CATEGORY / CREATE_TAG / RENAME_TAG / DELETE_TAG / MERGE_TAG / ADD_AI_RULE",
                                                     ),
                                                 )
                                                 put("transaction_id", intProp("UPDATE_TRANSACTION / DELETE_TRANSACTION 必填：真实流水 ID"))
@@ -193,6 +196,7 @@ class LedgerToolExecutor(
                                                 put("new_tag_name", stringProp("RENAME_TAG 的新标签名"))
                                                 put("source_tag_name", stringProp("MERGE_TAG 的源标签名（合并后移除）"))
                                                 put("target_tag_name", stringProp("MERGE_TAG 的目标标签名（保留）"))
+                                                put("rule_content", stringProp("ADD_AI_RULE 必填：要长期生效的 AI 自定义规则文本（≤120 字），如「吃饭的支出截图备注固定写午饭」"))
                                             },
                                         )
                                         put("required", buildJsonArray { add(JsonPrimitive("op")) })
@@ -261,6 +265,11 @@ class LedgerToolExecutor(
             appendLine("- 启用收入分类：$activeIncomes")
             if (archivedCategories.isNotBlank()) {
                 appendLine("- 已归档分类（如需使用，须在同次提案包含 RESTORE_CATEGORY）：$archivedCategories")
+            }
+            if (encryptedSettingsStore != null) {
+                val rulesConfig = encryptedSettingsStore.getAiCustomRules()
+                val enabledCount = rulesConfig.enabledRules.size
+                appendLine("- 持久化 AI 规则数：${rulesConfig.rules.size}/${AiCustomRulesConfig.MAX_RULES}（已启用 $enabledCount 条）")
             }
             append("- 已有标签：$tagNames（引用未列出的新标签时，系统会自动在提案中附加可勾选的新建标签项）")
         }
@@ -750,6 +759,8 @@ class LedgerToolExecutor(
 
         val preparedItems = mutableListOf<PreparedMutationItem>()
         val errors = mutableListOf<String>()
+        val existingRules = encryptedSettingsStore?.getAiCustomRules()?.rules.orEmpty()
+        val pendingRuleNormalized = mutableSetOf<String>()
 
         // Pre-pass: load referenced transaction IDs once in batch
         val referencedTxIds = opsArray.mapNotNull { elem ->
@@ -877,6 +888,20 @@ class LedgerToolExecutor(
                         obj = obj,
                         allTags = allTags,
                         touchedTagIds = touchedTagIds,
+                        preparedItems = preparedItems,
+                        errors = errors,
+                    )
+                }
+                "ADD_AI_RULE", "ADD_RULE", "CREATE_AI_RULE", "CREATE_RULE", "SAVE_AI_RULE", "SAVE_RULE" -> {
+                    prepareAddAiRuleOp(
+                        idx = idx,
+                        itemId = itemId,
+                        obj = obj,
+                        existingRulesCount = existingRules.size,
+                        existingRuleNormalized = existingRules.mapTo(mutableSetOf()) {
+                            AiCustomRulesConfig.normalizeForDuplicateCheck(it.content)
+                        },
+                        pendingRuleNormalized = pendingRuleNormalized,
                         preparedItems = preparedItems,
                         errors = errors,
                     )
@@ -1592,6 +1617,56 @@ class LedgerToolExecutor(
                     tagId = target.id,
                     tagName = target.name,
                     affectedTransactionCount = affectedCount,
+                ),
+            ),
+        )
+    }
+
+    private fun prepareAddAiRuleOp(
+        idx: Int,
+        itemId: String,
+        obj: JsonObject,
+        existingRulesCount: Int,
+        existingRuleNormalized: Set<String>,
+        pendingRuleNormalized: MutableSet<String>,
+        preparedItems: MutableList<PreparedMutationItem>,
+        errors: MutableList<String>,
+    ) {
+        if (encryptedSettingsStore == null) {
+            errors.add("第 ${idx + 1} 项无法保存 AI 规则：当前环境未接入规则存储")
+            return
+        }
+        val rawContent = readString(obj, "rule_content")
+            ?: readString(obj, "content")
+            ?: readString(obj, "rule")
+            ?: readString(obj, "text")
+            ?: readString(obj, "memory")
+            ?: ""
+        val clean = AiCustomRulesConfig.sanitizeContent(rawContent)
+        if (clean.isEmpty()) {
+            errors.add("第 ${idx + 1} 项缺少有效规则内容 rule_content")
+            return
+        }
+        val dupKey = AiCustomRulesConfig.normalizeForDuplicateCheck(clean)
+        if (dupKey in existingRuleNormalized || dupKey in pendingRuleNormalized) {
+            errors.add("第 ${idx + 1} 项规则已存在：「$clean」")
+            return
+        }
+        if (existingRulesCount + pendingRuleNormalized.size >= AiCustomRulesConfig.MAX_RULES) {
+            errors.add("第 ${idx + 1} 项超出上限：最多支持 ${AiCustomRulesConfig.MAX_RULES} 条持久化 AI 规则")
+            return
+        }
+        pendingRuleNormalized.add(dupKey)
+        preparedItems.add(
+            PreparedMutationItem(
+                itemId = itemId,
+                kind = ProposalOperationKind.ADD_AI_RULE,
+                title = "持久化 AI 规则",
+                beforeSummary = "未配置该条规则",
+                afterSummary = "全局生效：「$clean」",
+                action = PreparedMutationAction.AddAiRule(
+                    ruleId = UUID.randomUUID().toString(),
+                    content = clean,
                 ),
             ),
         )

@@ -1,7 +1,9 @@
 package com.finspark.app.ai.parser
 
+import com.finspark.app.ai.AiCustomRulePromptFormatter
 import com.finspark.app.ai.client.AiChatMessage
 import com.finspark.app.ai.client.AiContentPart
+import com.finspark.app.data.local.prefs.AiCustomRule
 import com.finspark.app.domain.calculator.AmountExpressionEvaluator
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
@@ -61,6 +63,7 @@ class AiRecordParser {
         activeIncomeCategories: List<Category>,
         today: LocalDate,
         existingTags: List<Tag> = emptyList(),
+        customRules: List<AiCustomRule> = emptyList(),
     ): List<AiChatMessage> {
         val systemPrompt = buildSystemPrompt(
             activeExpenseCategories = activeExpenseCategories,
@@ -68,6 +71,7 @@ class AiRecordParser {
             existingTags = existingTags,
             today = today,
             isImageMode = false,
+            customRules = customRules,
         )
         return listOf(
             AiChatMessage(role = "system", content = systemPrompt),
@@ -82,6 +86,7 @@ class AiRecordParser {
         activeIncomeCategories: List<Category>,
         today: LocalDate,
         existingTags: List<Tag> = emptyList(),
+        customRules: List<AiCustomRule> = emptyList(),
     ): List<AiChatMessage> {
         val systemPrompt = buildSystemPrompt(
             activeExpenseCategories = activeExpenseCategories,
@@ -89,6 +94,7 @@ class AiRecordParser {
             existingTags = existingTags,
             today = today,
             isImageMode = true,
+            customRules = customRules,
         )
         val userPrompt = buildString {
             append("请识别这张消费/收支截图中的记账条目，并严格按 JSON 格式返回。")
@@ -293,12 +299,24 @@ class AiRecordParser {
         existingTags: List<Tag>,
         today: LocalDate,
         isImageMode: Boolean,
+        customRules: List<AiCustomRule> = emptyList(),
     ): String {
         val expenseNames = activeExpenseCategories.joinToString("、") { it.name }.ifBlank { "餐饮、交通、购物、其他" }
         val incomeNames = activeIncomeCategories.joinToString("、") { it.name }.ifBlank { "工资、奖金、理财、其他" }
         val existingTagLine = if (existingTags.isNotEmpty()) {
             val tagNames = existingTags.take(MAX_PROMPT_TAGS).joinToString("、") { it.name }
             "\n用户当前已有标签：[$tagNames]"
+        } else {
+            ""
+        }
+        val customRulesFormatted = AiCustomRulePromptFormatter.formatForRecordParser(customRules)
+        val customRulesBlock = if (customRulesFormatted.isNotEmpty()) {
+            "\n\n$customRulesFormatted"
+        } else {
+            ""
+        }
+        val customRuleInstruction = if (customRulesFormatted.isNotEmpty()) {
+            "\n5. 若存在「用户持久化记账规则」，在备注（note）、分类（categoryName）、标签（tags）等方面优先遵循这些用户习惯。"
         } else {
             ""
         }
@@ -311,7 +329,7 @@ class AiRecordParser {
 你是一个精准的中文记账解析助手。$modeInstruction
 当前本地日期：$today（币种统一为人民币元）。
 用户当前启用支出分类：[$expenseNames]
-用户当前启用收入分类：[$incomeNames]$existingTagLine
+用户当前启用收入分类：[$incomeNames]$existingTagLine$customRulesBlock
 
 请严格只返回一个 JSON 对象，不要输出任何额外解释文字或 Markdown 围栏，结构如下：
 {
@@ -333,7 +351,7 @@ class AiRecordParser {
 1. 若输入包含多笔收支，全部放入 items 数组；无有效收支时返回 {"items":[]}。
 2. 金额必须为不含货币符号的正数字符串（如 "48.00"），绝不编造金额。
 3. 分类必须优先匹配上述启用分类；仅在明显缺失该大类时，categoryName 填最接近的现有分类（如「其他」），并在 suggestedNewCategory 给出建议。
-4. 标签优先复用用户已有标签，尽量克制（最多 1-2 个），避免无意义地新造标签；不需要时返回空数组 []。
+4. 标签优先复用用户已有标签，尽量克制（最多 1-2 个），避免无意义地新造标签；不需要时返回空数组 []。$customRuleInstruction
         """.trimIndent()
     }
 

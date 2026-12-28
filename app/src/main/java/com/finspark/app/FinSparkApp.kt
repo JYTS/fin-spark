@@ -162,6 +162,7 @@ class DefaultAppContainer(
             database = database,
             clock = clock,
             onLedgerChanged = onLedgerChanged,
+            encryptedSettingsStore = encryptedSettingsStore,
         )
     }
 
@@ -171,6 +172,7 @@ class DefaultAppContainer(
             spendingPatternAnalyzer = spendingPatternAnalyzer,
             clock = clock,
             zoneId = zoneId,
+            encryptedSettingsStore = encryptedSettingsStore,
         )
     }
 
