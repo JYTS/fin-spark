@@ -187,6 +187,7 @@ data class AiCustomRulesConfig(
                 .replace(MULTI_SPACE_REGEX, " ")
                 .trim()
                 .take(MAX_RULE_LENGTH)
+                .trimEnd()
 
         fun normalizeForDuplicateCheck(raw: String): String =
             sanitizeContent(raw).lowercase()
@@ -199,6 +200,16 @@ sealed interface AiRuleMutationResult {
     data class AlreadyExists(val existing: AiCustomRule) : AiRuleMutationResult
     data class LimitReached(val maxRules: Int) : AiRuleMutationResult
     data object NotFound : AiRuleMutationResult
+}
+
+sealed interface AiRulesBatchAddResult {
+    data class Success(val addedRules: List<AiCustomRule>) : AiRulesBatchAddResult
+    data class Failure(val message: String) : AiRulesBatchAddResult
+}
+
+sealed interface AiRulesBatchDeleteResult {
+    data class Success(val deletedRules: List<AiCustomRule>) : AiRulesBatchDeleteResult
+    data class Conflict(val message: String) : AiRulesBatchDeleteResult
 }
 
 @Serializable
@@ -687,10 +698,123 @@ class EncryptedSettingsStore(
         return deleted
     }
 
+    /**
+     * Atomically validates and appends multiple AI custom rules inside a single DataStore edit.
+     */
+    suspend fun addAiCustomRulesBatch(
+        entries: List<AiCustomRule>,
+    ): AiRulesBatchAddResult {
+        if (entries.isEmpty()) return AiRulesBatchAddResult.Success(emptyList())
+        var outcome: AiRulesBatchAddResult = AiRulesBatchAddResult.Failure("规则写入失败")
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val seenIds = current.mapTo(mutableSetOf()) { it.id }
+            val seenDupKeys = current.mapTo(mutableSetOf()) {
+                AiCustomRulesConfig.normalizeForDuplicateCheck(it.content)
+            }
+            val toAdd = mutableListOf<AiCustomRule>()
+            for (entry in entries) {
+                val clean = AiCustomRulesConfig.sanitizeContent(entry.content)
+                if (clean.isEmpty()) {
+                    outcome = AiRulesBatchAddResult.Failure("规则内容不能为空")
+                    return@edit
+                }
+                val dupKey = AiCustomRulesConfig.normalizeForDuplicateCheck(clean)
+                if (!seenDupKeys.add(dupKey)) {
+                    outcome = AiRulesBatchAddResult.Failure("规则「$clean」已存在")
+                    return@edit
+                }
+                val id = entry.id.trim().takeIf { it.isNotEmpty() && seenIds.add(it) }
+                    ?: UUID.randomUUID().toString().also { seenIds.add(it) }
+                toAdd.add(entry.copy(id = id, content = clean))
+            }
+            if (current.size + toAdd.size > AiCustomRulesConfig.MAX_RULES) {
+                outcome = AiRulesBatchAddResult.Failure("最多支持 ${AiCustomRulesConfig.MAX_RULES} 条持久化 AI 规则")
+                return@edit
+            }
+            val updated = AiCustomRulesConfig(rules = current + toAdd).normalized()
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(updated)
+            outcome = AiRulesBatchAddResult.Success(toAdd)
+        }
+        return outcome
+    }
+
+    /**
+     * Best-effort compensation helper: removes the specified rule IDs inside a single DataStore edit.
+     */
+    suspend fun deleteAiCustomRulesBatch(ruleIds: Collection<String>) {
+        if (ruleIds.isEmpty()) return
+        val targetSet = ruleIds.toSet()
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val remaining = current.filterNot { it.id in targetSet }
+            if (remaining.size != current.size) {
+                prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(AiCustomRulesConfig(rules = remaining))
+            }
+        }
+    }
+
+    /**
+     * Atomically verifies every expected `(ruleId -> content)` matches current state and deletes
+     * them inside a single DataStore edit, eliminating TOCTOU races during undo.
+     */
+    suspend fun deleteAiCustomRulesIfUnchanged(
+        expectedContentById: Map<String, String>,
+    ): AiRulesBatchDeleteResult {
+        if (expectedContentById.isEmpty()) return AiRulesBatchDeleteResult.Success(emptyList())
+        var outcome: AiRulesBatchDeleteResult = AiRulesBatchDeleteResult.Conflict("撤销校验失败")
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val currentById = current.associateBy { it.id }
+            val deleted = mutableListOf<AiCustomRule>()
+            for ((ruleId, expectedContent) in expectedContentById) {
+                val found = currentById[ruleId]
+                if (found == null) {
+                    outcome = AiRulesBatchDeleteResult.Conflict("持久化 AI 规则「$expectedContent」已被手动删除")
+                    return@edit
+                }
+                if (found.content != expectedContent) {
+                    outcome = AiRulesBatchDeleteResult.Conflict("持久化 AI 规则「$expectedContent」已被手动修改，为避免覆盖已中止撤销")
+                    return@edit
+                }
+                deleted.add(found)
+            }
+            val deleteIds = expectedContentById.keys
+            val remaining = current.filterNot { it.id in deleteIds }
+            prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(AiCustomRulesConfig(rules = remaining))
+            outcome = AiRulesBatchDeleteResult.Success(deleted)
+        }
+        return outcome
+    }
+
+    /**
+     * Restores previously deleted rules in a single DataStore edit (compensation if DB undo fails).
+     */
+    suspend fun restoreAiCustomRulesBatch(rulesToRestore: List<AiCustomRule>) {
+        if (rulesToRestore.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = decodeAiCustomRules(prefs).rules
+            val existingIds = current.mapTo(mutableSetOf()) { it.id }
+            val existingDup = current.mapTo(mutableSetOf()) {
+                AiCustomRulesConfig.normalizeForDuplicateCheck(it.content)
+            }
+            val toAdd = rulesToRestore.filter {
+                it.id !in existingIds &&
+                    AiCustomRulesConfig.normalizeForDuplicateCheck(it.content) !in existingDup
+            }
+            if (toAdd.isNotEmpty()) {
+                val merged = AiCustomRulesConfig(rules = current + toAdd).normalized()
+                prefs[KEY_AI_CUSTOM_RULES] = json.encodeToString(merged)
+            }
+        }
+    }
+
     private fun decodeAiCustomRules(prefs: Preferences): AiCustomRulesConfig {
         val raw = prefs[KEY_AI_CUSTOM_RULES] ?: return AiCustomRulesConfig()
         return try {
             json.decodeFromString<AiCustomRulesConfig>(raw).normalized()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             AiCustomRulesConfig()
         }

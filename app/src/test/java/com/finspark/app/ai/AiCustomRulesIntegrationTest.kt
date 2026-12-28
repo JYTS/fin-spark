@@ -186,4 +186,94 @@ class AiCustomRulesIntegrationTest {
         assertTrue(system.contains("分析时重点关注餐饮和咖啡支出"))
         assertFalse(system.contains("不要出现的禁用规则"))
     }
+
+    @Test
+    fun mixedBatch_executesUndoesAndCompensatesRulesOnDbConflict() = runTest {
+        val dsFile = File(tempFolder.root, "ai_rule_mixed.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val store = EncryptedSettingsStore(dataStore, InMemoryTinkCryptoProvider())
+
+        val executor = LedgerToolExecutor(
+            database = database,
+            spendingPatternAnalyzer = SpendingPatternAnalyzer(),
+            clock = fixedClock,
+            zoneId = zone,
+            encryptedSettingsStore = store,
+        )
+        val engine = AiMutationEngine(
+            database = database,
+            clock = fixedClock,
+            encryptedSettingsStore = store,
+        )
+
+        val out = executor.executeToolCall(
+            AiToolCall(
+                id = "call_mixed",
+                name = LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                argumentsJson = """
+                    {
+                      "summary": "新建标签并添加规则",
+                      "operations": [
+                        { "op": "CREATE_TAG", "tag_name": "工作日午饭" },
+                        { "op": "ADD_AI_RULE", "rule_content": "午饭支出自动打 #工作日午饭 标签" }
+                      ]
+                    }
+                """.trimIndent(),
+            ),
+        )
+        val proposal = out.preparedProposal!!
+        assertEquals(2, proposal.items.size)
+
+        val exec = engine.executeProposal(proposal, proposal.items.map { it.itemId }.toSet())
+        assertTrue(exec is MutationExecutionResult.Success)
+        assertNotNull(database.tagDao().getByName("工作日午饭"))
+        assertEquals(1, store.getAiCustomRules().rules.size)
+
+        // Full undo removes both DB tag and DataStore rule
+        val undoRes = engine.undoExecution((exec as MutationExecutionResult.Success).undoSnapshot)
+        assertTrue(undoRes is UndoExecutionResult.Success)
+        assertNull(database.tagDao().getByName("工作日午饭"))
+        assertTrue(store.getAiCustomRules().rules.isEmpty())
+
+        // Re-execute, then mutate DB tag externally -> mixed undo must conflict AND restore the rule
+        val exec2 = engine.executeProposal(proposal, proposal.items.map { it.itemId }.toSet()) as MutationExecutionResult.Success
+        val createdTag = database.tagDao().getByName("工作日午饭")!!
+        database.tagDao().updateName(createdTag.id, "已改名标签")
+
+        val conflictUndo = engine.undoExecution(exec2.undoSnapshot)
+        assertTrue(conflictUndo is UndoExecutionResult.Conflict)
+        assertEquals(1, store.getAiCustomRules().rules.size)
+        assertEquals("午饭支出自动打 #工作日午饭 标签", store.getAiCustomRules().rules.first().content)
+
+        // Execute failure on DB duplicate tag compensates DataStore rule so no orphaned rule remains
+        val dupProposal = executor.executeToolCall(
+            AiToolCall(
+                id = "call_fail",
+                name = LedgerToolExecutor.TOOL_PROPOSE_LEDGER_CHANGES,
+                argumentsJson = """
+                    {
+                      "summary": "测试回滚补偿",
+                      "operations": [
+                        { "op": "CREATE_TAG", "tag_name": "回滚测试标签" },
+                        { "op": "ADD_AI_RULE", "rule_content": "应该被回滚的规则" }
+                      ]
+                    }
+                """.trimIndent(),
+            ),
+        ).preparedProposal!!
+        // Pre-insert conflicting tag right before executeProposal
+        database.tagDao().insert(com.finspark.app.data.local.db.TagEntity(name = "回滚测试标签"))
+        val failExec = engine.executeProposal(dupProposal, dupProposal.items.map { it.itemId }.toSet())
+        assertTrue(failExec is MutationExecutionResult.Failure)
+        assertEquals(1, store.getAiCustomRules().rules.size)
+        assertFalse(store.getAiCustomRules().rules.any { it.content == "应该被回滚的规则" })
+    }
+
+    @Test
+    fun sanitizeContent_trimsTrailingSpaceAfterMaxLengthCut() {
+        val raw = "a".repeat(AiCustomRulesConfig.MAX_RULE_LENGTH - 1) + "   overflow"
+        val sanitized = AiCustomRulesConfig.sanitizeContent(raw)
+        assertEquals(AiCustomRulesConfig.MAX_RULE_LENGTH - 1, sanitized.length)
+        assertFalse(sanitized.endsWith(" "))
+    }
 }

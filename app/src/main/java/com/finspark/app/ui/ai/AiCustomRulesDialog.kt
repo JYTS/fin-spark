@@ -78,6 +78,7 @@ fun AiCustomRulesDialog(
     var draftInput by remember { mutableStateOf("") }
     var editingRuleId by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -229,9 +230,12 @@ fun AiCustomRulesDialog(
                         }
                         Button(
                             onClick = {
+                                if (isSaving) return@Button
+                                isSaving = true
                                 val targetId = editingRuleId
                                 if (targetId != null) {
                                     onUpdateRule(targetId, draftInput) { err ->
+                                        isSaving = false
                                         if (err == null) {
                                             editingRuleId = null
                                             draftInput = ""
@@ -242,6 +246,7 @@ fun AiCustomRulesDialog(
                                     }
                                 } else {
                                     onAddRule(draftInput) { err ->
+                                        isSaving = false
                                         if (err == null) {
                                             draftInput = ""
                                             errorText = null
@@ -251,7 +256,7 @@ fun AiCustomRulesDialog(
                                     }
                                 }
                             },
-                            enabled = draftInput.isNotBlank(),
+                            enabled = draftInput.isNotBlank() && !isSaving,
                             shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
                         ) {
                             Text(if (editingRuleId != null) "保存修改" else "添加规则")
@@ -282,6 +287,7 @@ fun AiCustomRulesDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {

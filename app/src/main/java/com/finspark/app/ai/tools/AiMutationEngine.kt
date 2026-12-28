@@ -7,12 +7,14 @@ import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.TagEntity
 import com.finspark.app.data.local.db.TransactionEntity
 import com.finspark.app.data.local.db.TransactionTagEntity
-import com.finspark.app.data.local.prefs.AiCustomRulesConfig
-import com.finspark.app.data.local.prefs.AiRuleMutationResult
+import com.finspark.app.data.local.prefs.AiCustomRule
+import com.finspark.app.data.local.prefs.AiRulesBatchAddResult
+import com.finspark.app.data.local.prefs.AiRulesBatchDeleteResult
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.domain.calculator.AmountExpressionEvaluator
 import com.finspark.app.domain.model.TransactionSource
 import java.time.Clock
+import kotlinx.coroutines.CancellationException
 
 private class MutationRollbackException(val userMessage: String) : RuntimeException(userMessage)
 private class UndoConflictException(val userMessage: String) : RuntimeException(userMessage)
@@ -65,30 +67,34 @@ class AiMutationEngine(
             (item.action as? PreparedMutationAction.AddAiRule)?.let { item to it }
         }
 
-        if (ruleItems.isNotEmpty()) {
-            val store = encryptedSettingsStore
-                ?: return MutationExecutionResult.Failure("当前环境未接入持久化规则存储，无法保存 AI 规则")
-            val existingRules = store.getAiCustomRules().rules
-            val seenDupKeys = existingRules.mapTo(mutableSetOf()) {
-                AiCustomRulesConfig.normalizeForDuplicateCheck(it.content)
-            }
-            for ((_, ruleAction) in ruleItems) {
-                val clean = AiCustomRulesConfig.sanitizeContent(ruleAction.content)
-                if (clean.isEmpty()) {
-                    return MutationExecutionResult.Failure("规则内容不能为空（整批未执行）")
-                }
-                val dupKey = AiCustomRulesConfig.normalizeForDuplicateCheck(clean)
-                if (!seenDupKeys.add(dupKey)) {
-                    return MutationExecutionResult.Failure("规则「$clean」已存在（整批未执行）")
-                }
-            }
-            if (existingRules.size + ruleItems.size > AiCustomRulesConfig.MAX_RULES) {
-                return MutationExecutionResult.Failure("最多支持 ${AiCustomRulesConfig.MAX_RULES} 条持久化 AI 规则（整批未执行）")
-            }
+        if (ruleItems.isNotEmpty() && encryptedSettingsStore == null) {
+            return MutationExecutionResult.Failure("当前环境未接入持久化规则存储，无法保存 AI 规则")
         }
 
+        val now = clock.millis()
+        val addedRules: List<AiCustomRule> = if (ruleItems.isNotEmpty()) {
+            val store = encryptedSettingsStore!!
+            val entries = ruleItems.map { (_, ruleAction) ->
+                AiCustomRule(
+                    id = ruleAction.ruleId,
+                    content = ruleAction.content,
+                    enabled = true,
+                    createdAtEpochMillis = now,
+                )
+            }
+            when (val batchRes = store.addAiCustomRulesBatch(entries)) {
+                is AiRulesBatchAddResult.Success -> batchRes.addedRules
+                is AiRulesBatchAddResult.Failure -> {
+                    return MutationExecutionResult.Failure("${batchRes.message}（整批未执行）")
+                }
+            }
+        } else {
+            emptyList()
+        }
+
+        val addedRuleIds = addedRules.map { it.id }
+
         return try {
-            val now = clock.millis()
             val undoList = mutableListOf<UndoAction>()
 
             if (dbItems.isNotEmpty()) {
@@ -111,43 +117,13 @@ class AiMutationEngine(
                 undoList.addAll(dbReverseActions)
             }
 
-            if (ruleItems.isNotEmpty()) {
-                val store = encryptedSettingsStore!!
-                val addedRuleIds = mutableListOf<String>()
-                for ((_, ruleAction) in ruleItems) {
-                    val res = store.addAiCustomRule(
-                        rawContent = ruleAction.content,
-                        createdAtEpochMillis = now,
-                        explicitId = ruleAction.ruleId,
-                        enabled = true,
-                    )
-                    when (res) {
-                        is AiRuleMutationResult.Success -> {
-                            addedRuleIds.add(res.rule.id)
-                            undoList.add(
-                                UndoAction.DeleteCreatedAiRule(
-                                    ruleId = res.rule.id,
-                                    expectedContent = res.rule.content,
-                                ),
-                            )
-                        }
-                        else -> {
-                            addedRuleIds.forEach { store.deleteAiCustomRule(it) }
-                            // Best-effort revert DB changes if rule save failed unexpectedly
-                            val dbReverses = undoList.filterNot { it is UndoAction.DeleteCreatedAiRule }
-                            if (dbReverses.isNotEmpty()) {
-                                runCatching {
-                                    database.withTransaction {
-                                        for (reverse in dbReverses.asReversed()) {
-                                            applySingleUndo(reverse)
-                                        }
-                                    }
-                                }
-                            }
-                            return MutationExecutionResult.Failure("保存持久化 AI 规则失败（整批已安全回滚）")
-                        }
-                    }
-                }
+            addedRules.forEach { rule ->
+                undoList.add(
+                    UndoAction.DeleteCreatedAiRule(
+                        ruleId = rule.id,
+                        expectedContent = rule.content,
+                    ),
+                )
             }
 
             if (dbItems.isNotEmpty()) {
@@ -165,11 +141,30 @@ class AiMutationEngine(
                 ),
                 summaryText = summaryText,
             )
+        } catch (e: CancellationException) {
+            if (addedRuleIds.isNotEmpty()) {
+                runCatching { encryptedSettingsStore?.deleteAiCustomRulesBatch(addedRuleIds) }
+            }
+            throw e
         } catch (rollback: MutationRollbackException) {
-            MutationExecutionResult.Failure("${rollback.userMessage}（整批已安全回滚）")
+            val compensationOk = compensateAddedRules(addedRuleIds)
+            val suffix = if (compensationOk) "（整批已安全回滚）" else "（账本已回滚，但 AI 规则回滚失败，请到规则列表检查）"
+            MutationExecutionResult.Failure("${rollback.userMessage}$suffix")
         } catch (_: SQLiteConstraintException) {
-            MutationExecutionResult.Failure("数据约束冲突，可能与其他手动修改产生冲突（整批已安全回滚）")
+            val compensationOk = compensateAddedRules(addedRuleIds)
+            val suffix = if (compensationOk) "（整批已安全回滚）" else "（账本已回滚，但 AI 规则回滚失败，请到规则列表检查）"
+            MutationExecutionResult.Failure("数据约束冲突，可能与其他手动修改产生冲突$suffix")
+        } catch (_: Throwable) {
+            val compensationOk = compensateAddedRules(addedRuleIds)
+            val suffix = if (compensationOk) "（整批已安全回滚）" else "（账本已回滚，但 AI 规则回滚失败，请到规则列表检查）"
+            MutationExecutionResult.Failure("执行变更时发生异常$suffix")
         }
+    }
+
+    private suspend fun compensateAddedRules(addedRuleIds: List<String>): Boolean {
+        if (addedRuleIds.isEmpty()) return true
+        val store = encryptedSettingsStore ?: return false
+        return runCatching { store.deleteAiCustomRulesBatch(addedRuleIds) }.isSuccess
     }
 
     suspend fun undoExecution(snapshot: UndoSnapshot): UndoExecutionResult {
@@ -180,17 +175,22 @@ class AiMutationEngine(
         val dbReverses = snapshot.reverseActions.filterNot { it is UndoAction.DeleteCreatedAiRule }
         val ruleReverses = snapshot.reverseActions.filterIsInstance<UndoAction.DeleteCreatedAiRule>()
 
-        if (ruleReverses.isNotEmpty()) {
-            val store = encryptedSettingsStore
-                ?: return UndoExecutionResult.Conflict("当前环境未接入持久化规则存储，无法撤销 AI 规则")
-            val currentRules = store.getAiCustomRules().rules
-            for (reverse in ruleReverses) {
-                val found = currentRules.firstOrNull { it.id == reverse.ruleId }
-                    ?: return UndoExecutionResult.Conflict("持久化 AI 规则「${reverse.expectedContent}」已被手动删除")
-                if (found.content != reverse.expectedContent) {
-                    return UndoExecutionResult.Conflict("持久化 AI 规则「${reverse.expectedContent}」已被手动修改，为避免覆盖已中止撤销")
+        if (ruleReverses.isNotEmpty() && encryptedSettingsStore == null) {
+            return UndoExecutionResult.Conflict("当前环境未接入持久化规则存储，无法撤销 AI 规则")
+        }
+
+        // Atomically verify & delete rules inside a single DataStore edit first (no TOCTOU).
+        // If Room undo fails afterwards, compensate by restoring the deleted rules.
+        val deletedRules: List<AiCustomRule> = if (ruleReverses.isNotEmpty()) {
+            val expectedMap = ruleReverses.associate { it.ruleId to it.expectedContent }
+            when (val res = encryptedSettingsStore!!.deleteAiCustomRulesIfUnchanged(expectedMap)) {
+                is AiRulesBatchDeleteResult.Success -> res.deletedRules
+                is AiRulesBatchDeleteResult.Conflict -> {
+                    return UndoExecutionResult.Conflict("${res.message}（未改动任何数据）")
                 }
             }
+        } else {
+            emptyList()
         }
 
         return try {
@@ -201,12 +201,6 @@ class AiMutationEngine(
                     }
                 }
             }
-            if (ruleReverses.isNotEmpty()) {
-                val store = encryptedSettingsStore!!
-                for (reverse in ruleReverses.asReversed()) {
-                    store.deleteAiCustomRule(reverse.ruleId)
-                }
-            }
             if (dbReverses.isNotEmpty()) {
                 onLedgerChanged()
             }
@@ -214,11 +208,26 @@ class AiMutationEngine(
                 revertedCount = snapshot.appliedCount,
                 summaryText = "已撤销先前批准的 ${snapshot.appliedCount} 项变更（${snapshot.summary}）",
             )
+        } catch (e: CancellationException) {
+            if (deletedRules.isNotEmpty()) {
+                runCatching { encryptedSettingsStore?.restoreAiCustomRulesBatch(deletedRules) }
+            }
+            throw e
         } catch (conflict: UndoConflictException) {
-            UndoExecutionResult.Conflict("${conflict.userMessage}（未改动任何数据）")
+            val restored = restoreDeletedRules(deletedRules)
+            val suffix = if (restored) "（未改动任何数据）" else "（账本未改动，但 AI 规则恢复失败，请到规则列表检查）"
+            UndoExecutionResult.Conflict("${conflict.userMessage}$suffix")
         } catch (_: SQLiteConstraintException) {
-            UndoExecutionResult.Conflict("撤销时检测到关联数据冲突（可能已被手动修改），已中止撤销")
+            val restored = restoreDeletedRules(deletedRules)
+            val suffix = if (restored) "（已中止撤销）" else "（账本未改动，但 AI 规则恢复失败，请到规则列表检查）"
+            UndoExecutionResult.Conflict("撤销时检测到关联数据冲突（可能已被手动修改）$suffix")
         }
+    }
+
+    private suspend fun restoreDeletedRules(rules: List<AiCustomRule>): Boolean {
+        if (rules.isEmpty()) return true
+        val store = encryptedSettingsStore ?: return false
+        return runCatching { store.restoreAiCustomRulesBatch(rules) }.isSuccess
     }
 
     private suspend fun applySingleAction(
