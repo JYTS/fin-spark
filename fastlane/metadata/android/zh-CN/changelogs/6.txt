@@ -1,0 +1,5 @@
+F-Droid / IzzyOnDroid 分发适配与深度审计修复：
+• 构建配置禁用 APK / AAB 闭源依赖签名块（dependenciesInfo），补齐 Fastlane 中英元数据与图标
+• 开源协议切换为 GNU GPLv3
+• 加固 WebDAV 读写与取消、CSV 公式转义及 Keystore 瞬态异常处理
+• 修复通知捕获竞态、周期固定标记保留及 AI HTTP 边界与 ViewModel 竞态，移除未使用的 Vico 依赖

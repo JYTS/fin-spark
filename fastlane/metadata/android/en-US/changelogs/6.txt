@@ -1,0 +1,6 @@
+F-Droid & IzzyOnDroid readiness and audit fixes:
+• Disabled Play dependency metadata block (dependenciesInfo) in APKs
+• Added Fastlane metadata (en-US & zh-CN), 512×512 icon, and screenshots
+• Switched license to GNU GPLv3
+• Hardened WebDAV, CSV formula escaping, and Keystore error handling
+• Fixed notification capture races, periodic-fixed preservation, AI HTTP/ViewModel bounds, and removed unused Vico dependency
