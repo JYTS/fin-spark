@@ -941,7 +941,13 @@ class OpenAiCompatibleClient internal constructor(
                 }
                 out.write(buffer, 0, read)
             }
-            return out.toString(StandardCharsets.UTF_8.name())
+            val charset = body.contentType()?.charset(StandardCharsets.UTF_8) ?: StandardCharsets.UTF_8
+            val decoded = out.toString(charset.name())
+            return if (charset == StandardCharsets.UTF_8 && decoded.startsWith('\uFEFF')) {
+                decoded.substring(1)
+            } else {
+                decoded
+            }
         }
     }
 }

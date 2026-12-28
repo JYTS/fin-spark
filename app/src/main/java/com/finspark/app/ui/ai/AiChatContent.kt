@@ -206,6 +206,9 @@ fun AiChatContent(
                         text = "最近一次批量变更可撤销",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = 8.dp),
                     )
                     TextButton(
                         enabled = !uiState.isSending && !uiState.isMutating,
