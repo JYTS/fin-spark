@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 2 — **`v0.3.0` 已发布（含方案 A 视觉、周期固定/统计 v3、12 色配色、Setup & Guide 与 AI 提案卡修复）**
-- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1` 及 **`v0.3.0`** 开源发布（https://github.com/JYTS/fin-spark）。现已合并 PR #1（`61084ee`）与 PR #2（`80c49cc`），完成周期固定分层（Room v3）、统计页 v3、12 色分类配色、AI 周期固定适配与提案审批卡可靠性修复，并补齐 MIT `LICENSE` 与新版 `README.md`。
-- **当前分支**：`main`（已真机验收并推送 `origin/main` 与 tag `v0.3.0`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **159/159**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过；含统计默认「仅日常」与全局 AI 持久化规则改动，待真机/实网核验）
+- **当前阶段**：Phase 2 — **`v0.3.1` 已发布（统计默认「仅日常」+ 全局 AI 持久化规则与记忆）**
+- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1`、`v0.3.0` 及 **`v0.3.1`** 开源发布（https://github.com/JYTS/fin-spark）。现已合入统计页默认「仅日常」口径、全局 AI 持久化规则与记忆（支持 AI 对话 `ADD_AI_RULE` 审批卡新增与撤销），并同步更新 `README.md` 与 `SetupGuideHubScreen`。
+- **当前分支**：`main`（已真机无损覆盖安装并推送 `origin/main` 与 tag `v0.3.1`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **161/161**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 v2 签名包 **3.37 MB** 真机 `659e2218` 无损覆盖安装 `versionName=0.3.1` / `versionCode=5` **0 crash**）
 
 ---
 
@@ -31,6 +31,7 @@
 | **周期固定 + 统计 v3 + 12 色分类** | Room v2→v3（`isPeriodicFixed` / `isPeriodicFixedDefault`，内置 `居住`/`工资`）+ 备份/CSV 兼容 + 首页默认折叠固定卡 + Hero 彩环含固定/热力图不含固定 + 统计页 v3（顶栏固定 `支出\|收入\|结余` + 下拉口径 `全部/仅日常/仅固定`）+ 记账胶囊联动 + 12 色 Vivid-Soft 配色与分类配色选择器（新增 `software`/`subscription` 图标） | 已完成并已推 `main` | `dfd8cbe` + `5539340`：`testDebugUnitTest` (**136/136**，含 `v1→v2→v3` 迁移链与防撞色测试)、`lintDebug` (0 errors)、R8 Release 真机 `659e2218` 无损覆盖安装验收 **0 crash** |
 | **Setup & Guide（新手向导与配置中心）** | 首次按需分流向导（Step 0 选场景 → 通知快捷与双磁贴 → 自动保活与侧载受限排坑 → AI 双路径分流 [无 Key 引导 DeepSeek + 一键推荐 `ds-flash-low`] → 就绪总览与 4 大隐藏技巧）+ 设置页顶部进度卡 + 空账本引导 + 常驻「配置中心与使用指南」（实时体检清单 + 可展开 FAQ/技巧） | 已合并（PR #2） | `c43c240`..`b85f783` + PR 评审修复：`testDebugUnitTest` (**148/148**)、`lintDebug` (0 errors)、`assembleDebug`、两轮 Review 均 `No findings`、`medium_phone` API 36 模拟器浅/深色 E2E（首次自动弹窗/Step 0–4/空 Key 校验/冷重启防重弹/配置中心与指南）**0 crash** |
 | **v0.3.0** | 整合 PR #1（方案 A 主题 + 双态 Hero）+ 周期固定分层（Room v3）+ 统计页 v3 + 12 色分类配色 + PR #2（Setup & Guide 新手向导与配置中心）+ AI 周期固定口径与提案审批卡全链路修复 + MIT `LICENSE` & 新版 `README.md` | 已发布（GitHub Release `v0.3.0`） | `0599a0f` + release：`testDebugUnitTest` (**154/154**)、`lintDebug` (0 errors)、R8 Release **3.34 MB**（v2 签名）、真机 `659e2218` 无损覆盖安装 + 真实模型提案卡生成/批准/LIFO 撤销还原验收 **0 crash** |
+| **v0.3.1** | 统计分析页「支出」默认口径改为「仅日常」（「收入」保持「全部」，跨 Tab 独立保留）+ 全局 AI 持久化规则与记忆（全链路注入 + 多入口弹窗 + AI 对话 `ADD_AI_RULE` 审批卡与跨存储补偿撤销）+ `README.md` / `SetupGuideHubScreen` 同步 | 已发布（GitHub Release `v0.3.1`） | `34ae4c7` → `f428eaa` → `d421dd1`（两轮独立 Code Review 闭环）：`testDebugUnitTest` (**161/161**)、`lintDebug` (0 errors)、R8 Release **3.37 MB**（v2 签名）、API 36 模拟器 5 图验收 + 真机 `659e2218` 无损覆盖安装 **0 crash** |
 
 ---
 
