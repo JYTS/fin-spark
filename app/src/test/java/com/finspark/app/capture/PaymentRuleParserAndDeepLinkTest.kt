@@ -389,4 +389,39 @@ class PaymentRuleParserAndDeepLinkTest {
         val tooManyDecimals = deepLinkParser.parse(Uri.parse("finspark://record?amount=12.345"))
         assertTrue(tooManyDecimals is DeepLinkParseResult.Invalid)
     }
+
+    @Test
+    fun `parses balance-as-payment-source phrases without accepting balance-only queries`() {
+        val balPay = parser.parse(
+            sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+            title = "支付提醒",
+            content = "余额支付50.00元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(balPay)
+        assertEquals(5000L, balPay!!.amountCents)
+        assertEquals(TransactionType.EXPENSE, balPay.type)
+
+        val availBalSpend = parser.parse(
+            sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+            title = "银行短信",
+            content = "可用余额支出100元",
+            activeExpenseCategories = expenseCategories,
+            activeIncomeCategories = incomeCategories,
+        )
+        assertNotNull(availBalSpend)
+        assertEquals(10000L, availBalSpend!!.amountCents)
+
+        // Counter-example: balance amount alone must NOT be extracted
+        assertNull(
+            parser.parse(
+                sourceGroup = PaymentSourceGroup.BANK_AND_SMS,
+                title = "余额提醒",
+                content = "您的账户余额为500.00元",
+                activeExpenseCategories = expenseCategories,
+                activeIncomeCategories = incomeCategories,
+            ),
+        )
+    }
 }

@@ -544,4 +544,59 @@ class PendingCaptureRepositoryAndMigrationTest {
             db.pendingCaptureDao().getById(bank.entity.id)!!.status,
         )
     }
+
+    @Test
+    fun `confirmCapture and quickReply inherit isPeriodicFixedDefault and reject overflow amount`() = runTest {
+        val fixedRentCategoryId = db.categoryDao().insert(
+            com.finspark.app.data.local.db.CategoryEntity(
+                name = "房租测试",
+                type = TransactionType.EXPENSE.dbValue,
+                iconKey = "housing",
+                colorArgb = 0xFF336699L,
+                sortOrder = 99,
+                isArchived = false,
+                isPeriodicFixedDefault = true,
+            ),
+        )
+
+        val pending = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 250_000L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = fixedRentCategoryId,
+            note = "12月房租",
+            rawTitle = "支付宝",
+            rawContent = "付款¥2500.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        // Amount overflow rejected at repository layer
+        val overflowRes = repository.confirmCapture(
+            captureId = pending.entity.id,
+            amountCentsOverride = com.finspark.app.domain.calculator.AmountExpressionEvaluator.MAX_AMOUNT_CENTS + 1L,
+        )
+        assertTrue(overflowRes is ConfirmCaptureResult.Failed)
+
+        val confirmed = repository.confirmCapture(captureId = pending.entity.id) as ConfirmCaptureResult.Confirmed
+        val tx = db.transactionDao().getEntityById(confirmed.transactionId)!!
+        assertTrue(tx.isPeriodicFixed)
+        assertEquals("支付宝", confirmed.sourceAppLabel)
+        assertEquals(250_000L, confirmed.amountCents)
+        assertEquals("房租测试", confirmed.categoryName)
+
+        val qr = repository.commitOrStageQuickReply(
+            amountCents = 180_000L,
+            type = TransactionType.EXPENSE,
+            categoryId = fixedRentCategoryId,
+            note = "物业费",
+            occurredAt = currentMillis + 5 * 60_000L,
+            source = TransactionSource.MANUAL,
+            parseEngine = PendingCaptureEntity.ENGINE_LOCAL_RULE,
+            rawContent = "物业费1800",
+        ) as QuickReplyCommitResult.Committed
+        val qrTx = db.transactionDao().getEntityById(qr.transactionId)!!
+        assertTrue(qrTx.isPeriodicFixed)
+    }
 }

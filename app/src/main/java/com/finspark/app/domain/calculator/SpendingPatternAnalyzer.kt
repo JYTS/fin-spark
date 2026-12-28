@@ -3,6 +3,8 @@ package com.finspark.app.domain.calculator
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerTransaction
 import com.finspark.app.domain.model.TransactionType
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -93,11 +95,7 @@ class SpendingPatternAnalyzer {
             .filter { it.type == TransactionType.INCOME }
             .sumOf { it.amountCents }
 
-        val expenseMomDeltaPermille = if (prevExpense > 0L) {
-            (((periodExpense - prevExpense) * 1000L) / prevExpense).toInt()
-        } else {
-            null
-        }
+        val expenseMomDeltaPermille = computeDeltaPermilleSafe(periodExpense, prevExpense)
 
         val expenseByCategory = periodTransactions
             .filter { it.type == TransactionType.EXPENSE }
@@ -264,6 +262,22 @@ class SpendingPatternAnalyzer {
         const val SUBSCRIPTION_MIN_INTERVAL_DAYS: Long = 25L
         const val SUBSCRIPTION_MAX_INTERVAL_DAYS: Long = 35L
         const val TOP_EXPENSES_LIMIT: Int = 10
+
+        const val MAX_MOM_DELTA_PERMILLE: Int = 999_999
+
+        /**
+         * Overflow-safe MoM permille delta clamped to [-999_999, 999_999] (matching StatsPeriodCalculator).
+         */
+        internal fun computeDeltaPermilleSafe(currentCents: Long, previousCents: Long): Int? {
+            if (previousCents <= 0L) return null
+            val diff = BigDecimal.valueOf(currentCents).subtract(BigDecimal.valueOf(previousCents))
+            val scaled = diff.multiply(BigDecimal.valueOf(1000L))
+                .divide(BigDecimal.valueOf(previousCents), 0, RoundingMode.HALF_UP)
+            val clamped = scaled
+                .max(BigDecimal.valueOf(-MAX_MOM_DELTA_PERMILLE.toLong()))
+                .min(BigDecimal.valueOf(MAX_MOM_DELTA_PERMILLE.toLong()))
+            return clamped.intValueExact()
+        }
 
         private val TRAILING_NOISE_REGEX = Regex("[\\s\\d#_\\-()（）【】\\[\\].。，,、!！?？:：;；]+$")
 

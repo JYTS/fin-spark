@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.finspark.app.FinSparkApp
@@ -30,9 +32,21 @@ class AutoCaptureKeepAliveService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    override fun onCreate() {
+        super.onCreate()
+        runningInstance = this
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        runningInstance = this
+        if (intent?.action == ACTION_STOP_DETACH) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
         val quickBarEnabled = intent?.getBooleanExtra(EXTRA_QUICK_BAR_ENABLED, false) == true
         val notification = if (quickBarEnabled) {
             val summary = QuickEntrySummary(
@@ -76,6 +90,12 @@ class AutoCaptureKeepAliveService : Service() {
                         app.container.encryptedSettingsStore.getAutoCaptureConfig()
                     }.getOrNull()
                     if (autoConfig == null || !autoConfig.enabled || !autoConfig.enableKeepAliveForegroundService) {
+                        val quickConfig = runCatching {
+                            app.container.encryptedSettingsStore.getQuickEntryConfig()
+                        }.getOrNull()
+                        if (quickConfig?.enableQuickRecordBar == true) {
+                            ServiceCompat.stopForeground(this@AutoCaptureKeepAliveService, ServiceCompat.STOP_FOREGROUND_DETACH)
+                        }
                         stopSelf(startId)
                         runCatching { app.container.persistentBarCoordinator.sync(allowStartFgs = false) }
                     } else {
@@ -88,6 +108,9 @@ class AutoCaptureKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        if (runningInstance === this) {
+            runningInstance = null
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -95,6 +118,10 @@ class AutoCaptureKeepAliveService : Service() {
     companion object {
         const val CHANNEL_ID: String = PersistentBarCoordinator.CHANNEL_KEEP_ALIVE
         const val NOTIFICATION_ID: Int = PersistentBarCoordinator.NOTIFICATION_ID_BAR
+        const val ACTION_STOP_DETACH: String = "com.finspark.app.ACTION_STOP_DETACH"
+
+        @Volatile
+        private var runningInstance: AutoCaptureKeepAliveService? = null
 
         const val EXTRA_QUICK_BAR_ENABLED: String = "com.finspark.app.EXTRA_QUICK_BAR_ENABLED"
         const val EXTRA_TODAY_EXPENSE_CENTS: String = "com.finspark.app.EXTRA_TODAY_EXPENSE_CENTS"
@@ -121,6 +148,33 @@ class AutoCaptureKeepAliveService : Service() {
                 true
             } catch (_: Exception) {
                 false
+            }
+        }
+
+        fun stopAndDetach(context: Context) {
+            val instance = runningInstance
+            if (instance != null) {
+                val detachAction = Runnable {
+                    if (runningInstance === instance) {
+                        runCatching {
+                            ServiceCompat.stopForeground(instance, ServiceCompat.STOP_FOREGROUND_DETACH)
+                        }
+                        instance.stopSelf()
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    detachAction.run()
+                } else {
+                    Handler(Looper.getMainLooper()).post(detachAction)
+                }
+                return
+            }
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, AutoCaptureKeepAliveService::class.java).apply {
+                action = ACTION_STOP_DETACH
+            }
+            runCatching {
+                appContext.startService(intent)
             }
         }
 

@@ -244,4 +244,47 @@ class HomeHeroCalculatorTest {
         assertEquals(0, hero.heatmapLevelByDay[28])
         assertEquals(2, hero.heatmapLevelByDay[5])
     }
+
+    @Test
+    fun fixedExpenseAndAggregatedOther_preserveCustomColorArgb() {
+        val month = YearMonth.of(2026, 12)
+        val rentColor = 0xFF336699L
+        val otherColor = 0xFF112233L
+        val fixedRent = Category(
+            id = 10,
+            name = "房贷",
+            type = TransactionType.EXPENSE,
+            iconKey = "housing",
+            colorArgb = rentColor,
+            sortOrder = 0,
+            isArchived = false,
+            isPeriodicFixedDefault = true,
+        )
+        val existingOther = Category(
+            id = 11,
+            name = "其他",
+            type = TransactionType.EXPENSE,
+            iconKey = "other_expense",
+            colorArgb = otherColor,
+            sortOrder = 1,
+            isArchived = false,
+        )
+        val smallA = expenseCat(12, "饮料", "food").copy(colorArgb = 0xFF445566L)
+        val smallB = expenseCat(13, "文具", "daily").copy(colorArgb = 0xFF778899L)
+
+        val summary = LedgerPeriodCalculator.buildMonthSummary(
+            month,
+            listOf(
+                tx(1, LocalDate.of(2026, 12, 1), TransactionType.EXPENSE, 85_000L, fixedRent).copy(isPeriodicFixed = true),
+                tx(2, LocalDate.of(2026, 12, 5), TransactionType.EXPENSE, 10_000L, existingOther),
+                tx(3, LocalDate.of(2026, 12, 6), TransactionType.EXPENSE, 3_000L, smallA),
+                tx(4, LocalDate.of(2026, 12, 7), TransactionType.EXPENSE, 2_000L, smallB),
+            ),
+            zoneId,
+        )
+        val hero = HomeHeroCalculator.build(summary, today = LocalDate.of(2026, 12, 20))
+        assertEquals(2, hero.topCategorySlices.size)
+        assertEquals(rentColor, hero.topCategorySlices[0].colorArgb)
+        assertEquals(otherColor, hero.topCategorySlices[1].colorArgb)
+    }
 }

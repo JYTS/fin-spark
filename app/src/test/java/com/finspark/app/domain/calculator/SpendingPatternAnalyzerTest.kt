@@ -153,4 +153,20 @@ class SpendingPatternAnalyzerTest {
         assertEquals(12_000L, top10.first().amountCents)
         assertEquals(3_000L, top10.last().amountCents)
     }
+
+    @Test
+    fun expenseMomDeltaPermille_clampsExtremeIncreaseWithoutOverflow() {
+        val prev = listOf(tx(id = 1L, amountCents = 1L, note = "验证", date = LocalDate.of(2026, 11, 1)))
+        val current = listOf(tx(id = 2L, amountCents = 2_500_000L, note = "大额", date = LocalDate.of(2026, 12, 1)))
+
+        val snapshot = analyzer.analyzePeriodInsights(
+            periodTransactions = current,
+            previousPeriodTransactions = prev,
+            subscriptionLookbackTransactions = prev + current,
+            zoneId = zone,
+        )
+        assertEquals(SpendingPatternAnalyzer.MAX_MOM_DELTA_PERMILLE, snapshot.expenseMomDeltaPermille)
+        assertEquals(1000, SpendingPatternAnalyzer.computeDeltaPermilleSafe(200L, 100L))
+        assertEquals(-500, SpendingPatternAnalyzer.computeDeltaPermilleSafe(50L, 100L))
+    }
 }

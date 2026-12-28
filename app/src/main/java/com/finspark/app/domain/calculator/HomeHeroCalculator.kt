@@ -81,6 +81,7 @@ object HomeHeroCalculator {
                         categoryId = tx.category.id,
                         name = tx.category.name,
                         iconKey = tx.category.iconKey,
+                        colorArgb = tx.category.colorArgb,
                     )
                 }
                 acc.amountCents += tx.amountCents
@@ -151,6 +152,7 @@ object HomeHeroCalculator {
                                 iconKey = acc.iconKey,
                                 amountCents = acc.amountCents,
                                 sharePermille = computePermille(acc.amountCents, totalExpense),
+                                colorArgb = acc.colorArgb,
                             )
                         } + HeroCategorySlice(
                             categoryId = existingOther?.categoryId,
@@ -158,6 +160,7 @@ object HomeHeroCalculator {
                             iconKey = "other_expense",
                             amountCents = otherAmount,
                             sharePermille = computePermille(otherAmount, totalExpense),
+                            colorArgb = existingOther?.colorArgb,
                         )
                     }
                 }

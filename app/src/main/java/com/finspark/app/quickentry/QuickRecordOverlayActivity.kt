@@ -132,6 +132,7 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                                 aiRecordViewModel.selectAndAutoParseImage(req.uri)
                             }
                             is OverlayRequest.ScreenshotToken -> {
+                                (applicationContext as? FinSparkApp)?.container?.persistentBarCoordinator?.cancelScreenshotNotice()
                                 val bytes = QuickScreenshotHolder.consume(req.token)
                                 quickRecordViewModel.openForCreate(LocalDate.now())
                                 activeTab = QuickRecordEntryTab.AI_IMAGE

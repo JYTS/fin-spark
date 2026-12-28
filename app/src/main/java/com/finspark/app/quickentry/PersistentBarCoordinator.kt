@@ -28,6 +28,8 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Single coordinator owning `NOTIFICATION_ID = 60_001` across all 4 states:
@@ -44,6 +46,7 @@ class PersistentBarCoordinator(
 ) : QuickEntryFallbackNotifier {
 
     private val appContext: Context = context.applicationContext
+    private val syncMutex = Mutex()
     private val refreshTrigger = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -64,7 +67,7 @@ class PersistentBarCoordinator(
         refreshTrigger.tryEmit(Unit)
     }
 
-    suspend fun sync(allowStartFgs: Boolean) {
+    suspend fun sync(allowStartFgs: Boolean) = syncMutex.withLock {
         val autoConfig = encryptedSettingsStore.getAutoCaptureConfig()
         val quickConfig = encryptedSettingsStore.getQuickEntryConfig()
 
@@ -110,7 +113,7 @@ class PersistentBarCoordinator(
                 }
             }
             !keepAliveOn && quickBarOn -> {
-                AutoCaptureKeepAliveService.stopSafely(appContext)
+                AutoCaptureKeepAliveService.stopAndDetach(appContext)
                 val summary = summaryProvider.loadSummary()
                 postQuickBarNotification(summary, isQuickScreenshotReady(quickConfig.enableQuickScreenshot))
             }
@@ -125,9 +128,9 @@ class PersistentBarCoordinator(
      * Updates `NOTIFICATION_ID = 60_001` in-place WITHOUT calling `startForegroundService()`.
      * Safe from background threads, BroadcastReceivers, and `finally` blocks clearing RemoteInput spinners.
      */
-    suspend fun refreshSummaryIfVisible() {
+    suspend fun refreshSummaryIfVisible() = syncMutex.withLock {
         val quickConfig = encryptedSettingsStore.getQuickEntryConfig()
-        if (!quickConfig.enableQuickRecordBar) return
+        if (!quickConfig.enableQuickRecordBar) return@withLock
         val summary = summaryProvider.loadSummary()
         postQuickBarNotification(summary, isQuickScreenshotReady(quickConfig.enableQuickScreenshot))
     }
@@ -256,6 +259,10 @@ class PersistentBarCoordinator(
             .setContentIntent(pi)
             .build()
         NotificationManagerCompat.from(appContext).notify(QuickEntryConstants.NOTIFICATION_ID_FALLBACK, notification)
+    }
+
+    fun cancelScreenshotNotice() {
+        NotificationManagerCompat.from(appContext).cancel(QuickEntryConstants.NOTIFICATION_ID_FALLBACK)
     }
 
     private fun isQuickScreenshotReady(enabledInConfig: Boolean): Boolean =

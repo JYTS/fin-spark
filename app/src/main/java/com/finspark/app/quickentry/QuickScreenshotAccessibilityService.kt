@@ -1,6 +1,7 @@
 package com.finspark.app.quickentry
 
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
@@ -83,10 +84,22 @@ class QuickScreenshotAccessibilityService : AccessibilityService() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.R) {
+            collapseShadeOnApi30()
         }
         serviceScope.launch {
             delay(SHADE_DISMISS_DELAY_MILLIS)
             takeScreenshotOnApi30(app)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun collapseShadeOnApi30() {
+        // On Android 11 (API 30) BROADCAST_CLOSE_SYSTEM_DIALOGS did not exist yet;
+        // safe to send inside the R-only branch to collapse shade/Control Center before screenshot.
+        runCatching {
+            sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
         }
     }
 
@@ -135,21 +148,20 @@ class QuickScreenshotAccessibilityService : AccessibilityService() {
                         }
 
                         val token = QuickScreenshotHolder.put(jpegBytes)
+                        // Always post a tappable fallback notice because Android 14-16 BAL / OEM ROMs
+                        // may silently abort background startActivity() without throwing an exception.
+                        app.container.persistentBarCoordinator.notifyScreenshotNotice(
+                            title = "已截屏，点击进入 AI 识图",
+                            body = "点击打开半屏确认卡完成记账",
+                            screenshotToken = token,
+                        )
                         val overlayIntent = Intent(this@QuickScreenshotAccessibilityService, QuickRecordOverlayActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                             putExtra(QuickEntryConstants.EXTRA_START_TAB, QuickEntryConstants.TAB_AI_IMAGE)
                             putExtra(QuickEntryConstants.EXTRA_SCREENSHOT_TOKEN, token)
                         }
-                        val launched = runCatching {
+                        runCatching {
                             startActivity(overlayIntent)
-                            true
-                        }.getOrDefault(false)
-                        if (!launched) {
-                            app.container.persistentBarCoordinator.notifyScreenshotNotice(
-                                title = "已截屏，点击进入 AI 识图",
-                                body = "点击打开半屏确认卡完成记账",
-                                screenshotToken = token,
-                            )
                         }
                     }
                 }

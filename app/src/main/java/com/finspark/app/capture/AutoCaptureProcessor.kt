@@ -133,27 +133,37 @@ class AutoCaptureProcessor(
                         captureId = created.id,
                         allowSuspectedDuplicate = false,
                     )
-                    if (confirmResult is ConfirmCaptureResult.Confirmed) {
-                        val categoryPool = if (candidate.type == TransactionType.EXPENSE) {
-                            activeExpenseCategories
-                        } else {
-                            activeIncomeCategories
+                    when (confirmResult) {
+                        is ConfirmCaptureResult.Confirmed -> {
+                            notifier.cancelCaptureNotification(created.id)
+                            val categoryPool = if (candidate.type == TransactionType.EXPENSE) {
+                                activeExpenseCategories
+                            } else {
+                                activeIncomeCategories
+                            }
+                            val fallbackCategoryName = created.suggestedCategoryId?.let { id ->
+                                categoryPool.firstOrNull { it.id == id }?.name
+                            }
+                            notifier.notifyAutoCommitted(
+                                transactionId = confirmResult.transactionId,
+                                sourceLabel = confirmResult.sourceAppLabel.ifBlank { created.sourceAppLabel },
+                                amountCents = confirmResult.amountCents.takeIf { it > 0L } ?: created.amountCents,
+                                type = if (confirmResult.amountCents > 0L) confirmResult.type else candidate.type,
+                                categoryName = confirmResult.categoryName ?: fallbackCategoryName,
+                                note = confirmResult.note.ifBlank { created.note },
+                            )
+                            return AutoCaptureProcessOutcome.AutoCommitted(
+                                transactionId = confirmResult.transactionId,
+                                captureId = created.id,
+                            )
                         }
-                        val categoryName = created.suggestedCategoryId?.let { id ->
-                            categoryPool.firstOrNull { it.id == id }?.name
+                        ConfirmCaptureResult.AlreadyCommitted -> {
+                            notifier.cancelCaptureNotification(created.id)
+                            return AutoCaptureProcessOutcome.Deduplicated(
+                                IngestCaptureResult.AlreadyCommitted,
+                            )
                         }
-                        notifier.notifyAutoCommitted(
-                            transactionId = confirmResult.transactionId,
-                            sourceLabel = created.sourceAppLabel,
-                            amountCents = created.amountCents,
-                            type = candidate.type,
-                            categoryName = categoryName,
-                            note = created.note,
-                        )
-                        return AutoCaptureProcessOutcome.AutoCommitted(
-                            transactionId = confirmResult.transactionId,
-                            captureId = created.id,
-                        )
+                        else -> Unit
                     }
                 }
                 notifier.notifyPendingCapture(

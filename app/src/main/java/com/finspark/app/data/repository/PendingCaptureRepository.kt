@@ -4,9 +4,11 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.finspark.app.capture.ParsedDeepLinkRecord
 import com.finspark.app.capture.PaymentSourceRegistry
+import com.finspark.app.data.local.db.CategoryEntity
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.db.TransactionEntity
+import com.finspark.app.domain.calculator.AmountExpressionEvaluator
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import java.security.MessageDigest
@@ -41,6 +43,11 @@ sealed interface ConfirmCaptureResult {
     data class Confirmed(
         val transactionId: Long,
         val yearMonth: YearMonth,
+        val sourceAppLabel: String = "",
+        val amountCents: Long = 0L,
+        val type: TransactionType = TransactionType.EXPENSE,
+        val categoryName: String? = null,
+        val note: String = "",
     ) : ConfirmCaptureResult
 
     data object AlreadyCommitted : ConfirmCaptureResult
@@ -222,14 +229,21 @@ class PendingCaptureRepository(
                             incomingCategoryId = suggestedCategoryId,
                         )
                         if (enriched.improved && enriched.categoryId != null) {
+                            val enrichedCategory = categoryDao.getById(enriched.categoryId)
+                            val updatedFixed = if (enriched.categoryId != crossTxShort.categoryId && enrichedCategory != null) {
+                                enrichedCategory.isPeriodicFixedDefault
+                            } else {
+                                crossTxShort.isPeriodicFixed
+                            }
                             transactionDao.update(
                                 crossTxShort.copy(
                                     note = enriched.note,
                                     categoryId = enriched.categoryId,
+                                    isPeriodicFixed = updatedFixed,
                                     updatedAt = now,
                                 ),
                             )
-                            val catName = categoryDao.getById(enriched.categoryId)?.name
+                            val catName = enrichedCategory?.name
                             return@withTransaction IngestCaptureResult.EnrichedExistingTransaction(
                                 transactionId = crossTxShort.id,
                                 sourceAppLabel = sourceAppLabel,
@@ -410,8 +424,8 @@ class PendingCaptureRepository(
                 }
 
                 val finalAmount = amountCentsOverride ?: capture.amountCents
-                if (finalAmount <= 0L) {
-                    return@withTransaction ConfirmCaptureResult.Failed("金额必须大于 0")
+                if (finalAmount !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+                    return@withTransaction ConfirmCaptureResult.Failed("金额超出有效范围")
                 }
 
                 val finalType = typeOverride ?: TransactionType.fromDbValue(capture.type)
@@ -419,7 +433,7 @@ class PendingCaptureRepository(
                 val finalNote = (noteOverride ?: capture.note).trim().take(MAX_NOTE_LENGTH)
 
                 val candidateCategoryId = categoryIdOverride ?: capture.suggestedCategoryId
-                val validCategoryId = resolveValidCategoryId(finalType, candidateCategoryId)
+                val validCategory = resolveValidCategory(finalType, candidateCategoryId)
                     ?: return@withTransaction ConfirmCaptureResult.Failed("未找到可用分类，请先在设置中添加")
 
                 if (transactionDao.getEntityByExternalId(capture.externalId) != null) {
@@ -431,7 +445,7 @@ class PendingCaptureRepository(
                     TransactionEntity(
                         amountCents = finalAmount,
                         type = finalType.dbValue,
-                        categoryId = validCategoryId,
+                        categoryId = validCategory.id,
                         note = finalNote,
                         occurredAt = finalOccurredAt,
                         createdAt = now,
@@ -439,12 +453,21 @@ class PendingCaptureRepository(
                         source = capture.captureSource,
                         rawContent = capture.rawContent.takeIf { it.isNotBlank() },
                         externalId = capture.externalId,
+                        isPeriodicFixed = validCategory.isPeriodicFixedDefault,
                     ),
                 )
                 pendingCaptureDao.updateStatus(captureId, PendingCaptureEntity.STATUS_CONFIRMED)
 
                 val yearMonth = YearMonth.from(Instant.ofEpochMilli(finalOccurredAt).atZone(zoneId))
-                ConfirmCaptureResult.Confirmed(transactionId = txId, yearMonth = yearMonth)
+                ConfirmCaptureResult.Confirmed(
+                    transactionId = txId,
+                    yearMonth = yearMonth,
+                    sourceAppLabel = capture.sourceAppLabel,
+                    amountCents = finalAmount,
+                    type = finalType,
+                    categoryName = validCategory.name,
+                    note = finalNote,
+                )
             }.also { result ->
                 if (result is ConfirmCaptureResult.Confirmed) {
                     onLedgerChanged()
@@ -485,7 +508,7 @@ class PendingCaptureRepository(
         parseEngine: String,
         rawContent: String,
     ): QuickReplyCommitResult = mutex.withLock {
-        if (amountCents !in 1L..com.finspark.app.domain.calculator.AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+        if (amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
             return@withLock QuickReplyCommitResult.Failed("金额超出有效范围")
         }
         val now = clock.millis()
@@ -496,7 +519,7 @@ class PendingCaptureRepository(
         val outcome = database.withTransaction {
             pendingCaptureDao.deleteTerminalOlderThan(now - TERMINAL_RETENTION_MILLIS)
 
-            val resolvedCategoryId = resolveValidCategoryId(type, categoryId)
+            val resolvedCategory = resolveValidCategory(type, categoryId)
                 ?: return@withTransaction QuickReplyCommitResult.Failed("未找到可用的记账分类")
 
             val minOccurred = occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
@@ -538,7 +561,7 @@ class PendingCaptureRepository(
                     captureSource = source.dbValue,
                     amountCents = amountCents,
                     type = type.dbValue,
-                    suggestedCategoryId = resolvedCategoryId,
+                    suggestedCategoryId = resolvedCategory.id,
                     note = normNote,
                     rawTitle = "",
                     rawContent = normContent,
@@ -557,7 +580,7 @@ class PendingCaptureRepository(
                 TransactionEntity(
                     amountCents = amountCents,
                     type = type.dbValue,
-                    categoryId = resolvedCategoryId,
+                    categoryId = resolvedCategory.id,
                     note = normNote,
                     occurredAt = occurredAt,
                     createdAt = now,
@@ -565,14 +588,14 @@ class PendingCaptureRepository(
                     source = source.dbValue,
                     rawContent = null,
                     externalId = externalId,
+                    isPeriodicFixed = resolvedCategory.isPeriodicFixedDefault,
                 ),
             )
-            val categoryName = categoryDao.getById(resolvedCategoryId)?.name
             QuickReplyCommitResult.Committed(
                 transactionId = txId,
                 amountCents = amountCents,
                 type = type,
-                categoryName = categoryName,
+                categoryName = resolvedCategory.name,
                 note = normNote,
             )
         }
@@ -593,10 +616,10 @@ class PendingCaptureRepository(
         val now = clock.millis()
         database.withTransaction {
             drafts.mapIndexedNotNull { index, draft ->
-                if (draft.amountCents !in 1L..com.finspark.app.domain.calculator.AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+                if (draft.amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
                     return@mapIndexedNotNull null
                 }
-                val resolvedCategoryId = resolveValidCategoryId(draft.type, draft.categoryId)
+                val resolvedCategoryId = resolveValidCategory(draft.type, draft.categoryId)?.id
                     ?: return@mapIndexedNotNull null
                 val normContent = draft.rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
                 val normNote = draft.note.trim().take(MAX_NOTE_LENGTH)
@@ -777,19 +800,19 @@ class PendingCaptureRepository(
         )
     }
 
-    private suspend fun resolveValidCategoryId(
+    private suspend fun resolveValidCategory(
         type: TransactionType,
         candidateId: Long?,
-    ): Long? {
+    ): CategoryEntity? {
         if (candidateId != null) {
             val candidate = categoryDao.getById(candidateId)
             if (candidate != null && !candidate.isArchived && candidate.type == type.dbValue) {
-                return candidate.id
+                return candidate
             }
         }
         val active = categoryDao.getByTypeOnce(type.dbValue).filter { !it.isArchived }
-        return active.firstOrNull { it.name == "其他" }?.id
-            ?: active.firstOrNull()?.id
+        return active.firstOrNull { it.name == "其他" }
+            ?: active.firstOrNull()
     }
 
     companion object {
