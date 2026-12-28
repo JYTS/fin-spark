@@ -1,0 +1,14 @@
+FinSpark is a quiet, local-first Android expense tracker with no accounts, no ads, and no official backend server. All ledger data stays on your device in a local Room/SQLite database.
+
+Key features:
+• Exact integer-cent accounting (Long math, zero floating-point rounding errors)
+• Built-in calculator keyboard (type 18+6.5 to calculate and save in one step)
+• Daily vs. periodic fixed separation (fold rent, salary, and subscriptions away from daily spending)
+• Dual-mode home hero card switching between category donut chart and monthly spending heatmap
+• Swipeable multi-scope statistics (Expense / Income / Balance, All / Daily / Fixed, fullscreen landscape)
+• Zero-friction entry: notification bar RemoteInput quick entry, Quick Settings tiles, and share-to-parse screenshots
+• Optional rootless payment notification capture with cross-source deduplication (confirmation-first by default)
+• Optional BYOK AI assistant (OpenAI-compatible APIs such as DeepSeek or self-hosted/local endpoints) for text/image parsing, ledger Q&A, spending insights, persistent custom rules, and approval-gated batch edits with LIFO undo
+• Security & data freedom: credentials encrypted with Tink + Android Keystore (excluded from Auto Backup), JSON backup/restore, Excel-friendly CSV export, and optional WebDAV sync
+
+Note: The app UI is currently available in Simplified Chinese. All core offline accounting and statistics features work fully without granting extra permissions or configuring any AI service.

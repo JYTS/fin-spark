@@ -1,0 +1,4 @@
+F-Droid & IzzyOnDroid distribution readiness:
+• Disabled Google Play dependency metadata block (dependenciesInfo) in release APKs
+• Added Fastlane metadata (en-US & zh-CN), store icon, and screenshots
+• Project license switched to GNU GPLv3 (effective from v0.3.1+)

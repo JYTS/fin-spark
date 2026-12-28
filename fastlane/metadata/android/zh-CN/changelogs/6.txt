@@ -1,0 +1,4 @@
+适配 F-Droid 与 IzzyOnDroid 分发：
+• 构建配置禁用 APK / AAB 闭源依赖签名块（dependenciesInfo）
+• 补齐 Fastlane 中英双语商店元数据、512×512 图标与应用截图
+• 开源协议已切换为 GNU GPLv3
