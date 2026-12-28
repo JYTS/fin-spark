@@ -347,7 +347,7 @@ fun QuickEntrySettingsScreen(
                             )
                         }
                         Text(
-                            text = "侧载安装首次开启步骤：① 点「应用信息」→ 右上角允许受限制的设置；② 点「前往无障碍」→ 开启 FinSpark 速记。",
+                            text = "侧载安装首次开启步骤：① 点「应用信息」→ 右上角允许受限制的设置；② 点「前往无障碍」→ 开启 FinSpark 截屏记。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

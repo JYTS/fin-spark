@@ -33,7 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,9 +78,9 @@ fun MonthSummaryHeroCard(
     heroSummary: HomeHeroSummary,
     heroMode: HomeHeroDisplayMode,
     onHeroModeChange: (HomeHeroDisplayMode) -> Unit,
+    modifier: Modifier = Modifier,
     dailyExpenseCents: Long = totalExpenseCents,
     fixedExpenseCents: Long = 0L,
-    modifier: Modifier = Modifier,
 ) {
     val topTint = FinSparkDesign.colors.heroTopTint
     Surface(
@@ -487,7 +487,7 @@ private fun HeatmapHeroContent(
             ?: if (yearMonth == currentMonth) today.dayOfMonth else 1
     }
     var selectedDay by remember(yearMonth, heroSummary.peakExpenseDay) {
-        mutableStateOf(defaultSelectedDay)
+        mutableIntStateOf(defaultSelectedDay)
     }
 
     val safeSelectedDay = selectedDay.coerceIn(1, daysInMonth)

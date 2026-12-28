@@ -29,7 +29,7 @@
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:singleLine="true"
-            android:text="FinSpark · 今日 0 笔"
+            android:text="@string/notif_quick_bar_brand_default"
             android:textColor="@color/notif_bar_subtitle"
             android:textSize="11.5sp"
             android:textStyle="bold" />
@@ -44,9 +44,9 @@
             android:paddingEnd="7dp"
             android:paddingBottom="1.5dp"
             android:singleLine="true"
-            android:text="监听连接中"
+            android:text="@string/notif_quick_bar_status_default"
             android:textColor="@color/notif_bar_badge_text"
-            android:textSize="10sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -60,7 +60,7 @@
         android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:singleLine="true"
-        android:text="今日 ¥0.00 · 本月支出 ¥0.00"
+        android:text="@string/notif_quick_bar_summary_default"
         android:textColor="@color/notif_bar_title"
         android:textSize="14.5sp"
         android:textStyle="bold" />
@@ -90,7 +90,7 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:singleLine="true"
-            android:text="一句话"
+            android:text="@string/notif_quick_bar_action_text"
             android:textColor="@color/notif_bar_chip_text"
             android:textSize="11.5sp"
             android:textStyle="bold" />
@@ -106,7 +106,7 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:singleLine="true"
-            android:text="+ 记一笔"
+            android:text="@string/notif_quick_bar_action_manual"
             android:textColor="@color/notif_bar_chip_text"
             android:textSize="11.5sp"
             android:textStyle="bold" />
@@ -122,7 +122,7 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp"
             android:singleLine="true"
-            android:text="截屏记"
+            android:text="@string/notif_quick_bar_action_screenshot"
             android:textColor="@color/notif_bar_primary_text"
             android:textSize="11.5sp"
             android:textStyle="bold" />

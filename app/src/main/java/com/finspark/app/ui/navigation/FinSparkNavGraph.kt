@@ -135,8 +135,8 @@ private val BOTTOM_TABS = listOf(
 
 @Composable
 fun FinSparkAppRoot(
-    entryEvents: Flow<AppEntryEvent> = emptyFlow(),
     modifier: Modifier = Modifier,
+    entryEvents: Flow<AppEntryEvent> = emptyFlow(),
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()

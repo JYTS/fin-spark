@@ -10,4 +10,10 @@
     <string name="qs_quick_record_label">FinSpark 速记</string>
     <string name="qs_quick_screenshot_label">FinSpark 截屏记</string>
     <string name="quick_screenshot_service_desc">仅在您主动点击通知栏「截屏记」时调用系统单次截屏供 AI 识别记账。本服务不读取屏幕文字与控件树，不监听任何后台应用事件。</string>
+    <string name="notif_quick_bar_brand_default">FinSpark · 今日 0 笔</string>
+    <string name="notif_quick_bar_status_default">监听连接中</string>
+    <string name="notif_quick_bar_summary_default">今日 ¥0.00 · 本月支出 ¥0.00</string>
+    <string name="notif_quick_bar_action_text">一句话</string>
+    <string name="notif_quick_bar_action_manual">+ 记一笔</string>
+    <string name="notif_quick_bar_action_screenshot">截屏记</string>
 </resources>

@@ -84,11 +84,11 @@ fun LedgerHomeScreen(
     onNextMonth: () -> Unit,
     onAddClick: () -> Unit,
     onTransactionClick: (LedgerTransaction) -> Unit,
+    modifier: Modifier = Modifier,
     onHeroModeChange: (HomeHeroDisplayMode) -> Unit = {},
     pendingCaptureCount: Int = 0,
     onOpenPendingCaptures: () -> Unit = {},
     onOpenSetupGuide: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     var isFixedExpanded by rememberSaveable { mutableStateOf(false) }
 

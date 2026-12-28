@@ -309,6 +309,7 @@ object CategoryColorPalette {
 @Composable
 fun CategoryIconBadge(
     iconKey: String,
+    modifier: Modifier = Modifier,
     type: TransactionType = TransactionType.EXPENSE,
     contentDescription: String? = null,
     size: Dp = 38.dp,
@@ -318,7 +319,6 @@ fun CategoryIconBadge(
     overrideIcon: ImageVector? = null,
     colorArgb: Long? = null,
     categoryName: String? = null,
-    modifier: Modifier = Modifier,
 ) {
     val isDark = FinSparkDesign.colors.isDark
     val style = CategoryColorPalette.styleFor(

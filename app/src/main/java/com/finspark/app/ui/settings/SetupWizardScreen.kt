@@ -5,9 +5,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -223,7 +223,7 @@ fun SetupWizardRoute(
         onTestAndSaveDsFlashLow = viewModel::testAndSaveDsFlashLow,
         onCancelDsFlashLowTest = viewModel::cancelDsFlashLowTest,
         onOpenDeepSeekConsole = {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(SetupGuideEngine.DEEPSEEK_CONSOLE_URL))
+            val intent = Intent(Intent.ACTION_VIEW, SetupGuideEngine.DEEPSEEK_CONSOLE_URL.toUri())
             val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
             if (!ok) {
                 Toast.makeText(context, "未找到浏览器，请复制链接手动打开", Toast.LENGTH_SHORT).show()

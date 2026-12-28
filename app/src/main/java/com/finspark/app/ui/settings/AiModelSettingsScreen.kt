@@ -149,11 +149,11 @@ fun AiModelSettingsScreen(
     onCancelEditorTest: () -> Unit,
     onSaveEditor: () -> Unit,
     onUpdateChatMemoryConfig: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier,
     onAddCustomRule: (String, (String?) -> Unit) -> Unit = { _, _ -> },
     onUpdateCustomRule: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     onToggleCustomRule: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteCustomRule: (String) -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     var pendingDeleteProfile by remember { mutableStateOf<AiModelProfile?>(null) }
     var showMemoryConfigDialog by remember { mutableStateOf(false) }

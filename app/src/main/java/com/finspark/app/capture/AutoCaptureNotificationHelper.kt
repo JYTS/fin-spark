@@ -217,7 +217,6 @@ class AutoCaptureNotificationHelper(
     }
 
     private fun ensureChannelExists() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return
         val existing = manager.getNotificationChannel(CHANNEL_ID)

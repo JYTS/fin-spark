@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -216,7 +217,7 @@ class ScreenshotProcessor(
                 maxPixels = MAX_TOTAL_PIXELS,
             )
             if (targetW < oriented.width || targetH < oriented.height) {
-                val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+                val scaled = oriented.scale(targetW, targetH)
                 if (scaled !== oriented) {
                     oriented.recycle()
                     currentBitmap = scaled
@@ -236,7 +237,7 @@ class ScreenshotProcessor(
                 val nextW = (working.width * FALLBACK_SCALE_FACTOR).roundToInt().coerceAtLeast(1)
                 val nextH = (working.height * FALLBACK_SCALE_FACTOR).roundToInt().coerceAtLeast(1)
                 if (nextW == working.width && nextH == working.height) break
-                val smaller = Bitmap.createScaledBitmap(working, nextW, nextH, true)
+                val smaller = working.scale(nextW, nextH)
                 if (smaller !== working) {
                     working.recycle()
                     working = smaller

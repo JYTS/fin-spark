@@ -5,7 +5,6 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
 # kotlinx.serialization (generated serializers and companion objects)
--keepattributes *Annotation*,InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;

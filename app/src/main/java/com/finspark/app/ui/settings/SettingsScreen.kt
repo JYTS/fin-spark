@@ -52,13 +52,13 @@ fun SettingsScreen(
     onOpenCategoryTags: () -> Unit,
     onOpenBackupSettings: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
+    modifier: Modifier = Modifier,
     onOpenAutoCaptureSettings: () -> Unit = {},
     onOpenQuickEntrySettings: () -> Unit = {},
     pendingCaptureCount: Int = 0,
     setupReadinessDone: Int = 0,
     setupReadinessTotal: Int = 4,
     onOpenSetupGuideHub: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier

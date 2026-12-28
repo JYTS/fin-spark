@@ -146,7 +146,6 @@ class EveningReminderReceiver : BroadcastReceiver() {
         private val RECEIVER_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun ensureChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(QuickEntryConstants.CHANNEL_EVENING_REMINDER) != null) return
             val channel = NotificationChannel(

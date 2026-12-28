@@ -2,6 +2,7 @@ package com.finspark.app.data.local.prefs
 
 import android.content.Context
 import android.util.Base64
+import androidx.core.content.edit
 import com.google.crypto.tink.Aead
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
@@ -79,9 +80,9 @@ class TinkCryptoManager(
 
     private fun resetBrokenKeyset() {
         appContext.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .apply()
+            .edit {
+                clear()
+            }
         runCatching {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
             keyStore.load(null)

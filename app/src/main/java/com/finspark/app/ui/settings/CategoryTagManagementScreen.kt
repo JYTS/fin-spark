@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -679,7 +680,7 @@ private fun CategoryEditorDialog(
     var name by remember(initialName) { mutableStateOf(initialName) }
     var selectedIconKey by remember(initialIconKey) { mutableStateOf(initialIconKey) }
     var selectedColorArgb by remember(initialIconKey, initialColorArgb, initialName, categoryType) {
-        mutableStateOf(
+        mutableLongStateOf(
             CategoryColorPalette.resolvedSwatchArgb(
                 iconKey = initialIconKey,
                 type = categoryType,

@@ -274,7 +274,6 @@ class PersistentBarCoordinator(
         internal var quickScreenshotAvailabilityProvider: () -> Boolean = { false }
 
         fun ensureKeepAliveChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(CHANNEL_KEEP_ALIVE) != null) return
             val channel = NotificationChannel(
@@ -293,7 +292,6 @@ class PersistentBarCoordinator(
         }
 
         fun ensureQuickBarChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(LEGACY_CHANNEL_QUICK_BAR_V1) != null) {
                 manager.deleteNotificationChannel(LEGACY_CHANNEL_QUICK_BAR_V1)
@@ -315,7 +313,6 @@ class PersistentBarCoordinator(
         }
 
         fun ensureFallbackChannel(context: Context) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(QuickEntryConstants.CHANNEL_FALLBACK) != null) return
             val channel = NotificationChannel(
