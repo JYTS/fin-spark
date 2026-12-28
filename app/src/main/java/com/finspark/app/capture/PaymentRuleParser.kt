@@ -115,13 +115,6 @@ class PaymentRuleParser {
         val verbMatched = VERB_AMOUNT_REGEX.findAll(text)
             .mapNotNull { match ->
                 val rawNumber = match.groupValues[1]
-                val numberStartInMatch = match.value.indexOf(rawNumber)
-                val betweenVerbAndNumber = if (numberStartInMatch > 0) {
-                    match.value.substring(0, numberStartInMatch)
-                } else {
-                    ""
-                }
-                if (EXCLUDED_AMOUNT_PREFIX_REGEX.containsMatchIn(betweenVerbAndNumber)) return@mapNotNull null
                 val prefixStart = (match.range.first - 10).coerceAtLeast(0)
                 val prefix = text.substring(prefixStart, match.range.first)
                 if (EXCLUDED_VERB_SUBJECT_REGEX.containsMatchIn(prefix)) return@mapNotNull null

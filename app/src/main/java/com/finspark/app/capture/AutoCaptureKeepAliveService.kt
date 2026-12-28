@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.finspark.app.FinSparkApp
 import com.finspark.app.quickentry.PersistentBarCoordinator
 import com.finspark.app.quickentry.QuickEntrySummary
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +43,7 @@ class AutoCaptureKeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         runningInstance = this
         if (intent?.action == ACTION_STOP_DETACH) {
+            startRequested = false
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
             stopSelf(startId)
             return START_NOT_STICKY
@@ -120,6 +122,11 @@ class AutoCaptureKeepAliveService : Service() {
         const val NOTIFICATION_ID: Int = PersistentBarCoordinator.NOTIFICATION_ID_BAR
         const val ACTION_STOP_DETACH: String = "com.finspark.app.ACTION_STOP_DETACH"
 
+        private val serviceGeneration = AtomicLong(0L)
+
+        @Volatile
+        private var startRequested: Boolean = false
+
         @Volatile
         private var runningInstance: AutoCaptureKeepAliveService? = null
 
@@ -143,19 +150,24 @@ class AutoCaptureKeepAliveService : Service() {
                 putExtra(EXTRA_TODAY_RECORD_COUNT, summary?.todayRecordCount ?: 0)
                 putExtra(EXTRA_QUICK_SCREENSHOT_READY, quickScreenshotReady)
             }
+            serviceGeneration.incrementAndGet()
+            startRequested = true
             return try {
                 ContextCompat.startForegroundService(appContext, intent)
                 true
             } catch (_: Exception) {
+                startRequested = false
                 false
             }
         }
 
         fun stopAndDetach(context: Context) {
+            val expectedGen = serviceGeneration.incrementAndGet()
             val instance = runningInstance
             if (instance != null) {
+                startRequested = false
                 val detachAction = Runnable {
-                    if (runningInstance === instance) {
+                    if (runningInstance === instance && serviceGeneration.get() == expectedGen) {
                         runCatching {
                             ServiceCompat.stopForeground(instance, ServiceCompat.STOP_FOREGROUND_DETACH)
                         }
@@ -169,6 +181,10 @@ class AutoCaptureKeepAliveService : Service() {
                 }
                 return
             }
+            if (!startRequested) {
+                return
+            }
+            startRequested = false
             val appContext = context.applicationContext
             val intent = Intent(appContext, AutoCaptureKeepAliveService::class.java).apply {
                 action = ACTION_STOP_DETACH
@@ -179,6 +195,8 @@ class AutoCaptureKeepAliveService : Service() {
         }
 
         fun stopSafely(context: Context) {
+            serviceGeneration.incrementAndGet()
+            startRequested = false
             val appContext = context.applicationContext
             try {
                 appContext.stopService(Intent(appContext, AutoCaptureKeepAliveService::class.java))

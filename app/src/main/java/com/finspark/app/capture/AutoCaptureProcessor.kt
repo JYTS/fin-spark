@@ -163,6 +163,14 @@ class AutoCaptureProcessor(
                                 IngestCaptureResult.AlreadyCommitted,
                             )
                         }
+                        ConfirmCaptureResult.AlreadyHandled,
+                        ConfirmCaptureResult.NotFound,
+                        -> {
+                            notifier.cancelCaptureNotification(created.id)
+                            return AutoCaptureProcessOutcome.Deduplicated(
+                                IngestCaptureResult.AlreadyDismissed,
+                            )
+                        }
                         else -> Unit
                     }
                 }
