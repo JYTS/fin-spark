@@ -15,6 +15,8 @@ import com.finspark.app.domain.calculator.AmountExpressionEvaluator
 import com.finspark.app.domain.model.TransactionSource
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 private class MutationRollbackException(val userMessage: String) : RuntimeException(userMessage)
 private class UndoConflictException(val userMessage: String) : RuntimeException(userMessage)
@@ -143,7 +145,9 @@ class AiMutationEngine(
             )
         } catch (e: CancellationException) {
             if (addedRuleIds.isNotEmpty()) {
-                runCatching { encryptedSettingsStore?.deleteAiCustomRulesBatch(addedRuleIds) }
+                withContext(NonCancellable) {
+                    runCatching { encryptedSettingsStore?.deleteAiCustomRulesBatch(addedRuleIds) }
+                }
             }
             throw e
         } catch (rollback: MutationRollbackException) {
@@ -164,7 +168,9 @@ class AiMutationEngine(
     private suspend fun compensateAddedRules(addedRuleIds: List<String>): Boolean {
         if (addedRuleIds.isEmpty()) return true
         val store = encryptedSettingsStore ?: return false
-        return runCatching { store.deleteAiCustomRulesBatch(addedRuleIds) }.isSuccess
+        return withContext(NonCancellable) {
+            runCatching { store.deleteAiCustomRulesBatch(addedRuleIds) }.isSuccess
+        }
     }
 
     suspend fun undoExecution(snapshot: UndoSnapshot): UndoExecutionResult {
@@ -210,7 +216,9 @@ class AiMutationEngine(
             )
         } catch (e: CancellationException) {
             if (deletedRules.isNotEmpty()) {
-                runCatching { encryptedSettingsStore?.restoreAiCustomRulesBatch(deletedRules) }
+                withContext(NonCancellable) {
+                    runCatching { encryptedSettingsStore?.restoreAiCustomRulesBatch(deletedRules) }
+                }
             }
             throw e
         } catch (conflict: UndoConflictException) {
@@ -221,13 +229,19 @@ class AiMutationEngine(
             val restored = restoreDeletedRules(deletedRules)
             val suffix = if (restored) "（已中止撤销）" else "（账本未改动，但 AI 规则恢复失败，请到规则列表检查）"
             UndoExecutionResult.Conflict("撤销时检测到关联数据冲突（可能已被手动修改）$suffix")
+        } catch (_: Throwable) {
+            val restored = restoreDeletedRules(deletedRules)
+            val suffix = if (restored) "（已中止撤销）" else "（账本未改动，但 AI 规则恢复失败，请到规则列表检查）"
+            UndoExecutionResult.Conflict("撤销执行时发生异常$suffix")
         }
     }
 
     private suspend fun restoreDeletedRules(rules: List<AiCustomRule>): Boolean {
         if (rules.isEmpty()) return true
         val store = encryptedSettingsStore ?: return false
-        return runCatching { store.restoreAiCustomRulesBatch(rules) }.isSuccess
+        return withContext(NonCancellable) {
+            runCatching { store.restoreAiCustomRulesBatch(rules) }.isSuccess
+        }
     }
 
     private suspend fun applySingleAction(
