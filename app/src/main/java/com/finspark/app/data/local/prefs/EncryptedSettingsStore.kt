@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.security.GeneralSecurityException
 import java.util.UUID
 
 private val Context.encryptedSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -316,6 +318,11 @@ class EncryptedSettingsStore(
                     isCorrupted = true,
                     wasClearedDueToDecryptionFailure = true,
                 )
+                DecodedValue.TransientError -> WebDavConfigState(
+                    config = null,
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = clearedNotice,
+                )
             }
         }.flowOn(ioDispatcher)
 
@@ -408,6 +415,11 @@ class EncryptedSettingsStore(
                     config = AiProfilesConfig(),
                     isCorrupted = true,
                     wasClearedDueToDecryptionFailure = true,
+                )
+                DecodedValue.TransientError -> AiProfilesState(
+                    config = AiProfilesConfig(),
+                    isCorrupted = false,
+                    wasClearedDueToDecryptionFailure = clearedNotice,
                 )
             }
         }.flowOn(ioDispatcher)
@@ -963,8 +975,14 @@ class EncryptedSettingsStore(
             DecodedValue.Valid(json.decodeFromString<WebDavConfig>(decrypted))
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (_: GeneralSecurityException) {
             DecodedValue.Corrupted
+        } catch (_: IllegalArgumentException) {
+            DecodedValue.Corrupted
+        } catch (_: SerializationException) {
+            DecodedValue.Corrupted
+        } catch (_: Exception) {
+            DecodedValue.TransientError
         }
     }
 
@@ -976,8 +994,14 @@ class EncryptedSettingsStore(
             DecodedValue.Valid(json.decodeFromString<AiProfilesConfig>(decrypted))
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (_: GeneralSecurityException) {
             DecodedValue.Corrupted
+        } catch (_: IllegalArgumentException) {
+            DecodedValue.Corrupted
+        } catch (_: SerializationException) {
+            DecodedValue.Corrupted
+        } catch (_: Exception) {
+            DecodedValue.TransientError
         }
     }
 
@@ -985,6 +1009,7 @@ class EncryptedSettingsStore(
         data object Missing : DecodedValue<Nothing>
         data class Valid<T>(val value: T) : DecodedValue<T>
         data object Corrupted : DecodedValue<Nothing>
+        data object TransientError : DecodedValue<Nothing>
     }
 
     companion object {

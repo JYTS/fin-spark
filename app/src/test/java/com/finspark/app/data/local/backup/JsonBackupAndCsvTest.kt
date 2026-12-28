@@ -172,4 +172,17 @@ class JsonBackupAndCsvTest {
         assertTrue(backupManager.restoreFromJson(aiPayload) is RestoreBackupResult.Success)
         assertNull(txRepo.getById(10L)?.rawContent)
     }
+
+    @Test
+    fun csvExporter_neutralizesFormulaInjectionWhileKeepingNumbersPlain() {
+        assertEquals("'=SUM(A1:A2)", CsvExporter.escapeCsvField("=SUM(A1:A2)"))
+        assertEquals("'+cmd|' /C calc'!A0", CsvExporter.escapeCsvField("+cmd|' /C calc'!A0"))
+        assertEquals("\"'@HYPERLINK(\"\"https://evil.example\"\")\"", CsvExporter.escapeCsvField("@HYPERLINK(\"https://evil.example\")"))
+        assertEquals("'-cmd", CsvExporter.escapeCsvField("-cmd"))
+        assertEquals("'=1+1", CsvExporter.escapeCsvField("=1+1"))
+        assertEquals("\"'=HYPERLINK(\"\"https://evil.example\"\",\"\"x\"\")\"", CsvExporter.escapeCsvField("=HYPERLINK(\"https://evil.example\",\"x\")"))
+        assertEquals("28.50", CsvExporter.escapeCsvField("28.50"))
+        assertEquals("-28.50", CsvExporter.escapeCsvField("-28.50"))
+        assertEquals("牛肉面", CsvExporter.escapeCsvField("牛肉面"))
+    }
 }

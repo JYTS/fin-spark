@@ -10,7 +10,9 @@ import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.aead.PredefinedAeadParameters
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 
 interface CryptoProvider {
@@ -58,7 +60,10 @@ class TinkCryptoManager(
             AeadConfig.register()
             val aead = try {
                 buildAead()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (!isPermanentKeysetCorruption(e)) {
+                    throw e
+                }
                 // Keystore corruption/reset recovery: clear broken keyset and regenerate cleanly
                 resetBrokenKeyset()
                 buildAead()
@@ -80,7 +85,7 @@ class TinkCryptoManager(
 
     private fun resetBrokenKeyset() {
         appContext.getSharedPreferences(PREF_FILE_NAME, Context.MODE_PRIVATE)
-            .edit {
+            .edit(commit = true) {
                 clear()
             }
         runCatching {
@@ -98,6 +103,19 @@ class TinkCryptoManager(
         const val MASTER_KEY_ALIAS: String = "finspark_master_key"
         const val MASTER_KEY_URI: String = "android-keystore://$MASTER_KEY_ALIAS"
         private const val ANDROID_KEYSTORE: String = "AndroidKeyStore"
+
+        internal fun isPermanentKeysetCorruption(e: Exception): Boolean {
+            if (e is GeneralSecurityException || e is IllegalArgumentException) {
+                return true
+            }
+            if (e is IOException) {
+                val name = e.javaClass.simpleName
+                return name.contains("InvalidProtocolBuffer") ||
+                    name.contains("Json") ||
+                    name.contains("Malformed")
+            }
+            return false
+        }
     }
 }
 

@@ -69,12 +69,24 @@ class CsvExporter(
         private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
         private val FILE_TIMESTAMP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
 
+        private val NUMERIC_NEGATIVE_REGEX = Regex("^-[0-9]+(?:\\.[0-9]+)?$")
+
         internal fun escapeCsvField(value: String): String {
-            val needsQuotes = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+            val trimmed = value.trimStart(' ')
+            val firstChar = value.firstOrNull()
+            val firstNonSpace = trimmed.firstOrNull()
+            val isFormulaRisk =
+                firstChar == '=' || firstChar == '+' || firstChar == '@' ||
+                    firstChar == '\t' || firstChar == '\r' ||
+                    firstNonSpace == '=' || firstNonSpace == '+' || firstNonSpace == '@' ||
+                    firstNonSpace == '\t' || firstNonSpace == '\r' ||
+                    ((firstChar == '-' || firstNonSpace == '-') && !NUMERIC_NEGATIVE_REGEX.matches(trimmed))
+            val safeValue = if (isFormulaRisk) "'$value" else value
+            val needsQuotes = safeValue.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
             return if (needsQuotes) {
-                "\"${value.replace("\"", "\"\"")}\""
+                "\"${safeValue.replace("\"", "\"\"")}\""
             } else {
-                value
+                safeValue
             }
         }
     }

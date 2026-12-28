@@ -1,13 +1,19 @@
 package com.finspark.app.data.local.backup
 
 import com.finspark.app.data.local.prefs.WebDavConfig
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.StringReader
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Credentials
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -15,6 +21,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 
@@ -163,18 +170,67 @@ class WebDavClient internal constructor(
         }
     }
 
-    private fun <T> executeSafely(
+    private class ResponseTooLargeException : IOException("WebDAV response exceeded max size")
+
+    private suspend fun <T> executeSafely(
         request: Request,
         handler: (code: Int, body: String) -> WebDavResult<T>,
-    ): WebDavResult<T> = try {
-        httpClient.newCall(request).execute().use { response ->
-            val bodyString = response.body?.string().orEmpty()
-            handler(response.code, bodyString)
+    ): WebDavResult<T> = suspendCancellableCoroutine { continuation ->
+        val call = httpClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    continuation.resume(WebDavResult.Failure("网络请求失败，请检查网络或 WebDAV 服务地址"))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { res ->
+                            val bodyString = readBoundedBody(call, res, MAX_RESPONSE_BYTES)
+                            handler(res.code, bodyString)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: ResponseTooLargeException) {
+                        WebDavResult.Failure("WebDAV 响应体超过 10 MB 上限")
+                    } catch (_: IOException) {
+                        WebDavResult.Failure("网络请求失败，请检查网络或 WebDAV 服务地址")
+                    } catch (_: Exception) {
+                        WebDavResult.Failure("WebDAV 请求处理异常")
+                    }
+                    if (continuation.isActive) {
+                        continuation.resume(result)
+                    }
+                }
+            },
+        )
+    }
+
+    private fun readBoundedBody(call: Call, response: Response, maxBytes: Int): String {
+        val body = response.body ?: return ""
+        val declaredLen = body.contentLength()
+        if (declaredLen > maxBytes) {
+            throw ResponseTooLargeException()
         }
-    } catch (_: IOException) {
-        WebDavResult.Failure("网络请求失败，请检查网络或 WebDAV 服务地址")
-    } catch (_: Exception) {
-        WebDavResult.Failure("WebDAV 请求处理异常")
+        val stream = body.byteStream()
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            if (call.isCanceled()) throw IOException("canceled")
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) {
+                throw ResponseTooLargeException()
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(StandardCharsets.UTF_8.name())
     }
 
     private fun baseRequestBuilder(url: HttpUrl, config: WebDavConfig): Request.Builder {
@@ -232,6 +288,7 @@ class WebDavClient internal constructor(
             .filter { it.isNotEmpty() && it != "." && it != ".." }
 
     companion object {
+        const val MAX_RESPONSE_BYTES: Int = 10 * 1024 * 1024 // 10 MiB
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SNAPSHOT_NAME_REGEX = Regex("^finspark_backup_[0-9]{8}_[0-9]{6}\\.json$")
@@ -269,6 +326,8 @@ class WebDavClient internal constructor(
 
                 var insideResponse = false
                 var href: String? = null
+                val sizeBuffer = StringBuilder()
+                val lastModifiedBuffer = StringBuilder()
                 var sizeBytes: Long? = null
                 var lastModified: String? = null
                 var isCollection = false
@@ -284,41 +343,53 @@ class WebDavClient internal constructor(
                                 "response" -> {
                                     insideResponse = true
                                     href = null
+                                    sizeBuffer.setLength(0)
+                                    lastModifiedBuffer.setLength(0)
                                     sizeBytes = null
                                     lastModified = null
                                     isCollection = false
                                 }
+                                "getcontentlength" -> if (insideResponse) sizeBuffer.setLength(0)
+                                "getlastmodified" -> if (insideResponse) lastModifiedBuffer.setLength(0)
                                 "collection" -> if (insideResponse) isCollection = true
                             }
                         }
                         XmlPullParser.TEXT -> {
                             if (insideResponse && currentTag != null) {
-                                val text = parser.text?.trim().orEmpty()
+                                val text = parser.text.orEmpty()
                                 if (text.isNotEmpty()) {
                                     when (currentTag) {
-                                        "href" -> href = (href ?: "") + text
-                                        "getcontentlength" -> sizeBytes = text.toLongOrNull()
-                                        "getlastmodified" -> lastModified = text
+                                        "href" -> href = (href ?: "") + text.trim()
+                                        "getcontentlength" -> sizeBuffer.append(text)
+                                        "getlastmodified" -> lastModifiedBuffer.append(text)
                                     }
                                 }
                             }
                         }
                         XmlPullParser.END_TAG -> {
                             val local = parser.name.lowercase()
-                            if (local == "response" && insideResponse) {
-                                if (!isCollection && !href.isNullOrBlank()) {
-                                    val candidate = extractFileNameFromHref(href!!)
-                                    if (candidate != null && isSafeSnapshotFileName(candidate)) {
-                                        results.add(
-                                            WebDavSnapshot(
-                                                fileName = candidate,
-                                                sizeBytes = sizeBytes,
-                                                lastModified = lastModified,
-                                            ),
-                                        )
-                                    }
+                            when (local) {
+                                "getcontentlength" -> if (insideResponse) {
+                                    sizeBytes = sizeBuffer.toString().trim().toLongOrNull()
                                 }
-                                insideResponse = false
+                                "getlastmodified" -> if (insideResponse) {
+                                    lastModified = lastModifiedBuffer.toString().trim().ifEmpty { null }
+                                }
+                                "response" -> if (insideResponse) {
+                                    if (!isCollection && !href.isNullOrBlank()) {
+                                        val candidate = extractFileNameFromHref(href!!)
+                                        if (candidate != null && isSafeSnapshotFileName(candidate)) {
+                                            results.add(
+                                                WebDavSnapshot(
+                                                    fileName = candidate,
+                                                    sizeBytes = sizeBytes,
+                                                    lastModified = lastModified,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                    insideResponse = false
+                                }
                             }
                             currentTag = null
                         }

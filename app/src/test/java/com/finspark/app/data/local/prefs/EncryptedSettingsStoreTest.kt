@@ -189,4 +189,38 @@ class EncryptedSettingsStoreTest {
         assertTrue(overflow is AiRuleMutationResult.LimitReached)
         assertEquals(AiCustomRulesConfig.MAX_RULES, store.getAiCustomRules().rules.size)
     }
+
+    @Test
+    fun transientKeystoreIoException_doesNotEraseStoredCiphertext() = runTest {
+        val dsFile = File(tempFolder.root, "enc_settings_transient.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) { dsFile }
+        val realCrypto = InMemoryTinkCryptoProvider()
+        val store = EncryptedSettingsStore(dataStore, realCrypto)
+
+        store.saveWebDavConfig(
+            WebDavConfig(
+                serverUrl = "https://dav.example.com/dav",
+                remoteDir = "FinSpark",
+                username = "alice",
+                password = "secret",
+            ),
+        )
+        val originalCipher = dataStore.data.first()[EncryptedSettingsStore.KEY_WEBDAV_CONFIG_ENC]
+
+        val flakyCrypto = object : CryptoProvider {
+            override fun encrypt(plaintext: String, associatedData: String): String =
+                throw java.io.IOException("transient keystore unavailable")
+            override fun decrypt(ciphertextBase64: String, associatedData: String): String =
+                throw java.io.IOException("transient keystore unavailable")
+        }
+        val flakyStore = EncryptedSettingsStore(dataStore, flakyCrypto)
+        val state = flakyStore.getWebDavConfig()
+        assertNull(state.config)
+        assertFalse(state.isCorrupted)
+        assertFalse(state.wasClearedDueToDecryptionFailure)
+        // Stored ciphertext MUST remain intact
+        assertEquals(originalCipher, dataStore.data.first()[EncryptedSettingsStore.KEY_WEBDAV_CONFIG_ENC])
+        assertFalse(TinkCryptoManager.isPermanentKeysetCorruption(java.io.IOException("transient")))
+        assertTrue(TinkCryptoManager.isPermanentKeysetCorruption(java.security.GeneralSecurityException("bad key")))
+    }
 }

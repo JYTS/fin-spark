@@ -157,4 +157,41 @@ class WebDavClientTest {
         val authFail = client.testConnection(config)
         assertTrue(authFail is WebDavResult.Failure && authFail.httpCode == 401)
     }
+
+    @Test
+    fun `rejects oversized response body and parses fragmented XML text nodes`() = runTest {
+        val client = WebDavClient(
+            httpClient = WebDavClient.defaultHttpClient(),
+            allowHttpForTesting = true,
+        )
+        val config = WebDavConfig(
+            serverUrl = server.url("/dav").toString(),
+            remoteDir = "FinSpark/Snapshots",
+            username = "alice",
+            password = "app-password",
+        )
+        val oversized = ByteArray(WebDavClient.MAX_RESPONSE_BYTES + 1) { 'a'.code.toByte() }
+        server.enqueue(MockResponse().setResponseCode(200).setBody(okio.Buffer().write(oversized)))
+        val dlFail = client.downloadSnapshot(config, "finspark_backup_20261222_121530.json")
+        assertTrue(dlFail is WebDavResult.Failure)
+        assertTrue((dlFail as WebDavResult.Failure).message.contains("10 MB"))
+        server.takeRequest()
+
+        val entityXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response>
+                <d:href>/dav/FinSpark/Snapshots/finspark_backup_20261225_010203.json</d:href>
+                <d:propstat><d:prop>
+                  <d:getcontentlength>40&#x39;6</d:getcontentlength>
+                  <d:getlastmodified>Fri, 25 Dec 2026 &#x30;1:02:03 GMT</d:getlastmodified>
+                </d:prop></d:propstat>
+              </d:response>
+            </d:multistatus>
+        """.trimIndent()
+        val parsed = WebDavClient.parsePropfindSnapshots(entityXml) as WebDavResult.Success
+        assertEquals(1, parsed.data.size)
+        assertEquals(4096L, parsed.data[0].sizeBytes)
+        assertEquals("Fri, 25 Dec 2026 01:02:03 GMT", parsed.data[0].lastModified)
+    }
 }
