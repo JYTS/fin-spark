@@ -896,4 +896,127 @@ class PendingCaptureRepositoryAndMigrationTest {
             db.pendingCaptureDao().getById(suspected.entity.id)!!.status,
         )
     }
+
+    @Test
+    fun `commitReconciledDrafts rolls back entire batch on failure and EnrichOrDropAutoPending stays idempotent after 5m`() = runTest {
+        var ledgerChangedHits = 0
+        val trackedRepo = PendingCaptureRepository(
+            database = db,
+            clock = mutableClock,
+            zoneId = zoneId,
+            onLedgerChanged = { ledgerChangedHits++ },
+        )
+
+        val pendingRow = trackedRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1500L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "微信支付支出",
+            rawTitle = "微信支付",
+            rawContent = "付款¥15.00",
+            occurredAt = currentMillis,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        val localDate = java.time.Instant.ofEpochMilli(currentMillis).atZone(zoneId).toLocalDate()
+        val failed = trackedRepo.commitReconciledDrafts(
+            listOf(
+                ReconcileDraftAction(
+                    key = "first_ok",
+                    resolution = com.finspark.app.domain.dedup.DraftDuplicateResolution.CREATE_NEW,
+                    type = TransactionType.EXPENSE,
+                    amountCents = 1500L,
+                    categoryId = foodCategoryId,
+                    note = "瑞幸咖啡",
+                    occurredAt = currentMillis,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.EXACT_SECOND,
+                    localDate = localDate,
+                    source = TransactionSource.AI_IMAGE,
+                    matchedPendingId = pendingRow.entity.id,
+                ),
+                ReconcileDraftAction(
+                    key = "second_missing_target",
+                    resolution = com.finspark.app.domain.dedup.DraftDuplicateResolution.UPDATE_EXISTING,
+                    type = TransactionType.EXPENSE,
+                    amountCents = 2000L,
+                    categoryId = foodCategoryId,
+                    note = "已删原记录",
+                    occurredAt = currentMillis,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.EXACT_SECOND,
+                    localDate = localDate,
+                    source = TransactionSource.AI_IMAGE,
+                    targetTransactionId = 999_999L,
+                ),
+            ),
+        )
+        assertTrue(failed is ReconcileCommitResult.Failure)
+        assertEquals(0, ledgerChangedHits)
+        // First insert and pending dismissal must BOTH be rolled back atomically
+        assertTrue(
+            db.transactionDao().findWithDetailsByTypeAmountAndRange(
+                type = "EXPENSE",
+                amountCents = 1500L,
+                minOccurredAt = currentMillis - 60_000L,
+                maxOccurredAt = currentMillis + 60_000L,
+            ).isEmpty(),
+        )
+        assertEquals(
+            PendingCaptureEntity.STATUS_PENDING,
+            db.pendingCaptureDao().getById(pendingRow.entity.id)!!.status,
+        )
+
+        // EnrichOrDropAutoPending writes tombstone so exact notification replay > 5m later is still idempotent
+        val bankTime = currentMillis + 60_000L
+        currentMillis = bankTime
+        val bankPending = trackedRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "招商银行",
+            amountCents = 2900L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = otherExpenseCategoryId,
+            note = "招商银行 · 银行消费",
+            rawTitle = "招商银行",
+            rawContent = "消费29.00元",
+            occurredAt = bankTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        ) as IngestCaptureResult.Created
+
+        val wxTime = bankTime + 5_000L
+        currentMillis = wxTime
+        val enriched = trackedRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2900L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "麦当劳",
+            rawTitle = "微信支付",
+            rawContent = "已向麦当劳付款¥29.00",
+            occurredAt = wxTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        )
+        assertTrue(enriched is IngestCaptureResult.EnrichedExistingPending)
+
+        // Dismiss the enriched bank pending and replay the exact WeChat notification 6 minutes later
+        assertTrue(trackedRepo.dismissCapture(bankPending.entity.id))
+        currentMillis = wxTime + 6 * 60_000L
+        val replayed = trackedRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 2900L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "麦当劳",
+            rawTitle = "微信支付",
+            rawContent = "已向麦当劳付款¥29.00",
+            occurredAt = wxTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        )
+        assertEquals(IngestCaptureResult.DroppedSameSourceDuplicate, replayed)
+    }
 }

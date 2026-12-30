@@ -341,6 +341,19 @@ class PendingCaptureRepository(
                                     suggestedCategoryId = enriched.categoryId,
                                     sourceAppLabel = sourceAppLabel,
                                 )
+                                // Preserve replay idempotency beyond 5 minutes without consuming a tx tombstone slot
+                                insertDedupTombstone(
+                                    externalId = externalId,
+                                    fingerprint = fingerprint,
+                                    effectivePackage = effectivePackage,
+                                    sourceAppLabel = sourceAppLabel,
+                                    amountCents = amountCents,
+                                    type = type,
+                                    occurredAt = occurredAt,
+                                    capturedAt = now,
+                                    parseEngine = parseEngine,
+                                    tombstoneHint = null,
+                                )
                                 return@withTransaction IngestCaptureResult.EnrichedExistingPending(
                                     existingRow.copy(
                                         note = enriched.note,
@@ -1402,7 +1415,10 @@ class PendingCaptureRepository(
         val explicitId = action.matchedPendingId
         if (explicitId != null && explicitId !in alreadyDismissed) {
             val row = pendingCaptureDao.getById(explicitId)
-            if (row != null && row.status == PendingCaptureEntity.STATUS_PENDING) {
+            if (row != null &&
+                row.status == PendingCaptureEntity.STATUS_PENDING &&
+                row.type == action.type.dbValue
+            ) {
                 if (pendingCaptureDao.updateStatus(explicitId, PendingCaptureEntity.STATUS_DISMISSED) > 0) {
                     return explicitId
                 }

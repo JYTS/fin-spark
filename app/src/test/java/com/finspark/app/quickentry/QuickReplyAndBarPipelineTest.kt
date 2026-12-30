@@ -311,6 +311,57 @@ class QuickReplyAndBarPipelineTest {
     }
 
     @Test
+    fun `stageQuickReplyDrafts flags matching committed tx as suspected duplicate while keeping same-amount distinct merchants clean`() = runTest {
+        val foodCatId = db.categoryDao().getByTypeAndName("EXPENSE", "餐饮")!!.id
+        val transportCatId = db.categoryDao().getByTypeAndName("EXPENSE", "交通")!!.id
+        val now = fixedInstant.toEpochMilli()
+
+        // Existing committed lunch ¥32.00
+        db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 3200L,
+                type = "EXPENSE",
+                categoryId = foodCatId,
+                note = "老乡鸡",
+                occurredAt = now - 30_000L,
+                createdAt = now - 30_000L,
+                updatedAt = now - 30_000L,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+            ),
+        )
+
+        val staged = pendingCaptureRepository.stageQuickReplyDrafts(
+            listOf(
+                com.finspark.app.data.repository.QuickReplyDraftInput(
+                    amountCents = 3200L,
+                    type = TransactionType.EXPENSE,
+                    categoryId = foodCatId,
+                    note = "午饭",
+                    occurredAt = now,
+                    source = TransactionSource.AI_TEXT,
+                    parseEngine = PendingCaptureEntity.ENGINE_AI_FALLBACK,
+                    rawContent = "午饭32，打车32",
+                ),
+                com.finspark.app.data.repository.QuickReplyDraftInput(
+                    amountCents = 3200L,
+                    type = TransactionType.EXPENSE,
+                    categoryId = transportCatId,
+                    note = "打车",
+                    occurredAt = now,
+                    source = TransactionSource.AI_TEXT,
+                    parseEngine = PendingCaptureEntity.ENGINE_AI_FALLBACK,
+                    rawContent = "午饭32，打车32",
+                ),
+            ),
+        )
+        assertEquals(2, staged.size)
+        val lunch = staged.first { it.note == "午饭" }
+        val taxi = staged.first { it.note == "打车" }
+        assertTrue(lunch.isSuspectedDuplicate)
+        assertFalse(taxi.isSuspectedDuplicate)
+    }
+
+    @Test
     fun `unparseable text without AI triggers fallback notification with prefill`() = runTest {
         val outcome = processor.process("昨天和朋友聚餐")
         assertTrue(outcome is QuickReplyOutcome.FallbackNeeded)
