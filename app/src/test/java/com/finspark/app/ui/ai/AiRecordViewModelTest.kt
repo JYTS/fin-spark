@@ -14,14 +14,23 @@ import com.finspark.app.ai.client.OpenAiCompatibleClient
 import com.finspark.app.ai.image.ScreenshotProcessor
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.capture.AutoCaptureNotifier
+import com.finspark.app.capture.PaymentRuleParser
+import com.finspark.app.capture.PaymentSourceRegistry
 import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.db.PrepopulateCallback
+import com.finspark.app.data.local.db.TransactionEntity
 import com.finspark.app.data.local.prefs.AiModelProfile
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.local.prefs.InMemoryTinkCryptoProvider
 import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.IngestCaptureResult
+import com.finspark.app.data.repository.PendingCaptureRepository
+import com.finspark.app.data.repository.ReconcileCommitSummary
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import java.time.Clock
@@ -75,6 +84,7 @@ class AiRecordViewModelTest {
     private lateinit var categoryRepo: CategoryRepository
     private lateinit var tagRepo: TagRepository
     private lateinit var txRepo: TransactionRepository
+    private lateinit var pendingRepo: PendingCaptureRepository
 
     @Before
     fun setUp() {
@@ -99,6 +109,7 @@ class AiRecordViewModelTest {
         categoryRepo = CategoryRepository(database)
         tagRepo = TagRepository(database)
         txRepo = TransactionRepository(database, fixedClock)
+        pendingRepo = PendingCaptureRepository(database, fixedClock, zone)
     }
 
     @After
@@ -132,6 +143,7 @@ class AiRecordViewModelTest {
             categoryRepository = categoryRepo,
             tagRepository = tagRepo,
             transactionRepository = txRepo,
+            pendingCaptureRepository = pendingRepo,
             clock = fixedClock,
             zoneId = zone,
         )
@@ -215,9 +227,9 @@ class AiRecordViewModelTest {
         // Commit batch atomically
         var committedCount = 0
         var committedMonth: YearMonth? = null
-        vm.commitAllDrafts { count, latestMonth ->
-            committedCount = count
-            committedMonth = latestMonth
+        vm.commitAllDrafts { summary ->
+            committedCount = summary.createdCount
+            committedMonth = summary.latestMonth
         }
         advanceUntilIdle()
 
@@ -259,6 +271,7 @@ class AiRecordViewModelTest {
             categoryRepository = categoryRepo,
             tagRepository = tagRepo,
             transactionRepository = txRepo,
+            pendingCaptureRepository = pendingRepo,
             clock = fixedClock,
             zoneId = zone,
         )
@@ -310,6 +323,7 @@ class AiRecordViewModelTest {
             categoryRepository = categoryRepo,
             tagRepository = tagRepo,
             transactionRepository = txRepo,
+            pendingCaptureRepository = pendingRepo,
             clock = fixedClock,
             zoneId = zone,
         )
@@ -367,7 +381,7 @@ class AiRecordViewModelTest {
         // Archive "交通" again right before commit -> batch commit rolls back cleanly with error message
         categoryRepo.archiveCategory(transit.id)
         var committed = 0
-        vm.commitAllDrafts { count, _ -> committed = count }
+        vm.commitAllDrafts { summary -> committed = summary.createdCount }
         advanceUntilIdle()
         assertEquals(0, committed)
         assertNotNull(vm.uiState.value.errorMessage)
@@ -375,7 +389,7 @@ class AiRecordViewModelTest {
 
         // Restore "交通" and commit successfully -> persisted AI_IMAGE has rawContent == null
         categoryRepo.restoreCategory(transit.id)
-        vm.commitAllDrafts { count, _ -> committed = count }
+        vm.commitAllDrafts { summary -> committed = summary.createdCount }
         advanceUntilIdle()
         assertEquals(1, committed)
         val saved = txRepo.observeByRange(0L, Long.MAX_VALUE).first().single()
@@ -384,6 +398,176 @@ class AiRecordViewModelTest {
         assertEquals(2_650L, saved.amountCents)
         assertNull(vm.uiState.value.selectedImageUri)
         pngFile.delete()
+    }
+
+    @Test
+    fun dedupReconciliation_singleEnrich_multiOneToOneAndAllSkip() = runTest(testDispatcher) {
+        store.upsertAiProfile(
+            AiModelProfile(
+                id = "ds",
+                name = "DeepSeek",
+                baseUrl = server.url("/").toString(),
+                apiKey = "sk-test",
+                modelName = "deepseek-chat",
+                supportsVision = false,
+            ),
+        )
+        val otherExpenseId = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "其他" }.id
+        val foodId = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }.id
+        val cancelledPendingIds = mutableListOf<Long>()
+        val fakeNotifier = object : AutoCaptureNotifier {
+            override fun notifyPendingCapture(capture: PendingCaptureEntity, showQuickActions: Boolean) = Unit
+            override fun cancelCaptureNotification(captureId: Long) { cancelledPendingIds.add(captureId) }
+            override fun notifyAutoCommitted(
+                transactionId: Long,
+                sourceLabel: String,
+                amountCents: Long,
+                type: TransactionType,
+                categoryName: String?,
+                note: String,
+            ) = Unit
+            override fun cancelCommittedNotification(transactionId: Long) = Unit
+        }
+
+        // Seed rough bank auto-captured tx at 12:00:35 Asia/Shanghai (fixedClock = 2026-12-22 12:00:00+08:00)
+        val roughTxId = database.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 1800L,
+                type = "EXPENSE",
+                categoryId = otherExpenseId,
+                note = "招商银行 · 银行消费",
+                occurredAt = fixedClock.millis() + 35_000L,
+                createdAt = fixedClock.millis() + 35_000L,
+                updatedAt = fixedClock.millis() + 35_000L,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:rough18:1",
+            ),
+        )
+        // Seed a pending notification for ¥12.00 that multi-draft commit should auto-dismiss
+        val pending12 = pendingRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1200L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodId,
+            note = "微信支付支出",
+            rawTitle = "微信支付",
+            rawContent = "付款¥12.00",
+            occurredAt = fixedClock.millis() + 10_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        val vm = AiRecordViewModel(
+            encryptedSettingsStore = store,
+            openAiCompatibleClient = client,
+            screenshotProcessor = screenshotProcessor,
+            aiRecordParser = AiRecordParser(),
+            categoryRepository = categoryRepo,
+            tagRepository = tagRepo,
+            transactionRepository = txRepo,
+            pendingCaptureRepository = pendingRepo,
+            clock = fixedClock,
+            zoneId = zone,
+            autoCaptureNotifier = fakeNotifier,
+        )
+        advanceUntilIdle()
+
+        // 1. Multi-draft: two ¥18 coffees + one ¥12 snack -> 1-to-1 claims only first ¥18 as SKIP, keeps second ¥18 & ¥12 as CREATE_NEW
+        vm.updateTextInput("瑞幸18，瑞幸18，包子12")
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"choices":[{"message":{"content":"{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"餐饮\",\"date\":\"2026-12-22\",\"time\":\"12:00\",\"note\":\"瑞幸咖啡\"},{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"餐饮\",\"date\":\"2026-12-22\",\"time\":\"12:00\",\"note\":\"瑞幸咖啡\"},{\"type\":\"EXPENSE\",\"amount\":\"12.00\",\"categoryName\":\"餐饮\",\"date\":\"2026-12-22\",\"time\":\"12:00\",\"note\":\"包子铺\"}]}"}}]}
+                """.trimIndent(),
+            ),
+        )
+        vm.parseText()
+        advanceUntilIdle()
+        var waited = 0
+        while (vm.uiState.value.isParsing && waited < 60) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+
+        val drafts = vm.uiState.value.drafts
+        assertEquals(3, drafts.size)
+        assertEquals(DraftDuplicateResolution.SKIP, drafts[0].resolution)
+        assertEquals(roughTxId, drafts[0].duplicateMatch?.matchedTransaction?.id)
+        assertEquals(DraftDuplicateResolution.CREATE_NEW, drafts[1].resolution)
+        assertNull(drafts[1].duplicateMatch?.matchedTransaction)
+        assertEquals(DraftDuplicateResolution.CREATE_NEW, drafts[2].resolution)
+        assertEquals(pending12.entity.id, drafts[2].duplicateMatch?.matchedPending?.id)
+
+        // User switches first draft from SKIP -> UPDATE_EXISTING; editing note preserves userOverrodeAction
+        vm.updateDraftResolution(drafts[0].draftKey, DraftDuplicateResolution.UPDATE_EXISTING)
+        vm.updateDraftNote(drafts[0].draftKey, "瑞幸生椰拿铁")
+        advanceUntilIdle()
+        assertEquals(DraftDuplicateResolution.UPDATE_EXISTING, vm.uiState.value.drafts[0].resolution)
+
+        var multiSummary: ReconcileCommitSummary? = null
+        vm.commitAllDrafts { multiSummary = it }
+        advanceUntilIdle()
+        assertNotNull(multiSummary)
+        assertEquals(2, multiSummary!!.createdCount)
+        assertEquals(1, multiSummary!!.updatedCount)
+        assertEquals(listOf(pending12.entity.id), cancelledPendingIds)
+        assertEquals("瑞幸生椰拿铁", database.transactionDao().getEntityById(roughTxId)!!.note)
+        assertEquals("auto:com.android.mms:rough18:1", database.transactionDao().getEntityById(roughTxId)!!.externalId)
+
+        // 2. Single-draft hitting already rich tx with extra suggested tag -> recommends UPDATE_EXISTING;
+        //    if user switches to SKIP -> allDraftsSkipped == true and does NOT write DB or create suggested tags
+        val txCountBeforeSkip = txRepo.observeByRange(0L, Long.MAX_VALUE).first().size
+        vm.updateTextInput("瑞幸生椰拿铁 18")
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"choices":[{"message":{"content":"{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"餐饮\",\"date\":\"2026-12-22\",\"time\":\"12:00\",\"note\":\"瑞幸生椰拿铁\",\"tags\":[\"不应新建标签\"]}]}"}}]}
+                """.trimIndent(),
+            ),
+        )
+        vm.parseText()
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isParsing && waited < 60) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertEquals(DraftDuplicateResolution.UPDATE_EXISTING, vm.uiState.value.drafts.single().resolution)
+        vm.updateDraftResolution(vm.uiState.value.drafts.single().draftKey, DraftDuplicateResolution.SKIP)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.allDraftsSkipped)
+        assertTrue(vm.uiState.value.allDraftsValid)
+
+        var skipSummary: ReconcileCommitSummary? = null
+        vm.commitAllDrafts { skipSummary = it }
+        advanceUntilIdle()
+        assertEquals(0, skipSummary!!.totalMutatedCount)
+        assertEquals(1, skipSummary!!.skippedCount)
+        assertNull(skipSummary!!.latestMonth)
+        assertEquals(txCountBeforeSkip, txRepo.observeByRange(0L, Long.MAX_VALUE).first().size)
+        assertFalse(tagRepo.observeAll().first().any { it.name == "不应新建标签" })
+
+        // 3. Single-draft hitting already rich tx WITHOUT extra info -> defaults directly to SKIP
+        vm.updateTextInput("瑞幸生椰拿铁 18")
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"choices":[{"message":{"content":"{\"items\":[{\"type\":\"EXPENSE\",\"amount\":\"18.00\",\"categoryName\":\"餐饮\",\"date\":\"2026-12-22\",\"time\":\"12:00\",\"note\":\"瑞幸生椰拿铁\"}]}"}}]}
+                """.trimIndent(),
+            ),
+        )
+        vm.parseText()
+        advanceUntilIdle()
+        waited = 0
+        while (vm.uiState.value.isParsing && waited < 60) {
+            Thread.sleep(20)
+            advanceUntilIdle()
+            waited++
+        }
+        assertTrue(vm.uiState.value.allDraftsSkipped)
+        assertEquals(DraftDuplicateResolution.SKIP, vm.uiState.value.drafts.single().resolution)
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {

@@ -36,8 +36,10 @@ object FinSparkViewModelFactory {
                 categoryRepository = container.categoryRepository,
                 tagRepository = container.tagRepository,
                 transactionRepository = container.transactionRepository,
+                pendingCaptureRepository = container.pendingCaptureRepository,
                 clock = container.clock,
                 zoneId = container.zoneId,
+                autoCaptureNotifier = container.autoCaptureNotifier,
             )
         }
         initializer {
@@ -86,8 +88,10 @@ object FinSparkViewModelFactory {
                 categoryRepository = container.categoryRepository,
                 tagRepository = container.tagRepository,
                 transactionRepository = container.transactionRepository,
+                pendingCaptureRepository = container.pendingCaptureRepository,
                 clock = container.clock,
                 zoneId = container.zoneId,
+                autoCaptureNotifier = container.autoCaptureNotifier,
             )
         }
         initializer {

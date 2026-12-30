@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.finspark.app.R
 import com.finspark.app.ai.report.AiInsightsPeriod
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.finSparkTopBarPadding
@@ -107,6 +108,7 @@ fun AiHubScreen(
     // Shared settings nav
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onUpdateDraftResolution: (String, DraftDuplicateResolution) -> Unit = { _, _ -> },
     onAddCustomRule: (String, (String?) -> Unit) -> Unit = { _, _ -> },
     onUpdateCustomRule: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     onToggleCustomRule: (String, Boolean) -> Unit = { _, _ -> },
@@ -396,6 +398,8 @@ fun AiHubScreen(
                                 onCreateTagForDraft = onCreateTagForDraft,
                                 onRemoveDraft = onRemoveDraft,
                                 onAdoptCategorySuggestion = onAdoptCategorySuggestion,
+                                onUpdateDraftResolution = onUpdateDraftResolution,
+                                zoneId = zoneId,
                                 onCommitDrafts = onCommitDrafts,
                                 onOpenAiModelSettings = onOpenAiModelSettings,
                                 enabledCustomRuleCount = recordUiState.enabledCustomRuleCount,

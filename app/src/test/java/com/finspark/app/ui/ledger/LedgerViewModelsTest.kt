@@ -3,11 +3,20 @@ package com.finspark.app.ui.ledger
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.finspark.app.capture.AutoCaptureNotifier
+import com.finspark.app.capture.PaymentRuleParser
+import com.finspark.app.capture.PaymentSourceRegistry
 import com.finspark.app.data.local.db.FinSparkDatabase
+import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.db.PrepopulateCallback
+import com.finspark.app.data.local.db.TransactionEntity
 import com.finspark.app.data.repository.CategoryRepository
+import com.finspark.app.data.repository.IngestCaptureResult
+import com.finspark.app.data.repository.PendingCaptureRepository
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
+import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import java.time.Clock
 import java.time.Instant
@@ -47,6 +56,7 @@ class LedgerViewModelsTest {
     private lateinit var categoryRepo: CategoryRepository
     private lateinit var tagRepo: TagRepository
     private lateinit var txRepo: TransactionRepository
+    private lateinit var pendingRepo: PendingCaptureRepository
 
     @Before
     fun setUp() {
@@ -61,6 +71,7 @@ class LedgerViewModelsTest {
         categoryRepo = CategoryRepository(database)
         tagRepo = TagRepository(database)
         txRepo = TransactionRepository(database, fixedClock)
+        pendingRepo = PendingCaptureRepository(database, fixedClock, zone)
     }
 
     @After
@@ -72,7 +83,7 @@ class LedgerViewModelsTest {
     @Test
     fun quickRecordAndHomeViewModels_saveExpressionKeepOpenAndEditDeleteFlow() = runTest(testDispatcher) {
         val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
-        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
+        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, pendingRepo, fixedClock, zone)
 
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
         val quickCollector = backgroundScope.launch { quickVm.uiState.collect {} }
@@ -169,7 +180,7 @@ class LedgerViewModelsTest {
 
     @Test
     fun quickRecordViewModel_immediateTypeSwitchAndSaveUsesIncomeCategoryWithoutRace() = runTest(testDispatcher) {
-        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
+        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, pendingRepo, fixedClock, zone)
         val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
 
@@ -194,7 +205,7 @@ class LedgerViewModelsTest {
     @Test
     fun viewModels_handleValidationErrorsDateShortcutsMonthSteppingAndTagToggle() = runTest(testDispatcher) {
         val homeVm = LedgerHomeViewModel(txRepo, fixedClock, zone, testDispatcher)
-        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, fixedClock, zone)
+        val quickVm = QuickRecordViewModel(categoryRepo, tagRepo, txRepo, pendingRepo, fixedClock, zone)
         val homeCollector = backgroundScope.launch { homeVm.uiState.collect {} }
         advanceUntilIdle()
 
@@ -252,5 +263,116 @@ class LedgerViewModelsTest {
         assertEquals(setOf(tagId), quickVm.uiState.value.selectedTagIds)
 
         homeCollector.cancel()
+    }
+
+    @Test
+    fun quickRecordViewModel_rapidSaveTriggers3MinDuplicateDialogPreservingKeepOpenAndPeriodicFixed_andDismissesPending() = runTest(testDispatcher) {
+        val foodCat = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "餐饮" }
+        val otherCat = categoryRepo.observeActiveByType(TransactionType.EXPENSE).first().first { it.name == "其他" }
+        val cancelledPendingIds = mutableListOf<Long>()
+        val fakeNotifier = object : AutoCaptureNotifier {
+            override fun notifyPendingCapture(capture: PendingCaptureEntity, showQuickActions: Boolean) = Unit
+            override fun cancelCaptureNotification(captureId: Long) { cancelledPendingIds.add(captureId) }
+            override fun notifyAutoCommitted(
+                transactionId: Long,
+                sourceLabel: String,
+                amountCents: Long,
+                type: TransactionType,
+                categoryName: String?,
+                note: String,
+            ) = Unit
+            override fun cancelCommittedNotification(transactionId: Long) = Unit
+        }
+
+        // Seed a rough bank auto-committed tx 40 seconds ago
+        val existingTxId = database.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 2500L,
+                type = "EXPENSE",
+                categoryId = otherCat.id,
+                note = "招商银行 · 银行消费",
+                occurredAt = fixedClock.millis() - 40_000L,
+                createdAt = fixedClock.millis() - 40_000L,
+                updatedAt = fixedClock.millis() - 40_000L,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:manual25:1",
+            ),
+        )
+
+        val quickVm = QuickRecordViewModel(
+            categoryRepository = categoryRepo,
+            tagRepository = tagRepo,
+            transactionRepository = txRepo,
+            pendingCaptureRepository = pendingRepo,
+            clock = fixedClock,
+            zoneId = zone,
+            autoCaptureNotifier = fakeNotifier,
+        )
+        val collector = backgroundScope.launch { quickVm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // Rapid save WITHOUT waiting for debounce -> must still catch 3-minute duplicate and show dialog with isSaving=false
+        quickVm.openForCreate()
+        quickVm.selectCategory(foodCat.id)
+        quickVm.togglePeriodicFixed() // explicitly set true to verify preservation
+        "25".forEach { quickVm.onDigit(it) }
+        quickVm.updateNote("老乡鸡")
+        var savedKeepOpen: Boolean? = null
+        quickVm.save(
+            keepOpen = true,
+            currentHomeMonth = YearMonth.of(2026, 12),
+            onSaved = { _, keepOpen -> savedKeepOpen = keepOpen },
+        )
+        advanceUntilIdle()
+
+        assertFalse(quickVm.uiState.value.isSaving)
+        assertNotNull(quickVm.uiState.value.duplicateConfirmDialog)
+        assertEquals(existingTxId, quickVm.uiState.value.duplicateConfirmDialog!!.matchedTransaction.id)
+        assertEquals(true, quickVm.uiState.value.duplicateConfirmDialog!!.keepOpen)
+        assertEquals(null, savedKeepOpen)
+
+        // Choose UPDATE_EXISTING -> enriches existing tx preserving externalId & isPeriodicFixed, honors keepOpen=true
+        quickVm.resolveDuplicateAndSave(DraftDuplicateResolution.UPDATE_EXISTING) { _, keepOpen ->
+            savedKeepOpen = keepOpen
+        }
+        advanceUntilIdle()
+
+        assertEquals(true, savedKeepOpen)
+        assertEquals("", quickVm.uiState.value.expression)
+        assertEquals(null, quickVm.uiState.value.duplicateConfirmDialog)
+        assertEquals(null, quickVm.uiState.value.duplicateMatch)
+        val updatedTx = database.transactionDao().getEntityById(existingTxId)!!
+        assertEquals("老乡鸡", updatedTx.note)
+        assertEquals(foodCat.id, updatedTx.categoryId)
+        assertEquals("auto:com.android.mms:manual25:1", updatedTx.externalId)
+        assertTrue(updatedTx.isPeriodicFixed)
+
+        // Pending capture reconciliation on normal manual save
+        val pendingRow = pendingRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1600L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCat.id,
+            note = "微信支付支出",
+            rawTitle = "微信支付",
+            rawContent = "付款¥16.00",
+            occurredAt = fixedClock.millis() - 15_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        quickVm.openForCreate()
+        "16".forEach { quickVm.onDigit(it) }
+        quickVm.updateNote("面条")
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> }
+        advanceUntilIdle()
+
+        assertEquals(
+            PendingCaptureEntity.STATUS_DISMISSED,
+            database.pendingCaptureDao().getById(pendingRow.entity.id)!!.status,
+        )
+        assertEquals(listOf(pendingRow.entity.id), cancelledPendingIds)
+
+        collector.cancel()
     }
 }

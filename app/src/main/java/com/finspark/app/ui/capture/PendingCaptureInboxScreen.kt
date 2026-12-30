@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.repository.BatchConfirmResult
+import com.finspark.app.data.repository.PendingConflictInfo
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.TransactionType
@@ -106,6 +107,12 @@ fun PendingCaptureInboxScreen(
     onLedgerCommitted: (Int, YearMonth) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onMergeIntoExisting: (
+        captureId: Long,
+        targetTransactionId: Long,
+        onMerged: (YearMonth) -> Unit,
+        onMessage: (String) -> Unit,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     var editingCapture by remember { mutableStateOf<PendingCaptureEntity?>(null) }
 
@@ -212,13 +219,23 @@ fun PendingCaptureInboxScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(items = uiState.items, key = { it.id }) { item ->
+                    val conflict = uiState.conflictsByCaptureId[item.id]
                     PendingCaptureCard(
                         item = item,
+                        conflict = conflict,
                         categoryName = uiState.categoryNameFor(item.type, item.suggestedCategoryId),
                         zoneId = zoneId,
                         enabled = !uiState.isProcessing,
                         onDismiss = { onDismissSingle(item.id) },
                         onEdit = { editingCapture = item },
+                        onMergeIntoExisting = { targetTxId ->
+                            onMergeIntoExisting(
+                                item.id,
+                                targetTxId,
+                                { ym -> onLedgerCommitted(0, ym) },
+                                onShowMessage,
+                            )
+                        },
                         onDirectConfirm = {
                             onConfirmSingle(
                                 item.id,
@@ -268,11 +285,13 @@ fun PendingCaptureInboxScreen(
 @Composable
 private fun PendingCaptureCard(
     item: PendingCaptureEntity,
+    conflict: PendingConflictInfo?,
     categoryName: String?,
     zoneId: ZoneId,
     enabled: Boolean,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
+    onMergeIntoExisting: (Long) -> Unit,
     onDirectConfirm: () -> Unit,
 ) {
     val isIncome = item.type == TransactionType.INCOME.dbValue
@@ -340,22 +359,40 @@ private fun PendingCaptureCard(
                     color = warnBg,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = warnText,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = item.duplicateHint ?: "疑似重复记录，请核对后再入账",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = warnText,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = warnText,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = item.duplicateHint ?: "疑似重复记录，请核对后再入账",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = warnText,
+                            )
+                        }
+                        if (conflict != null) {
+                            val conflictTime = Instant.ofEpochMilli(conflict.occurredAt)
+                                .atZone(zoneId)
+                                .format(CAPTURE_TIME_FORMATTER)
+                            val conflictDesc = conflict.note.ifBlank { conflict.categoryName }
+                            val conflictAmt = LedgerCurrency.formatCentsGrouped(conflict.amountCents)
+                            Text(
+                                text = "冲突记录：$conflictTime · ${conflict.sourceLabel} · ${conflict.categoryName} · $conflictDesc ($conflictAmt)",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = warnText.copy(alpha = 0.9f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -414,8 +451,17 @@ private fun PendingCaptureCard(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 if (item.isSuspectedDuplicate) {
+                    val mergeTargetId = conflict?.takeIf { it.canMergeIntoTarget }?.targetTransactionId
+                    if (mergeTargetId != null) {
+                        OutlinedButton(
+                            enabled = enabled,
+                            onClick = { onMergeIntoExisting(mergeTargetId) },
+                        ) {
+                            Text("合并补全")
+                        }
+                    }
                     Button(enabled = enabled, onClick = onEdit) {
-                        Text("核对并入账")
+                        Text(if (mergeTargetId != null) "仍记新笔" else "核对并入账")
                     }
                 } else {
                     OutlinedButton(enabled = enabled, onClick = onEdit) {

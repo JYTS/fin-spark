@@ -560,7 +560,7 @@ fun AutoCaptureSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "窗口内同金额跨源通知自动合并（若先到银行短信、后到微信/支付宝/美团，会自动补全商户与分类）；超出窗口至 3 分钟内仍标黄人工核对",
+                        text = "窗口内同金额跨源通知自动合并（若先到银行短信、后到微信/支付宝/美团，会自动补全商户与分类）；超出窗口至 3 分钟内仍标黄人工核对。此外，您主动截图/手动/速记后 3 分钟内到达的同金额无冲突延迟通知会自动静默去重（不受此开关影响）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

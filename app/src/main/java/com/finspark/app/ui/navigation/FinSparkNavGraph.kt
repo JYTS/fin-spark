@@ -261,6 +261,40 @@ fun FinSparkAppRoot(
         }
     }
 
+    val handleReconciledSummary: (com.finspark.app.data.repository.ReconcileCommitSummary, Boolean) -> Unit = { summary, closeSheet ->
+        val currentMonth = ledgerHomeViewModel.uiState.value.selectedMonth
+        val latestMonth = summary.latestMonth
+        if (latestMonth != null && latestMonth != currentMonth) {
+            ledgerHomeViewModel.selectMonth(latestMonth)
+        }
+        if (closeSheet) {
+            showQuickRecordSheet = false
+        }
+        val monthNote = if (latestMonth != null && latestMonth != currentMonth) {
+            "（已切换至 ${latestMonth.year}年${latestMonth.monthValue}月）"
+        } else {
+            ""
+        }
+        val pendingNote = if (summary.dismissedPendingCount > 0) {
+            "，已核销 ${summary.dismissedPendingCount} 条待确认通知"
+        } else {
+            ""
+        }
+        val message = when {
+            summary.totalMutatedCount == 0 && summary.skippedCount > 0 ->
+                "已忽略 ${summary.skippedCount} 笔重复记录"
+            summary.createdCount > 0 && summary.updatedCount > 0 ->
+                "已新增 ${summary.createdCount} 笔、更新 ${summary.updatedCount} 笔$pendingNote$monthNote"
+            summary.updatedCount > 0 ->
+                "已更新补全 ${summary.updatedCount} 笔原记录$pendingNote$monthNote"
+            else ->
+                "已成功入账 ${summary.createdCount} 笔流水$pendingNote$monthNote"
+        }
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
     val handleAiCommitted: (Int, java.time.YearMonth, Boolean) -> Unit = { count, latestMonth, closeSheet ->
         val currentMonth = ledgerHomeViewModel.uiState.value.selectedMonth
         if (latestMonth != currentMonth) {
@@ -269,13 +303,15 @@ fun FinSparkAppRoot(
         if (closeSheet) {
             showQuickRecordSheet = false
         }
-        val monthNote = if (latestMonth != currentMonth) {
-            "（已切换至 ${latestMonth.year}年${latestMonth.monthValue}月）"
-        } else {
-            ""
-        }
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar("已成功入账 $count 笔流水$monthNote")
+        if (count > 0) {
+            val monthNote = if (latestMonth != currentMonth) {
+                "（已切换至 ${latestMonth.year}年${latestMonth.monthValue}月）"
+            } else {
+                ""
+            }
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("已成功入账 $count 笔流水$monthNote")
+            }
         }
     }
 
@@ -443,9 +479,10 @@ fun FinSparkAppRoot(
                     onCreateTagForDraft = aiRecordViewModel::createAndSelectTagForDraft,
                     onRemoveDraft = aiRecordViewModel::removeDraft,
                     onAdoptCategorySuggestion = aiRecordViewModel::adoptCategorySuggestion,
+                    onUpdateDraftResolution = aiRecordViewModel::updateDraftResolution,
                     onCommitDrafts = {
-                        aiRecordViewModel.commitAllDrafts { count, latestMonth ->
-                            handleAiCommitted(count, latestMonth, false)
+                        aiRecordViewModel.commitAllDrafts { summary ->
+                            handleReconciledSummary(summary, false)
                         }
                     },
                     onSelectInsightsPeriod = aiInsightsViewModel::selectPeriod,
@@ -604,6 +641,14 @@ fun FinSparkAppRoot(
                         )
                     },
                     onDismissSingle = { id -> pendingCaptureViewModel.dismissSingle(id) },
+                    onMergeIntoExisting = { captureId, targetTxId, onMerged, onMessage ->
+                        pendingCaptureViewModel.mergeIntoExisting(
+                            captureId = captureId,
+                            targetTransactionId = targetTxId,
+                            onMerged = onMerged,
+                            onMessage = onMessage,
+                        )
+                    },
                     onConfirmAllNonDuplicates = pendingCaptureViewModel::confirmAllNonDuplicates,
                     onClearFocus = pendingCaptureViewModel::clearFocus,
                     onLedgerCommitted = { count, latestMonth ->
@@ -689,6 +734,40 @@ fun FinSparkAppRoot(
             onToggleTag = quickRecordViewModel::toggleTag,
             onCreateTag = quickRecordViewModel::createAndSelectTag,
             onTogglePeriodicFixed = quickRecordViewModel::togglePeriodicFixed,
+            onQuickUpdateMatchedTransaction = {
+                quickRecordViewModel.updateMatchedTransactionDirectly(
+                    currentHomeMonth = homeState.selectedMonth,
+                    onSaved = { savedMonth, _ ->
+                        if (savedMonth != homeState.selectedMonth) {
+                            ledgerHomeViewModel.selectMonth(savedMonth)
+                        }
+                        showQuickRecordSheet = false
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("已更新补全原记录")
+                        }
+                    },
+                )
+            },
+            onQuickDismissDuplicateDialog = quickRecordViewModel::dismissDuplicateConfirmDialog,
+            onQuickResolveDuplicateAndSave = { resolution ->
+                quickRecordViewModel.resolveDuplicateAndSave(
+                    resolution = resolution,
+                    onSaved = { savedMonth, stayedOpen ->
+                        if (savedMonth != homeState.selectedMonth) {
+                            ledgerHomeViewModel.selectMonth(savedMonth)
+                        }
+                        if (!stayedOpen) {
+                            showQuickRecordSheet = false
+                            if (resolution == com.finspark.app.domain.dedup.DraftDuplicateResolution.UPDATE_EXISTING) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("已更新补全原记录")
+                                }
+                            }
+                        }
+                    },
+                )
+            },
+            zoneId = app.container.zoneId,
             onSave = { keepOpen ->
                 quickRecordViewModel.save(
                     keepOpen = keepOpen,
@@ -735,9 +814,10 @@ fun FinSparkAppRoot(
             onAiCreateTagForDraft = aiRecordViewModel::createAndSelectTagForDraft,
             onAiRemoveDraft = aiRecordViewModel::removeDraft,
             onAiAdoptCategorySuggestion = aiRecordViewModel::adoptCategorySuggestion,
+            onAiUpdateDraftResolution = aiRecordViewModel::updateDraftResolution,
             onAiCommitDrafts = {
-                aiRecordViewModel.commitAllDrafts { count, latestMonth ->
-                    handleAiCommitted(count, latestMonth, true)
+                aiRecordViewModel.commitAllDrafts { summary ->
+                    handleReconciledSummary(summary, true)
                 }
             },
             onOpenAiModelSettings = {

@@ -71,6 +71,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.finspark.app.domain.calculator.AmountEvalResult
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.Tag
@@ -84,7 +85,10 @@ import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.FinSparkTheme
 import com.finspark.app.ui.theme.tabularNums
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 enum class QuickRecordEntryTab {
     MANUAL,
@@ -110,6 +114,10 @@ fun QuickRecordBottomSheet(
     onSave: (keepOpen: Boolean) -> Unit,
     onDelete: () -> Unit,
     onTogglePeriodicFixed: () -> Unit = {},
+    onQuickUpdateMatchedTransaction: () -> Unit = {},
+    onQuickDismissDuplicateDialog: () -> Unit = {},
+    onQuickResolveDuplicateAndSave: (DraftDuplicateResolution) -> Unit = {},
+    zoneId: ZoneId = ZoneId.systemDefault(),
     aiUiState: AiRecordUiState? = null,
     activeEntryTab: QuickRecordEntryTab = QuickRecordEntryTab.MANUAL,
     onSelectEntryTab: (QuickRecordEntryTab) -> Unit = {},
@@ -130,6 +138,7 @@ fun QuickRecordBottomSheet(
     onAiCreateTagForDraft: (String, String, (String) -> Unit, () -> Unit) -> Unit = { _, _, _, _ -> },
     onAiRemoveDraft: (String) -> Unit = {},
     onAiAdoptCategorySuggestion: (String) -> Unit = {},
+    onAiUpdateDraftResolution: (String, DraftDuplicateResolution) -> Unit = { _, _ -> },
     onAiCommitDrafts: () -> Unit = {},
     onOpenAiModelSettings: () -> Unit = {},
     onAiAddCustomRule: ((String, (String?) -> Unit) -> Unit)? = null,
@@ -230,11 +239,16 @@ fun QuickRecordBottomSheet(
                     onSave = onSave,
                     onDelete = onDelete,
                     onTogglePeriodicFixed = onTogglePeriodicFixed,
+                    onUpdateMatchedTransaction = onQuickUpdateMatchedTransaction,
+                    onDismissDuplicateDialog = onQuickDismissDuplicateDialog,
+                    onResolveDuplicateAndSave = onQuickResolveDuplicateAndSave,
+                    zoneId = zoneId,
                 )
             } else if (aiUiState != null) {
                 AiRecordWorkspaceContent(
                     uiState = aiUiState,
                     inBottomSheet = true,
+                    zoneId = zoneId,
                     textInputOverride = aiTextInput,
                     imageHintOverride = aiImageHintInput,
                     draftAmountOverrides = aiDraftAmounts,
@@ -256,6 +270,7 @@ fun QuickRecordBottomSheet(
                     onCreateTagForDraft = onAiCreateTagForDraft,
                     onRemoveDraft = onAiRemoveDraft,
                     onAdoptCategorySuggestion = onAiAdoptCategorySuggestion,
+                    onUpdateDraftResolution = onAiUpdateDraftResolution,
                     onCommitDrafts = onAiCommitDrafts,
                     onOpenAiModelSettings = onOpenAiModelSettings,
                     enabledCustomRuleCount = aiUiState.enabledCustomRuleCount,
@@ -305,6 +320,10 @@ fun QuickRecordSheetContent(
     modifier: Modifier = Modifier,
     noteInput: String = uiState.note,
     onTogglePeriodicFixed: () -> Unit = {},
+    onUpdateMatchedTransaction: () -> Unit = {},
+    onDismissDuplicateDialog: () -> Unit = {},
+    onResolveDuplicateAndSave: (DraftDuplicateResolution) -> Unit = {},
+    zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     val focusManager = LocalFocusManager.current
     var isNoteFocused by remember { mutableStateOf(false) }
@@ -542,6 +561,71 @@ fun QuickRecordSheetContent(
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
                     color = FinSparkDesign.colors.income,
                 )
+            } else if (!uiState.isEditMode && uiState.duplicateMatch != null) {
+                val match = uiState.duplicateMatch
+                val matchedTx = match.matchedTransaction
+                val matchedPending = match.matchedPending
+                if (matchedTx != null) {
+                    val timeLabel = Instant.ofEpochMilli(matchedTx.occurredAt)
+                        .atZone(zoneId)
+                        .format(QUICK_DUP_TIME_FORMATTER)
+                    val desc = matchedTx.note.ifBlank { matchedTx.categoryName }
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "已有同金额：$timeLabel · ${matchedTx.sourceLabel} · $desc",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !uiState.isSaving) {
+                                        focusManager.clearFocus()
+                                        onUpdateMatchedTransaction()
+                                    },
+                            ) {
+                                Text(
+                                    text = "更新原笔",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
+                } else if (matchedPending != null) {
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "保存时将自动核销待确认通知：${matchedPending.sourceAppLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -669,7 +753,72 @@ fun QuickRecordSheetContent(
             },
         )
     }
+
+    uiState.duplicateConfirmDialog?.let { dialog ->
+        val tx = dialog.matchedTransaction
+        val txTime = Instant.ofEpochMilli(tx.occurredAt)
+            .atZone(zoneId)
+            .format(QUICK_DUP_TIME_FORMATTER)
+        val txAmount = LedgerCurrency.formatCentsGrouped(tx.amountCents)
+        val txDesc = tx.note.ifBlank { tx.categoryName }
+        AlertDialog(
+            onDismissRequest = onDismissDuplicateDialog,
+            title = { Text("检测到 3 分钟内同金额记录") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "账本中刚有一笔同金额记录，是否改为补全原记录，或仍作为新的一笔入账？",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "$txTime · ${tx.sourceLabel} · ${tx.categoryName}",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "$txDesc · $txAmount",
+                                style = MaterialTheme.typography.titleSmall.tabularNums(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { onResolveDuplicateAndSave(DraftDuplicateResolution.CREATE_NEW) },
+                    ) {
+                        Text("仍记新笔")
+                    }
+                    Button(
+                        onClick = { onResolveDuplicateAndSave(DraftDuplicateResolution.UPDATE_EXISTING) },
+                    ) {
+                        Text("更新原笔")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissDuplicateDialog) {
+                    Text("取消")
+                }
+            },
+        )
+    }
 }
+
+private val QUICK_DUP_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 private fun TypeSegmentedToggle(

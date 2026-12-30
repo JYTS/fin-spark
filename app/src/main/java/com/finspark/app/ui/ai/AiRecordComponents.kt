@@ -69,15 +69,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finspark.app.ai.parser.CategorySuggestion
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.dedup.DraftDuplicateMatch
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
+import com.finspark.app.domain.dedup.DuplicateConfidence
 import com.finspark.app.domain.model.Category
+import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionType
 import com.finspark.app.ui.theme.CategoryColorPalette
 import com.finspark.app.ui.theme.CategoryIconMapper
 import com.finspark.app.ui.theme.FinSparkDesign
 import com.finspark.app.ui.theme.tabularNums
+import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,6 +110,8 @@ fun AiRecordWorkspaceContent(
     onCommitDrafts: () -> Unit,
     onOpenAiModelSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onUpdateDraftResolution: (String, DraftDuplicateResolution) -> Unit = { _, _ -> },
+    zoneId: ZoneId = ZoneId.systemDefault(),
     textInputOverride: String = uiState.textInput,
     imageHintOverride: String = uiState.imageHintInput,
     draftAmountOverrides: Map<String, String> = emptyMap(),
@@ -234,6 +242,7 @@ fun AiRecordWorkspaceContent(
                         amountInput = draftAmountOverrides[draft.draftKey] ?: draft.amountInput,
                         noteInput = draftNoteOverrides[draft.draftKey] ?: draft.note,
                         today = uiState.today,
+                        zoneId = zoneId,
                         categories = categoriesForType,
                         allTags = uiState.allTags,
                         enabled = !uiState.isCommitting,
@@ -246,6 +255,7 @@ fun AiRecordWorkspaceContent(
                         onToggleExistingTag = { onToggleDraftTag(draft.draftKey, it) },
                         onRemoveSuggestedTag = { onRemoveSuggestedTag(draft.draftKey, it) },
                         onUpdateNote = { onUpdateDraftNote(draft.draftKey, it) },
+                        onUpdateResolution = { onUpdateDraftResolution(draft.draftKey, it) },
                         onRemove = { onRemoveDraft(draft.draftKey) },
                     )
                 }
@@ -286,12 +296,19 @@ fun AiRecordWorkspaceContent(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("入账中…")
                     } else {
+                        val buttonText = when {
+                            uiState.allDraftsSkipped -> if (inBottomSheet) "忽略并关闭" else "忽略并清空"
+                            uiState.createCount == 0 && uiState.updateCount > 0 ->
+                                if (uiState.updateCount == 1) "更新原记录" else "更新原记录（${uiState.updateCount} 笔）"
+                            uiState.createCount > 0 && uiState.updateCount > 0 ->
+                                "新增 ${uiState.createCount} 笔 · 更新 ${uiState.updateCount} 笔"
+                            uiState.createCount > 0 && uiState.skipCount > 0 ->
+                                "确认入账（${uiState.createCount} 笔，跳过 ${uiState.skipCount} 笔）"
+                            uiState.createCount == 1 -> "确认入账"
+                            else -> "确认入账（${uiState.createCount} 笔）"
+                        }
                         Text(
-                            text = if (uiState.drafts.size == 1) {
-                                "确认入账"
-                            } else {
-                                "确认入账（${uiState.drafts.size} 笔）"
-                            },
+                            text = buttonText,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -754,6 +771,7 @@ private fun AiDraftEditableCard(
     amountInput: String,
     noteInput: String,
     today: LocalDate,
+    zoneId: ZoneId,
     categories: List<Category>,
     allTags: List<Tag>,
     enabled: Boolean,
@@ -766,6 +784,7 @@ private fun AiDraftEditableCard(
     onToggleExistingTag: (Long) -> Unit,
     onRemoveSuggestedTag: (String) -> Unit,
     onUpdateNote: (String) -> Unit,
+    onUpdateResolution: (DraftDuplicateResolution) -> Unit,
     onRemove: () -> Unit,
 ) {
     val isAmountValid = draft.parsedAmountCents != null
@@ -775,13 +794,84 @@ private fun AiDraftEditableCard(
         today.minusDays(1) -> "昨天"
         else -> "${draft.date.monthValue}月${draft.date.dayOfMonth}日"
     }
+    val isSkipped = draft.resolution == DraftDuplicateResolution.SKIP
+    val hasMatchedTx = draft.duplicateMatch?.matchedTransaction != null
+
+    if (isSkipped) {
+        Surface(
+            shape = RoundedCornerShape(FinSparkDesign.CardCorner),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(FinSparkDesign.BorderWidth, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (totalCount > 1) {
+                        Text(
+                            text = "第 ${index + 1} 笔",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "${if (draft.type == TransactionType.INCOME) "+" else "-"}¥$amountInput",
+                        style = MaterialTheme.typography.titleSmall.tabularNums(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = noteInput.ifBlank { dateLabel },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                    ) {
+                        Text(
+                            text = "已跳过",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                draft.duplicateMatch?.let { match ->
+                    DraftDuplicateCompareBanner(
+                        match = match,
+                        currentResolution = draft.resolution,
+                        zoneId = zoneId,
+                        enabled = enabled,
+                        onSelectResolution = onUpdateResolution,
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val cardBorderColor = when {
+        !isAmountValid -> MaterialTheme.colorScheme.error
+        hasMatchedTx -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
 
     Surface(
         shape = RoundedCornerShape(FinSparkDesign.CardCorner),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             FinSparkDesign.BorderWidth,
-            if (isAmountValid) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.error,
+            cardBorderColor,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -789,6 +879,15 @@ private fun AiDraftEditableCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            draft.duplicateMatch?.let { match ->
+                DraftDuplicateCompareBanner(
+                    match = match,
+                    currentResolution = draft.resolution,
+                    zoneId = zoneId,
+                    enabled = enabled,
+                    onSelectResolution = onUpdateResolution,
+                )
+            }
             // Card top row: Draft index + Expense/Income switch + Remove button
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1223,4 +1322,128 @@ private fun AiDraftTagPickerDialog(
             TextButton(onClick = onDismiss) { Text("完成") }
         },
     )
+}
+
+private val AI_DUP_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+@Composable
+private fun DraftDuplicateCompareBanner(
+    match: DraftDuplicateMatch,
+    currentResolution: DraftDuplicateResolution,
+    zoneId: ZoneId,
+    enabled: Boolean,
+    onSelectResolution: (DraftDuplicateResolution) -> Unit,
+) {
+    val matchedTx = match.matchedTransaction
+    val matchedPending = match.matchedPending
+
+    if (matchedTx != null) {
+        val timeText = Instant.ofEpochMilli(matchedTx.occurredAt)
+            .atZone(zoneId)
+            .format(AI_DUP_TIME_FORMATTER)
+        val amountText = LedgerCurrency.formatCentsGrouped(matchedTx.amountCents)
+        val desc = matchedTx.note.ifBlank { matchedTx.categoryName }
+        val badgeTitle = when {
+            match.confidence == DuplicateConfidence.HIGH && match.canEnrichExisting -> "账本已有简略记录，建议补全"
+            match.confidence == DuplicateConfidence.HIGH -> "账本已有相同记录"
+            else -> "同日已有同金额记录，请核对"
+        }
+
+        Surface(
+            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = badgeTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+                Text(
+                    text = "$timeText · ${matchedTx.sourceLabel} · ${matchedTx.categoryName} · $desc ($amountText)",
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.9f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        DraftDuplicateResolution.UPDATE_EXISTING to "更新原记录",
+                        DraftDuplicateResolution.SKIP to "忽略",
+                        DraftDuplicateResolution.CREATE_NEW to "仍记新笔",
+                    ).forEach { (action, label) ->
+                        val selected = currentResolution == action
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                            },
+                            border = BorderStroke(
+                                FinSparkDesign.BorderWidth,
+                                if (selected) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                },
+                            ),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = enabled) { onSelectResolution(action) },
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onSecondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else if (matchedPending != null) {
+        val pendingNote = matchedPending.note.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        Surface(
+            shape = RoundedCornerShape(FinSparkDesign.ControlCorner),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "确认入账后将自动核销待确认通知（${matchedPending.sourceAppLabel}$pendingNote）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            )
+        }
+    }
 }

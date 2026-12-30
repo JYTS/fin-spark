@@ -618,6 +618,65 @@ class AutoCapturePipelineViewModelTest {
     }
 
     @Test
+    fun `PendingCaptureViewModel resolves conflicts reactively and merges pending capture into existing tx`() = runTest {
+        settingsStore.saveAutoCaptureConfig(
+            AutoCaptureConfig(enabled = true, crossSourceAutoDropSeconds = 30),
+        )
+        val otherCat = db.categoryDao().getByTypeAndName("EXPENSE", "其他")!!
+        val roughTxId = db.transactionDao().insert(
+            com.finspark.app.data.local.db.TransactionEntity(
+                amountCents = 3800L,
+                type = "EXPENSE",
+                categoryId = otherCat.id,
+                note = "招商银行 · 银行消费",
+                occurredAt = fixedInstant.toEpochMilli(),
+                createdAt = fixedInstant.toEpochMilli(),
+                updatedAt = fixedInstant.toEpochMilli(),
+                source = com.finspark.app.domain.model.TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:vm38:1",
+            ),
+        )
+        val suspected = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_WECHAT,
+            tag = null,
+            title = "微信支付",
+            content = "微信支付凭证：已向海底捞付款¥38.00",
+            postTimeMillis = fixedInstant.toEpochMilli() + 60_000L,
+            isDebuggable = false,
+        ) as AutoCaptureProcessOutcome.Staged
+        assertTrue(suspected.entity.isSuspectedDuplicate)
+
+        val vm = PendingCaptureViewModel(
+            pendingCaptureRepository = pendingCaptureRepository,
+            categoryRepository = categoryRepository,
+            deepLinkParser = AutoCaptureDeepLinkParser(clock, zoneId),
+            notifier = fakeNotifier,
+        )
+        val job = backgroundScope.launch { vm.uiState.collect {} }
+        var attempts = 0
+        while (vm.uiState.value.conflictsByCaptureId[suspected.entity.id] == null && attempts < 50) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            kotlinx.coroutines.yield()
+            Thread.sleep(20)
+            attempts++
+        }
+        val conflict = vm.uiState.value.conflictsByCaptureId[suspected.entity.id]
+        assertTrue(conflict != null && conflict.targetTransactionId == roughTxId && conflict.canMergeIntoTarget)
+
+        val mergedDeferred = CompletableDeferred<String>()
+        vm.mergeIntoExisting(
+            captureId = suspected.entity.id,
+            targetTransactionId = roughTxId,
+            onMessage = { mergedDeferred.complete(it) },
+        )
+        val msg = awaitWithDrain(mergedDeferred)
+        assertTrue(msg.contains("已合并补全"))
+        assertTrue(fakeNotifier.cancelledIds.contains(suspected.entity.id))
+        assertEquals("海底捞", db.transactionDao().getEntityById(roughTxId)!!.note)
+        job.cancel()
+    }
+
+    @Test
     fun `PendingCaptureViewModel ingests and deduplicates DeepLinks`() = runTest {
         val vm = PendingCaptureViewModel(
             pendingCaptureRepository = pendingCaptureRepository,

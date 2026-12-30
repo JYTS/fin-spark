@@ -11,19 +11,24 @@ import com.finspark.app.data.repository.BatchConfirmResult
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.ConfirmCaptureResult
 import com.finspark.app.data.repository.IngestCaptureResult
+import com.finspark.app.data.repository.MergePendingResult
 import com.finspark.app.data.repository.PendingCaptureRepository
+import com.finspark.app.data.repository.PendingConflictInfo
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.TransactionType
 import java.time.YearMonth
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class PendingCaptureUiState(
     val items: List<PendingCaptureEntity> = emptyList(),
+    val conflictsByCaptureId: Map<Long, PendingConflictInfo> = emptyMap(),
     val pendingCount: Int = 0,
     val expenseCategories: List<Category> = emptyList(),
     val incomeCategories: List<Category> = emptyList(),
@@ -45,6 +50,7 @@ sealed interface DeepLinkHandlingOutcome {
     data class Feedback(val message: String) : DeepLinkHandlingOutcome
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PendingCaptureViewModel(
     private val pendingCaptureRepository: PendingCaptureRepository,
     categoryRepository: CategoryRepository,
@@ -55,15 +61,25 @@ class PendingCaptureViewModel(
     private val focusedCaptureIdFlow = MutableStateFlow<Long?>(null)
     private val isProcessingFlow = MutableStateFlow(false)
 
-    val uiState: StateFlow<PendingCaptureUiState> = combine(
+    private val itemsAndConflictsFlow = combine(
         pendingCaptureRepository.observePending(),
+        pendingCaptureRepository.observeLedgerChangeToken(),
+    ) { items, _ -> items }
+        .mapLatest { items ->
+            val conflicts = pendingCaptureRepository.resolveConflictsForPendingCaptures(items)
+            items to conflicts
+        }
+
+    val uiState: StateFlow<PendingCaptureUiState> = combine(
+        itemsAndConflictsFlow,
         categoryRepository.observeActiveByType(TransactionType.EXPENSE),
         categoryRepository.observeActiveByType(TransactionType.INCOME),
         focusedCaptureIdFlow,
         isProcessingFlow,
-    ) { items, expenseCats, incomeCats, focusedId, processing ->
+    ) { (items, conflicts), expenseCats, incomeCats, focusedId, processing ->
         PendingCaptureUiState(
             items = items,
+            conflictsByCaptureId = conflicts,
             pendingCount = items.size,
             expenseCategories = expenseCats,
             incomeCategories = incomeCats,
@@ -172,6 +188,45 @@ class PendingCaptureViewModel(
                         onMessage("疑似重复记录请点击「核对并入账」确认")
                     }
                     is ConfirmCaptureResult.Failed -> {
+                        onMessage(result.reason)
+                    }
+                }
+            } finally {
+                isProcessingFlow.value = false
+            }
+        }
+    }
+
+    fun mergeIntoExisting(
+        captureId: Long,
+        targetTransactionId: Long,
+        onMerged: (YearMonth) -> Unit = {},
+        onMessage: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            isProcessingFlow.value = true
+            try {
+                when (
+                    val result = pendingCaptureRepository.mergePendingIntoExistingTransaction(
+                        captureId = captureId,
+                        targetTransactionId = targetTransactionId,
+                    )
+                ) {
+                    is MergePendingResult.Merged -> {
+                        notifier.cancelCaptureNotification(captureId)
+                        if (focusedCaptureIdFlow.value == captureId) focusedCaptureIdFlow.value = null
+                        onMerged(result.yearMonth)
+                        onMessage("已合并补全原记录（${result.categoryName}）")
+                    }
+                    MergePendingResult.CaptureNotPending -> {
+                        notifier.cancelCaptureNotification(captureId)
+                        if (focusedCaptureIdFlow.value == captureId) focusedCaptureIdFlow.value = null
+                        onMessage("该待确认记录已处理")
+                    }
+                    MergePendingResult.TargetTransactionMissing -> {
+                        onMessage("原账本记录已不存在，请核对后选择入账或忽略")
+                    }
+                    is MergePendingResult.Failed -> {
                         onMessage(result.reason)
                     }
                 }

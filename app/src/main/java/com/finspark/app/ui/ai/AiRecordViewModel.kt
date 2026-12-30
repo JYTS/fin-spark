@@ -17,6 +17,7 @@ import com.finspark.app.ai.parser.AiParseResult
 import com.finspark.app.ai.parser.AiParsedRecordDraft
 import com.finspark.app.ai.parser.AiRecordParser
 import com.finspark.app.ai.parser.CategorySuggestion
+import com.finspark.app.capture.AutoCaptureNotifier
 import com.finspark.app.data.local.prefs.AiCustomRule
 import com.finspark.app.data.local.prefs.AiCustomRulesConfig
 import com.finspark.app.data.local.prefs.AiProfilesConfig
@@ -24,15 +25,20 @@ import com.finspark.app.data.local.prefs.AiRuleMutationResult
 import com.finspark.app.data.local.prefs.EncryptedSettingsStore
 import com.finspark.app.data.repository.CategoryRepository
 import com.finspark.app.data.repository.CreateCategoryResult
-import com.finspark.app.data.repository.NewTransactionDraft
+import com.finspark.app.data.repository.PendingCaptureRepository
+import com.finspark.app.data.repository.ReconcileCommitResult
+import com.finspark.app.data.repository.ReconcileCommitSummary
+import com.finspark.app.data.repository.ReconcileDraftAction
+import com.finspark.app.data.repository.ReconcileDraftQuery
 import com.finspark.app.data.repository.RestoreCategoryResult
-import com.finspark.app.data.repository.SaveBatchResult
-import com.finspark.app.data.repository.SaveTransactionResult
 import com.finspark.app.data.repository.TagMutationResult
 import com.finspark.app.data.repository.TagRepository
 import com.finspark.app.data.repository.TransactionRepository
 import com.finspark.app.domain.calculator.AmountInputReducer
 import com.finspark.app.domain.calculator.LedgerDateTimeHelper
+import com.finspark.app.domain.dedup.DedupTimePrecision
+import com.finspark.app.domain.dedup.DraftDuplicateMatch
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
 import com.finspark.app.domain.model.Category
 import com.finspark.app.domain.model.Tag
 import com.finspark.app.domain.model.TransactionSource
@@ -40,10 +46,10 @@ import com.finspark.app.domain.model.TransactionType
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.YearMonth
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -71,6 +77,9 @@ data class EditableAiDraft(
     val categorySuggestion: CategorySuggestion? = null,
     val source: TransactionSource,
     val rawContent: String?,
+    val duplicateMatch: DraftDuplicateMatch? = null,
+    val resolution: DraftDuplicateResolution = DraftDuplicateResolution.CREATE_NEW,
+    val userOverrodeAction: Boolean = false,
 ) {
     val parsedAmountCents: Long?
         get() = AiRecordParser.parseAmountCentsStrict(amountInput)
@@ -103,8 +112,18 @@ data class AiRecordUiState(
     val enabledCustomRuleCount: Int
         get() = customRules.count { it.enabled && AiCustomRulesConfig.sanitizeContent(it.content).isNotEmpty() }
     val hasDrafts: Boolean get() = drafts.isNotEmpty()
+    val activeDrafts: List<EditableAiDraft>
+        get() = drafts.filter { it.resolution != DraftDuplicateResolution.SKIP }
+    val createCount: Int
+        get() = drafts.count { it.resolution == DraftDuplicateResolution.CREATE_NEW }
+    val updateCount: Int
+        get() = drafts.count { it.resolution == DraftDuplicateResolution.UPDATE_EXISTING }
+    val skipCount: Int
+        get() = drafts.count { it.resolution == DraftDuplicateResolution.SKIP }
+    val allDraftsSkipped: Boolean
+        get() = drafts.isNotEmpty() && activeDrafts.isEmpty()
     val allDraftsValid: Boolean
-        get() = drafts.isNotEmpty() && drafts.all { it.parsedAmountCents != null }
+        get() = drafts.isNotEmpty() && activeDrafts.all { it.parsedAmountCents != null }
 }
 
 private data class AiRecordLocalState(
@@ -129,9 +148,11 @@ class AiRecordViewModel(
     private val aiRecordParser: AiRecordParser,
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
-    private val transactionRepository: TransactionRepository,
+    @Suppress("unused") private val transactionRepository: TransactionRepository,
+    private val pendingCaptureRepository: PendingCaptureRepository,
     private val clock: Clock,
     private val zoneId: ZoneId,
+    private val autoCaptureNotifier: AutoCaptureNotifier? = null,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AiRecordLocalState())
@@ -144,6 +165,8 @@ class AiRecordViewModel(
     private var activeParseJob: Job? = null
     private var parseSeq: Long = 0L
     private var thumbnailJob: Job? = null
+    private var dedupRefreshJob: Job? = null
+    private var dedupRefreshSeq: Long = 0L
 
     private val allExpenseCategoriesFlow: StateFlow<List<Category>> =
         categoryRepository.observeAllByType(TransactionType.EXPENSE)
@@ -312,6 +335,7 @@ class AiRecordViewModel(
                     is AiClientResult.Success -> {
                         if (parseSeq == mySeq) {
                             handleParseResponse(
+                                mySeq = mySeq,
                                 content = result.content,
                                 source = TransactionSource.AI_TEXT,
                                 rawContent = rawText,
@@ -402,6 +426,7 @@ class AiRecordViewModel(
                     is AiClientResult.Success -> {
                         if (parseSeq == mySeq) {
                             handleParseResponse(
+                                mySeq = mySeq,
                                 content = result.content,
                                 source = TransactionSource.AI_IMAGE,
                                 rawContent = null, // Contract: AI_IMAGE NEVER stores base64 in rawContent
@@ -600,6 +625,7 @@ class AiRecordViewModel(
             is AiClientResult.Success -> {
                 if (parseSeq == mySeq) {
                     handleParseResponse(
+                        mySeq = mySeq,
                         content = result.content,
                         source = TransactionSource.AI_IMAGE,
                         rawContent = null,
@@ -617,6 +643,8 @@ class AiRecordViewModel(
         parseSeq++
         activeParseJob?.cancel()
         activeParseJob = null
+        dedupRefreshJob?.cancel()
+        dedupRefreshJob = null
         localState.update {
             it.copy(
                 isParsing = false,
@@ -628,6 +656,8 @@ class AiRecordViewModel(
 
     fun clearDrafts() {
         if (localState.value.isCommitting) return
+        dedupRefreshJob?.cancel()
+        dedupRefreshJob = null
         draftAmountStates.clear()
         draftNoteStates.clear()
         localState.update {
@@ -636,6 +666,21 @@ class AiRecordViewModel(
                 errorMessage = null,
                 inlineNotice = null,
             )
+        }
+    }
+
+    fun updateDraftResolution(draftKey: String, resolution: DraftDuplicateResolution) {
+        updateDraft(draftKey) { draft ->
+            if (resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
+                draft.duplicateMatch?.matchedTransaction == null
+            ) {
+                draft
+            } else {
+                draft.copy(
+                    resolution = resolution,
+                    userOverrodeAction = true,
+                )
+            }
         }
     }
 
@@ -659,6 +704,7 @@ class AiRecordViewModel(
                 )
             }
         }
+        scheduleDedupRefresh()
     }
 
     fun updateDraftAmount(draftKey: String, rawAmount: String) {
@@ -676,20 +722,24 @@ class AiRecordViewModel(
         }.take(12)
         draftAmountStates[draftKey] = filtered
         updateDraft(draftKey) { it.copy(amountInput = filtered) }
+        scheduleDedupRefresh()
     }
 
     fun updateDraftCategory(draftKey: String, categoryId: Long) {
         updateDraft(draftKey) { it.copy(categoryId = categoryId, categorySuggestion = null) }
+        scheduleDedupRefresh()
     }
 
     fun updateDraftDate(draftKey: String, date: LocalDate) {
         updateDraft(draftKey) { it.copy(date = date) }
+        scheduleDedupRefresh()
     }
 
     fun updateDraftNote(draftKey: String, note: String) {
         val sanitized = note.take(120)
         draftNoteStates[draftKey] = sanitized
         updateDraft(draftKey) { it.copy(note = sanitized) }
+        scheduleDedupRefresh()
     }
 
     fun toggleDraftTag(draftKey: String, tagId: Long) {
@@ -761,6 +811,7 @@ class AiRecordViewModel(
                 errorMessage = null,
             )
         }
+        scheduleDedupRefresh()
     }
 
     /**
@@ -822,22 +873,45 @@ class AiRecordViewModel(
                 }
                 state.copy(drafts = updatedDrafts, inlineNotice = label, errorMessage = null)
             }
+            scheduleDedupRefresh()
         }
     }
 
     /**
-     * Atomically commits all editable drafts into Room inside a single transaction.
-     * Never writes silently; invoked strictly on user tapping 「确认入账」.
+     * Atomically commits reconciled drafts (CREATE_NEW / UPDATE_EXISTING / SKIP) via
+     * [PendingCaptureRepository.commitReconciledDrafts].
+     * All-SKIP short-circuits cleanly without touching DB or creating tags.
      */
     fun commitAllDrafts(
-        onCommitted: (count: Int, latestMonth: YearMonth) -> Unit,
+        onCommitted: (ReconcileCommitSummary) -> Unit,
     ) {
         val currentDrafts = localState.value.drafts
         if (currentDrafts.isEmpty()) return
 
-        // Validate every draft amount before acquiring commit lock
-        val validatedAmounts = mutableListOf<Long>()
+        val activeDrafts = currentDrafts.filter { it.resolution != DraftDuplicateResolution.SKIP }
+
+        // All-SKIP: clean dismiss without DB writes, tag creation, or pending dismissal
+        if (activeDrafts.isEmpty()) {
+            dedupRefreshJob?.cancel()
+            dedupRefreshJob = null
+            val hadTextSource = currentDrafts.any { it.source == TransactionSource.AI_TEXT }
+            val hadImageSource = currentDrafts.any { it.source == TransactionSource.AI_IMAGE }
+            clearAfterCommit(hadTextSource = hadTextSource, hadImageSource = hadImageSource)
+            onCommitted(
+                ReconcileCommitSummary(
+                    createdCount = 0,
+                    updatedCount = 0,
+                    skippedCount = currentDrafts.size,
+                    latestMonth = null,
+                ),
+            )
+            return
+        }
+
+        // Validate only non-SKIP drafts before acquiring commit lock
+        val validatedAmountsByKey = HashMap<String, Long>(activeDrafts.size)
         currentDrafts.forEachIndexed { idx, draft ->
+            if (draft.resolution == DraftDuplicateResolution.SKIP) return@forEachIndexed
             val cents = draft.parsedAmountCents
             if (cents == null) {
                 localState.update {
@@ -845,7 +919,7 @@ class AiRecordViewModel(
                 }
                 return
             }
-            validatedAmounts.add(cents)
+            validatedAmountsByKey[draft.draftKey] = cents
         }
 
         var acquired = false
@@ -859,102 +933,96 @@ class AiRecordViewModel(
         }
         if (!acquired) return
 
+        dedupRefreshJob?.cancel()
+        dedupRefreshJob = null
+
         viewModelScope.launch {
             try {
-                // Materialize any AI-suggested tags that don't exist yet
+                // Materialize AI-suggested tags ONLY for non-SKIP drafts
                 val existingTagsByLower = allTagsFlow.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
-                val batchDrafts = currentDrafts.mapIndexed { idx, draft ->
-                    val resolvedTags = draft.selectedTagIds.toMutableSet()
-                    for (tagName in draft.suggestedNewTagNames) {
-                        val lower = tagName.trim().lowercase()
-                        val existing = existingTagsByLower[lower]
-                        if (existing != null) {
-                            resolvedTags.add(existing.id)
-                        } else {
-                            when (val created = tagRepository.createTag(tagName)) {
-                                is TagMutationResult.Success -> {
-                                    existingTagsByLower[lower] = created.tag
-                                    resolvedTags.add(created.tag.id)
+                val actions = currentDrafts.map { draft ->
+                    val occurredAt = computeDraftOccurredAt(draft)
+                    val precision = if (draft.time != null) {
+                        DedupTimePrecision.MINUTE_ONLY
+                    } else {
+                        DedupTimePrecision.DATE_ONLY
+                    }
+
+                    if (draft.resolution == DraftDuplicateResolution.SKIP) {
+                        ReconcileDraftAction(
+                            key = draft.draftKey,
+                            resolution = DraftDuplicateResolution.SKIP,
+                            type = draft.type,
+                            amountCents = draft.parsedAmountCents ?: 1L,
+                            categoryId = draft.categoryId,
+                            note = draft.note.trim().take(120),
+                            occurredAt = occurredAt,
+                            timePrecision = precision,
+                            localDate = draft.date,
+                            source = draft.source,
+                            rawContent = null,
+                        )
+                    } else {
+                        val resolvedTags = draft.selectedTagIds.toMutableSet()
+                        for (tagName in draft.suggestedNewTagNames) {
+                            val lower = tagName.trim().lowercase()
+                            val existing = existingTagsByLower[lower]
+                            if (existing != null) {
+                                resolvedTags.add(existing.id)
+                            } else {
+                                when (val created = tagRepository.createTag(tagName)) {
+                                    is TagMutationResult.Success -> {
+                                        existingTagsByLower[lower] = created.tag
+                                        resolvedTags.add(created.tag.id)
+                                    }
+                                    is TagMutationResult.AlreadyExists -> {
+                                        existingTagsByLower[lower] = created.existing
+                                        resolvedTags.add(created.existing.id)
+                                    }
+                                    else -> Unit
                                 }
-                                is TagMutationResult.AlreadyExists -> {
-                                    existingTagsByLower[lower] = created.existing
-                                    resolvedTags.add(created.existing.id)
-                                }
-                                else -> Unit
                             }
                         }
-                    }
 
-                    val occurredAt = if (draft.time != null) {
-                        draft.date.atTime(draft.time).atZone(zoneId).toInstant().toEpochMilli()
-                    } else {
-                        LedgerDateTimeHelper.combineDateWithReferenceTime(
-                            date = draft.date,
-                            referenceInstant = clock.instant(),
-                            zoneId = zoneId,
+                        ReconcileDraftAction(
+                            key = draft.draftKey,
+                            resolution = draft.resolution,
+                            type = draft.type,
+                            amountCents = validatedAmountsByKey.getValue(draft.draftKey),
+                            categoryId = draft.categoryId,
+                            note = draft.note.trim().take(120),
+                            occurredAt = occurredAt,
+                            timePrecision = precision,
+                            localDate = draft.date,
+                            tagIds = resolvedTags,
+                            source = draft.source,
+                            rawContent = if (draft.source == TransactionSource.AI_IMAGE) null else draft.rawContent,
+                            targetTransactionId = if (draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING) {
+                                draft.duplicateMatch?.matchedTransaction?.id
+                            } else {
+                                null
+                            },
+                            matchedPendingId = draft.duplicateMatch?.matchedPending?.id,
                         )
                     }
-
-                    NewTransactionDraft(
-                        amountCents = validatedAmounts[idx],
-                        type = draft.type,
-                        categoryId = draft.categoryId,
-                        note = draft.note.trim().take(120),
-                        occurredAt = occurredAt,
-                        tagIds = resolvedTags,
-                        source = draft.source,
-                        rawContent = if (draft.source == TransactionSource.AI_IMAGE) null else draft.rawContent,
-                    )
                 }
 
-                when (val batchResult = transactionRepository.createTransactionsBatch(batchDrafts)) {
-                    is SaveBatchResult.Success -> {
-                        val latestOccurredAt = batchDrafts.maxOf { it.occurredAt }
-                        val latestMonth = LedgerDateTimeHelper.epochMillisToYearMonth(latestOccurredAt, zoneId)
-                        val committedCount = batchResult.transactionIds.size
-                        val hadTextSource = batchDrafts.any { it.source == TransactionSource.AI_TEXT }
-                        val hadImageSource = batchDrafts.any { it.source == TransactionSource.AI_IMAGE }
-                        if (hadTextSource) textInputState = ""
-                        if (hadImageSource) {
-                            thumbnailJob?.cancel()
-                            thumbnailJob = null
-                            pendingImageBytes = null
-                            imageHintInputState = ""
+                when (val result = pendingCaptureRepository.commitReconciledDrafts(actions)) {
+                    is ReconcileCommitResult.Success -> {
+                        val summary = result.summary
+                        summary.dismissedPendingIds.forEach { pendingId ->
+                            autoCaptureNotifier?.cancelCaptureNotification(pendingId)
                         }
-                        draftAmountStates.clear()
-                        draftNoteStates.clear()
+                        val hadTextSource = currentDrafts.any { it.source == TransactionSource.AI_TEXT }
+                        val hadImageSource = currentDrafts.any { it.source == TransactionSource.AI_IMAGE }
+                        clearAfterCommit(hadTextSource = hadTextSource, hadImageSource = hadImageSource)
+                        onCommitted(summary)
+                    }
+                    is ReconcileCommitResult.Failure -> {
                         localState.update {
                             it.copy(
                                 isCommitting = false,
-                                drafts = emptyList(),
-                                textInput = if (hadTextSource) "" else it.textInput,
-                                selectedImageUri = if (hadImageSource) null else it.selectedImageUri,
-                                hasInMemoryImage = if (hadImageSource) false else it.hasInMemoryImage,
-                                selectedImageThumbnail = if (hadImageSource) null else it.selectedImageThumbnail,
-                                isLoadingThumbnail = if (hadImageSource) false else it.isLoadingThumbnail,
-                                imageHintInput = if (hadImageSource) "" else it.imageHintInput,
-                                errorMessage = null,
-                                inlineNotice = null,
-                            )
-                        }
-                        onCommitted(committedCount, latestMonth)
-                    }
-                    SaveBatchResult.EmptyBatch -> {
-                        localState.update { it.copy(isCommitting = false, errorMessage = "没有可入账的草稿") }
-                    }
-                    is SaveBatchResult.Failure -> {
-                        val reasonText = when (batchResult.reason) {
-                            SaveTransactionResult.InvalidAmount -> "金额无效"
-                            SaveTransactionResult.CategoryNotFound -> "所选分类不存在"
-                            SaveTransactionResult.CategoryTypeMismatch -> "分类与收支类型不匹配"
-                            SaveTransactionResult.CategoryArchived -> "所选分类已归档，请改选其他分类"
-                            SaveTransactionResult.DuplicateExternalId -> "存在重复流水标识"
-                            else -> "入账校验失败"
-                        }
-                        localState.update {
-                            it.copy(
-                                isCommitting = false,
-                                errorMessage = "第 ${batchResult.failedIndex + 1} 笔校验失败：$reasonText（整批已安全回滚）",
+                                errorMessage = result.reason,
                             )
                         }
                     }
@@ -968,6 +1036,32 @@ class AiRecordViewModel(
         }
     }
 
+    private fun clearAfterCommit(hadTextSource: Boolean, hadImageSource: Boolean) {
+        if (hadTextSource) textInputState = ""
+        if (hadImageSource) {
+            thumbnailJob?.cancel()
+            thumbnailJob = null
+            pendingImageBytes = null
+            imageHintInputState = ""
+        }
+        draftAmountStates.clear()
+        draftNoteStates.clear()
+        localState.update {
+            it.copy(
+                isCommitting = false,
+                drafts = emptyList(),
+                textInput = if (hadTextSource) "" else it.textInput,
+                selectedImageUri = if (hadImageSource) null else it.selectedImageUri,
+                hasInMemoryImage = if (hadImageSource) false else it.hasInMemoryImage,
+                selectedImageThumbnail = if (hadImageSource) null else it.selectedImageThumbnail,
+                isLoadingThumbnail = if (hadImageSource) false else it.isLoadingThumbnail,
+                imageHintInput = if (hadImageSource) "" else it.imageHintInput,
+                errorMessage = null,
+                inlineNotice = null,
+            )
+        }
+    }
+
     private fun acquireParsingLock(): Long? {
         var acquired = false
         localState.update { state ->
@@ -978,7 +1072,10 @@ class AiRecordViewModel(
                 state.copy(isParsing = true, errorMessage = null, inlineNotice = null)
             }
         }
-        return if (acquired) ++parseSeq else null
+        if (!acquired) return null
+        dedupRefreshJob?.cancel()
+        dedupRefreshJob = null
+        return ++parseSeq
     }
 
     private fun acquireParsingLockForPreempt(): Long? {
@@ -996,10 +1093,13 @@ class AiRecordViewModel(
         activeParseJob = null
         thumbnailJob?.cancel()
         thumbnailJob = null
+        dedupRefreshJob?.cancel()
+        dedupRefreshJob = null
         return ++parseSeq
     }
 
-    private fun handleParseResponse(
+    private suspend fun handleParseResponse(
+        mySeq: Long,
         content: String,
         source: TransactionSource,
         rawContent: String?,
@@ -1010,30 +1110,142 @@ class AiRecordViewModel(
     ) {
         when (val parsed = aiRecordParser.parse(content, allExpenses, allIncomes, today)) {
             is AiParseResult.Failure -> {
-                localState.update { it.copy(isParsing = false, errorMessage = parsed.userMessage) }
+                if (parseSeq == mySeq) {
+                    localState.update { it.copy(isParsing = false, errorMessage = parsed.userMessage) }
+                }
             }
             is AiParseResult.Success -> {
                 val existingTagsByLower = existingTags.associateBy { it.name.trim().lowercase() }
-                val editable = parsed.drafts.map { draft ->
+                val baseEditable = parsed.drafts.map { draft ->
                     toEditableDraft(draft, source, rawContent, existingTagsByLower)
                 }
+                // Synchronously await first dedup check inside isParsing=true to prevent UI flicker
+                val matches = computeDuplicateMatches(baseEditable, allExpenses, allIncomes)
+                if (parseSeq != mySeq) return
+
+                val editable = baseEditable.map { draft ->
+                    val match = matches[draft.draftKey]
+                    draft.copy(
+                        duplicateMatch = match,
+                        resolution = match?.recommendedResolution ?: DraftDuplicateResolution.CREATE_NEW,
+                        userOverrodeAction = false,
+                    )
+                }
+
                 draftAmountStates.clear()
                 draftNoteStates.clear()
                 editable.forEach { d ->
                     draftAmountStates[d.draftKey] = d.amountInput
                     draftNoteStates[d.draftKey] = d.note
                 }
+                val skippedCount = editable.count { it.resolution == DraftDuplicateResolution.SKIP }
+                val updateCount = editable.count { it.resolution == DraftDuplicateResolution.UPDATE_EXISTING }
+                val pendingHits = editable.count { it.duplicateMatch?.matchedTransaction == null && it.duplicateMatch?.matchedPending != null }
+                val notice = when {
+                    editable.size == 1 && updateCount == 1 ->
+                        "账本已有同金额简略记录，已默认推荐「更新原记录」补全详情"
+                    editable.size == 1 && skippedCount == 1 ->
+                        "账本中已存在相同记录，可一键忽略、更新原记录或仍记新笔"
+                    skippedCount > 0 ->
+                        "已解析 ${editable.size} 笔（其中 $skippedCount 笔已在账本中，已默认取消勾选）"
+                    pendingHits > 0 ->
+                        "已解析 ${editable.size} 笔，确认入账后将自动核销待确认通知"
+                    else ->
+                        "已解析 ${editable.size} 笔草稿，请核对后点击确认入账"
+                }
                 localState.update {
                     it.copy(
                         isParsing = false,
                         drafts = editable,
                         errorMessage = null,
-                        inlineNotice = "已解析 ${editable.size} 笔草稿，请核对后点击确认入账",
+                        inlineNotice = notice,
                     )
                 }
             }
         }
     }
+
+    private fun scheduleDedupRefresh() {
+        val currentDrafts = localState.value.drafts
+        if (currentDrafts.isEmpty() || localState.value.isCommitting) return
+        dedupRefreshJob?.cancel()
+        val myRefreshSeq = ++dedupRefreshSeq
+        dedupRefreshJob = viewModelScope.launch {
+            delay(DEDUP_REFRESH_DEBOUNCE_MILLIS)
+            val snapshot = localState.value.drafts
+            if (snapshot.isEmpty() || localState.value.isCommitting) return@launch
+            val matches = computeDuplicateMatches(
+                drafts = snapshot,
+                allExpenses = allExpenseCategoriesFlow.value,
+                allIncomes = allIncomeCategoriesFlow.value,
+            )
+            if (dedupRefreshSeq != myRefreshSeq) return@launch
+            localState.update { state ->
+                if (state.isCommitting || state.drafts.isEmpty()) return@update state
+                val updated = state.drafts.map { draft ->
+                    val newMatch = matches[draft.draftKey]
+                    val nextResolution = when {
+                        !draft.userOverrodeAction ->
+                            newMatch?.recommendedResolution ?: DraftDuplicateResolution.CREATE_NEW
+                        draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
+                            newMatch?.matchedTransaction == null ->
+                            DraftDuplicateResolution.CREATE_NEW
+                        else -> draft.resolution
+                    }
+                    val nextOverrode = if (
+                        draft.userOverrodeAction &&
+                        draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
+                        newMatch?.matchedTransaction == null
+                    ) {
+                        false
+                    } else {
+                        draft.userOverrodeAction
+                    }
+                    draft.copy(
+                        duplicateMatch = newMatch,
+                        resolution = nextResolution,
+                        userOverrodeAction = nextOverrode,
+                    )
+                }
+                state.copy(drafts = updated)
+            }
+        }
+    }
+
+    private suspend fun computeDuplicateMatches(
+        drafts: List<EditableAiDraft>,
+        allExpenses: List<Category>,
+        allIncomes: List<Category>,
+    ): Map<String, DraftDuplicateMatch> {
+        val catNamesById = (allExpenses + allIncomes).associate { it.id to it.name }
+        val queries = drafts.mapNotNull { draft ->
+            val cents = draft.parsedAmountCents ?: return@mapNotNull null
+            ReconcileDraftQuery(
+                key = draft.draftKey,
+                type = draft.type,
+                amountCents = cents,
+                occurredAt = computeDraftOccurredAt(draft),
+                timePrecision = if (draft.time != null) DedupTimePrecision.MINUTE_ONLY else DedupTimePrecision.DATE_ONLY,
+                localDate = draft.date,
+                categoryName = catNamesById[draft.categoryId],
+                note = draft.note,
+                source = draft.source,
+                hasTags = draft.selectedTagIds.isNotEmpty() || draft.suggestedNewTagNames.isNotEmpty(),
+            )
+        }
+        return pendingCaptureRepository.findMatchesForDrafts(queries)
+    }
+
+    private fun computeDraftOccurredAt(draft: EditableAiDraft): Long =
+        if (draft.time != null) {
+            draft.date.atTime(draft.time).atZone(zoneId).toInstant().toEpochMilli()
+        } else {
+            LedgerDateTimeHelper.combineDateWithReferenceTime(
+                date = draft.date,
+                referenceInstant = clock.instant(),
+                zoneId = zoneId,
+            )
+        }
 
     private fun toEditableDraft(
         parsed: AiParsedRecordDraft,
@@ -1114,5 +1326,9 @@ class AiRecordViewModel(
                 errorMessage = null,
             )
         }
+    }
+
+    companion object {
+        private const val DEDUP_REFRESH_DEBOUNCE_MILLIS: Long = 200L
     }
 }

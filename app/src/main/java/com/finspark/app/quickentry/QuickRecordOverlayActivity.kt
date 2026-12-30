@@ -171,6 +171,37 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                         onToggleTag = quickRecordViewModel::toggleTag,
                         onCreateTag = quickRecordViewModel::createAndSelectTag,
                         onTogglePeriodicFixed = quickRecordViewModel::togglePeriodicFixed,
+                        onQuickUpdateMatchedTransaction = {
+                            quickRecordViewModel.updateMatchedTransactionDirectly(
+                                currentHomeMonth = YearMonth.now(),
+                                onSaved = { _, _ ->
+                                    val app = applicationContext as? FinSparkApp
+                                    app?.container?.persistentBarCoordinator?.scheduleSummaryRefresh()
+                                    Toast.makeText(context, "已更新原记录", Toast.LENGTH_SHORT).show()
+                                    finish()
+                                },
+                            )
+                        },
+                        onQuickDismissDuplicateDialog = quickRecordViewModel::dismissDuplicateConfirmDialog,
+                        onQuickResolveDuplicateAndSave = { resolution ->
+                            quickRecordViewModel.resolveDuplicateAndSave(
+                                resolution = resolution,
+                                onSaved = { _, stayedOpen ->
+                                    val app = applicationContext as? FinSparkApp
+                                    app?.container?.persistentBarCoordinator?.scheduleSummaryRefresh()
+                                    if (!stayedOpen) {
+                                        val msg = if (resolution == com.finspark.app.domain.dedup.DraftDuplicateResolution.UPDATE_EXISTING) {
+                                            "已更新原记录"
+                                        } else {
+                                            "已记账"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        finish()
+                                    }
+                                },
+                            )
+                        },
+                        zoneId = (applicationContext as? FinSparkApp)?.container?.zoneId ?: java.time.ZoneId.systemDefault(),
                         onSave = { keepOpen ->
                             quickRecordViewModel.save(
                                 keepOpen = keepOpen,
@@ -213,11 +244,24 @@ class QuickRecordOverlayActivity : ComponentActivity() {
                         onAiCreateTagForDraft = aiRecordViewModel::createAndSelectTagForDraft,
                         onAiRemoveDraft = aiRecordViewModel::removeDraft,
                         onAiAdoptCategorySuggestion = aiRecordViewModel::adoptCategorySuggestion,
+                        onAiUpdateDraftResolution = aiRecordViewModel::updateDraftResolution,
                         onAiCommitDrafts = {
-                            aiRecordViewModel.commitAllDrafts { count, _ ->
+                            aiRecordViewModel.commitAllDrafts { summary ->
                                 val app = applicationContext as? FinSparkApp
-                                app?.container?.persistentBarCoordinator?.scheduleSummaryRefresh()
-                                Toast.makeText(context, "已确认入账 $count 笔", Toast.LENGTH_SHORT).show()
+                                if (summary.totalMutatedCount > 0) {
+                                    app?.container?.persistentBarCoordinator?.scheduleSummaryRefresh()
+                                }
+                                val msg = when {
+                                    summary.totalMutatedCount == 0 && summary.skippedCount > 0 ->
+                                        "已忽略 ${summary.skippedCount} 笔重复记录"
+                                    summary.createdCount > 0 && summary.updatedCount > 0 ->
+                                        "已新增 ${summary.createdCount} 笔，更新 ${summary.updatedCount} 笔"
+                                    summary.updatedCount > 0 ->
+                                        "已更新补全 ${summary.updatedCount} 笔原记录"
+                                    else ->
+                                        "已确认入账 ${summary.createdCount} 笔"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 finish()
                             }
                         },
