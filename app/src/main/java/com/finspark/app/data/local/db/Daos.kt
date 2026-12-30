@@ -394,7 +394,7 @@ interface PendingCaptureDao {
         """
         DELETE FROM pending_captures
         WHERE status = 'DISMISSED'
-          AND duplicateHint LIKE :prefixPattern
+          AND duplicateHint LIKE :prefixPattern ESCAPE '\'
         """,
     )
     suspend fun deleteTombstonesByHintPrefix(prefixPattern: String): Int

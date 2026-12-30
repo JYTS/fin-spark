@@ -127,6 +127,10 @@ class DuplicateMatcherTest {
             SemanticRelation.CONFLICT_DISTINCT,
             DuplicateMatcher.evaluateSemanticRelation("瑞幸咖啡", "餐饮", false, "星巴克咖啡", "餐饮", false),
         )
+        assertEquals(
+            SemanticRelation.CONFLICT_DISTINCT,
+            DuplicateMatcher.evaluateSemanticRelation("瑞幸咖啡店", "餐饮", false, "星巴克咖啡店", "餐饮", false),
+        )
     }
 
     @Test
@@ -431,5 +435,244 @@ class DuplicateMatcherTest {
             consumedTombstoneKeys = setOf(DuplicateMatcher.tombstoneKey(50L, DedupSlot.PRIMARY)),
         )
         assertTrue(second is IncomingNotificationDecision.StageSuspectedDuplicate)
+    }
+
+    @Test
+    fun `DATE_ONLY multi-day bill batch respects dateWindowMillis and prevents cross-day false matches`() {
+        fun dayEpoch(day: Int, hour: Int, minute: Int = 0): Long =
+            LocalDateTime.of(2026, 12, day, hour, minute, 0).atZone(zone).toInstant().toEpochMilli()
+
+        fun paddedDayWindow(day: Int): LongRange {
+            val start = LocalDateTime.of(2026, 12, day, 0, 0, 0).atZone(zone).toInstant().toEpochMilli()
+            val end = LocalDateTime.of(2026, 12, day, 23, 59, 59).atZone(zone).toInstant().toEpochMilli() + 999L
+            return (start - DuplicateMatcher.DATE_BOUNDARY_PAD_MILLIS)..(end + DuplicateMatcher.DATE_BOUNDARY_PAD_MILLIS)
+        }
+
+        val txDec29 = tx(
+            id = 60L,
+            amountCents = 1800L,
+            occurredAt = dayEpoch(29, 10, 30),
+            source = TransactionSource.AUTO_NOTIFICATION,
+            note = "瑞幸咖啡",
+        )
+        val draftDec25 = DedupDraftInput(
+            key = "dec25",
+            type = TransactionType.EXPENSE,
+            amountCents = 1800L,
+            occurredAt = dayEpoch(25, 12, 0),
+            timePrecision = DedupTimePrecision.DATE_ONLY,
+            categoryName = "餐饮",
+            note = "瑞幸咖啡",
+            source = TransactionSource.AI_IMAGE,
+            isToday = false,
+            referenceNowMillis = dayEpoch(30, 20, 0),
+            dateWindowMillis = paddedDayWindow(25),
+        )
+        val draftDec29 = DedupDraftInput(
+            key = "dec29",
+            type = TransactionType.EXPENSE,
+            amountCents = 1800L,
+            occurredAt = dayEpoch(29, 12, 0),
+            timePrecision = DedupTimePrecision.DATE_ONLY,
+            categoryName = "餐饮",
+            note = "瑞幸咖啡",
+            source = TransactionSource.AI_IMAGE,
+            isToday = false,
+            referenceNowMillis = dayEpoch(30, 20, 0),
+            dateWindowMillis = paddedDayWindow(29),
+        )
+
+        val matches = DuplicateMatcher.matchDraftBatch(
+            drafts = listOf(draftDec25, draftDec29),
+            transactionCandidates = listOf(txDec29),
+            pendingCandidates = emptyList(),
+        )
+        assertNull(matches["dec25"])
+        assertEquals(DuplicateConfidence.HIGH, matches["dec29"]?.confidence)
+        assertEquals(DraftDuplicateResolution.SKIP, matches["dec29"]?.recommendedResolution)
+    }
+
+    @Test
+    fun `already enriched bank auto transaction is not downgraded and detects distinct merchant conflict`() {
+        val enrichedBankTx = tx(
+            id = 70L,
+            occurredAt = epoch(12, 34, 15),
+            source = TransactionSource.AUTO_NOTIFICATION,
+            sourceLabel = "微信支付",
+            categoryName = "餐饮",
+            note = "星巴克咖啡(万象城店)",
+            externalId = "auto:com.android.mms:hash:1",
+            isBankAutoSource = true,
+        )
+        // Shorter incoming note must NOT trigger canEnrichExisting
+        assertFalse(
+            DuplicateMatcher.canEnrichExistingTransaction(
+                existing = enrichedBankTx,
+                incomingNote = "星巴克",
+                incomingCategoryName = "餐饮",
+            ),
+        )
+        // Distinct merchant within 3 minutes must NOT be treated as compatible
+        val conflictNotif = DuplicateMatcher.evaluateIncomingNotification(
+            effectivePackage = "com.tencent.mm",
+            isBankAndSmsSource = false,
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 34, 30),
+            note = "滴滴打车",
+            categoryName = "交通",
+            crossSourceAutoDropSeconds = 30,
+            pendingCandidates = emptyList(),
+            transactionCandidates = listOf(enrichedBankTx),
+            consumedTombstoneKeys = emptySet(),
+        )
+        assertEquals(IncomingNotificationDecision.StageClean, conflictNotif)
+    }
+
+    @Test
+    fun `evaluateIncomingDeepLink handles self-exclusion, conflict filtering, and pending or tx duplicate`() {
+        val existingPending = pending(id = 80L, occurredAt = epoch(12, 34, 0), note = "午饭", categoryName = "餐饮")
+        val selfDeepLinkPending = pending(
+            id = 81L,
+            occurredAt = epoch(12, 34, 0),
+            pkg = "deeplink",
+            captureSource = TransactionSource.DEEPLINK,
+            note = "午饭",
+        )
+        val selfDeepLinkTx = tx(
+            id = 82L,
+            occurredAt = epoch(12, 34, 0),
+            source = TransactionSource.DEEPLINK,
+            externalId = "deeplink:abc",
+            note = "午饭",
+        )
+        // Self-excluded -> StageClean
+        assertEquals(
+            IncomingDeepLinkDecision.StageClean,
+            DuplicateMatcher.evaluateIncomingDeepLink(
+                type = TransactionType.EXPENSE,
+                amountCents = 1850L,
+                occurredAt = epoch(12, 34, 15),
+                note = "午饭",
+                categoryName = "餐饮",
+                pendingCandidates = listOf(selfDeepLinkPending),
+                transactionCandidates = listOf(selfDeepLinkTx),
+            ),
+        )
+        // Distinct merchant -> StageClean
+        assertEquals(
+            IncomingDeepLinkDecision.StageClean,
+            DuplicateMatcher.evaluateIncomingDeepLink(
+                type = TransactionType.EXPENSE,
+                amountCents = 1850L,
+                occurredAt = epoch(12, 34, 15),
+                note = "打车",
+                categoryName = "交通",
+                pendingCandidates = listOf(existingPending),
+                transactionCandidates = emptyList(),
+            ),
+        )
+        // Compatible pending -> StageSuspectedDuplicate
+        val hitPending = DuplicateMatcher.evaluateIncomingDeepLink(
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 34, 15),
+            note = "DeepLink 补录",
+            categoryName = "餐饮",
+            pendingCandidates = listOf(existingPending),
+            transactionCandidates = emptyList(),
+        )
+        assertTrue(hitPending is IncomingDeepLinkDecision.StageSuspectedDuplicate)
+        assertEquals(80L, (hitPending as IncomingDeepLinkDecision.StageSuspectedDuplicate).matchedPending?.id)
+    }
+
+    @Test
+    fun `notification Layer 2B pending enrichment, self-package exclusion, Layer 2C pending, and draft pending matching`() {
+        val bankPending = pending(
+            id = 90L,
+            occurredAt = epoch(12, 34, 0),
+            pkg = "com.android.mms",
+            label = "招商银行",
+            note = "招商银行 · 银行消费",
+            categoryName = "其他",
+            isBankAutoSource = true,
+        )
+        // Layer 2B: WeChat arrives 15s later within 30s window -> EnrichOrDropAutoPending
+        val enrichPending = DuplicateMatcher.evaluateIncomingNotification(
+            effectivePackage = "com.tencent.mm",
+            isBankAndSmsSource = false,
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 34, 15),
+            note = "星巴克",
+            categoryName = "餐饮",
+            crossSourceAutoDropSeconds = 30,
+            pendingCandidates = listOf(bankPending),
+            transactionCandidates = emptyList(),
+            consumedTombstoneKeys = emptySet(),
+        )
+        assertEquals(IncomingNotificationDecision.EnrichOrDropAutoPending(bankPending), enrichPending)
+
+        // Same package self-exclusion -> StageClean
+        val samePkg = DuplicateMatcher.evaluateIncomingNotification(
+            effectivePackage = "com.android.mms",
+            isBankAndSmsSource = true,
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 34, 15),
+            note = "招商银行 · 银行消费",
+            categoryName = "其他",
+            crossSourceAutoDropSeconds = 30,
+            pendingCandidates = listOf(bankPending),
+            transactionCandidates = emptyList(),
+            consumedTombstoneKeys = emptySet(),
+        )
+        assertEquals(IncomingNotificationDecision.StageClean, samePkg)
+
+        // Layer 2C: outside 30s short window, within 3 min -> StageSuspectedDuplicate against pending
+        val layer2c = DuplicateMatcher.evaluateIncomingNotification(
+            effectivePackage = "com.tencent.mm",
+            isBankAndSmsSource = false,
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 35, 30),
+            note = "星巴克",
+            categoryName = "餐饮",
+            crossSourceAutoDropSeconds = 30,
+            pendingCandidates = listOf(bankPending),
+            transactionCandidates = emptyList(),
+            consumedTombstoneKeys = emptySet(),
+        )
+        assertTrue(layer2c is IncomingNotificationDecision.StageSuspectedDuplicate)
+        assertEquals(90L, (layer2c as IncomingNotificationDecision.StageSuspectedDuplicate).matchedPending?.id)
+
+        // Draft matching pending-only -> CREATE_NEW with matchedPending reconciliation
+        val draft = DedupDraftInput(
+            key = "d_pending",
+            type = TransactionType.EXPENSE,
+            amountCents = 1850L,
+            occurredAt = epoch(12, 34, 0),
+            timePrecision = DedupTimePrecision.MINUTE_ONLY,
+            categoryName = "餐饮",
+            note = "星巴克",
+            source = TransactionSource.AI_IMAGE,
+            isToday = true,
+            referenceNowMillis = epoch(12, 35, 0),
+        )
+        val pendingOnly = DuplicateMatcher.matchDraftBatch(listOf(draft), emptyList(), listOf(bankPending))["d_pending"]
+        assertNotNull(pendingOnly)
+        assertNull(pendingOnly!!.matchedTransaction)
+        assertEquals(90L, pendingOnly.matchedPending?.id)
+        assertEquals(DraftDuplicateResolution.CREATE_NEW, pendingOnly.recommendedResolution)
+
+        // MINUTE_ONLY 3-30 min window: STRONG_MATCH -> HIGH, COMPATIBLE -> SUSPECTED
+        val tx10MinLaterStrong = tx(id = 91L, occurredAt = epoch(12, 44, 0), note = "星巴克咖啡")
+        val matchStrong = DuplicateMatcher.matchDraftBatch(listOf(draft), listOf(tx10MinLaterStrong), emptyList())["d_pending"]
+        assertEquals(DuplicateConfidence.HIGH, matchStrong?.confidence)
+        assertFalse(matchStrong!!.isWithinStrictWindow)
+
+        val tx10MinLaterGeneric = tx(id = 92L, occurredAt = epoch(12, 44, 0), note = "微信支付支出", categoryName = "其他")
+        val matchCompat = DuplicateMatcher.matchDraftBatch(listOf(draft), listOf(tx10MinLaterGeneric), emptyList())["d_pending"]
+        assertEquals(DuplicateConfidence.SUSPECTED, matchCompat?.confidence)
     }
 }

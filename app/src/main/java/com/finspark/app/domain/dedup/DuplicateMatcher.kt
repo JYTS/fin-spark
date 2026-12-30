@@ -75,6 +75,12 @@ data class DedupDraftInput(
     val isToday: Boolean,
     val referenceNowMillis: Long,
     val hasTags: Boolean = false,
+    /**
+     * Explicit `[startInclusive, endInclusive]` epoch window for `DATE_ONLY` matching
+     * (typically local calendar day padded by [DATE_BOUNDARY_PAD_MILLIS]).
+     * Prevents cross-day false matches in multi-day bill batches.
+     */
+    val dateWindowMillis: LongRange? = null,
 )
 
 data class DraftDuplicateMatch(
@@ -146,7 +152,9 @@ object DuplicateMatcher {
     const val DATE_ONLY_NEAR_WINDOW_MILLIS: Long = 30 * 60_000L
     const val DATE_BOUNDARY_PAD_MILLIS: Long = 5 * 60_000L
     const val DEDUP_TOMBSTONE_PREFIX: String = "__DEDUP_TX__:"
+    const val DEDUP_TOMBSTONE_LIKE_PATTERN: String = "\\_\\_DEDUP\\_TX\\_\\_:%"
     private const val GENERIC_CATEGORY_NAME: String = "其他"
+    private const val FALLBACK_DATE_WINDOW_HALF_MILLIS: Long = 12 * 60 * 60_000L
 
     fun tombstoneKey(transactionId: Long, slot: DedupSlot): String =
         "$DEDUP_TOMBSTONE_PREFIX$transactionId:${slot.name}"
@@ -200,7 +208,7 @@ object DuplicateMatcher {
         incomingCategoryName: String?,
         incomingHasTags: Boolean = false,
     ): Boolean {
-        val existingGenericNote = existing.isBankAutoSource || isGenericNote(existing.note)
+        val existingGenericNote = isGenericNote(existing.note)
         val incomingSpecificNote = incomingNote.isNotBlank() && !isGenericNote(incomingNote)
         val noteImproves = (existingGenericNote && incomingSpecificNote) ||
             (existing.source == TransactionSource.AUTO_NOTIFICATION &&
@@ -223,8 +231,9 @@ object DuplicateMatcher {
         val coreA = extractCoreText(noteA)
         val coreB = extractCoreText(noteB)
 
-        val genericA = isBankA || coreA.isEmpty()
-        val genericB = isBankB || coreB.isEmpty()
+        // Rely on normalized note content rather than unconditionally treating enriched bank records as generic.
+        val genericA = coreA.isEmpty()
+        val genericB = coreB.isEmpty()
         if (genericA || genericB) {
             return SemanticRelation.COMPATIBLE
         }
@@ -764,6 +773,10 @@ object DuplicateMatcher {
                 }
             }
             DedupTimePrecision.DATE_ONLY -> {
+                val allowedDateWindow = effectiveDateWindow(draft)
+                if (intervalDistanceMillis(txInterval, allowedDateWindow) > 0L) {
+                    return null
+                }
                 if (draft.isToday) {
                     when {
                         dist <= STRICT_WINDOW_MILLIS -> PairEvaluation(
@@ -854,6 +867,10 @@ object DuplicateMatcher {
                 }
             }
             DedupTimePrecision.DATE_ONLY -> {
+                val allowedDateWindow = effectiveDateWindow(draft)
+                if (intervalDistanceMillis(pendingInterval, allowedDateWindow) > 0L) {
+                    return null
+                }
                 if (draft.isToday && dist <= DATE_ONLY_NEAR_WINDOW_MILLIS) {
                     PairEvaluation(
                         confidence = DuplicateConfidence.HIGH,
@@ -896,10 +913,15 @@ object DuplicateMatcher {
         }
     }
 
+    private fun effectiveDateWindow(draft: DedupDraftInput): LongRange =
+        draft.dateWindowMillis
+            ?: ((draft.occurredAt - FALLBACK_DATE_WINDOW_HALF_MILLIS)..(draft.occurredAt + FALLBACK_DATE_WINDOW_HALF_MILLIS))
+
     internal fun extractCoreText(raw: String): String {
         var text = raw.trim().lowercase()
         if (text.isEmpty()) return ""
         text = PUNCTUATION_AND_SPACE_REGEX.replace(text, "")
+        text = BANK_TAIL_NUMBER_REGEX.replace(text, "")
         for (token in GENERIC_TOKENS_BY_LENGTH) {
             if (text.contains(token)) {
                 text = text.replace(token, "")
@@ -964,14 +986,15 @@ object DuplicateMatcher {
 
     private fun isActivityOrPlatformTerm(core: String): Boolean {
         if (core in ACTIVITY_OR_PLATFORM_TERMS) return true
-        // Also treat short combinations like "外卖午饭" or "美团订单" where stripping activity terms leaves empty
+        // Also treat short combinations like "外卖午饭" or generic venue suffixes like "咖啡店"/"奶茶馆"
         var stripped = core
         for (term in ACTIVITY_OR_PLATFORM_TERMS_BY_LENGTH) {
             if (stripped.contains(term)) {
                 stripped = stripped.replace(term, "")
             }
         }
-        return stripped.isEmpty()
+        if (stripped.isEmpty()) return true
+        return stripped.length == 1 && stripped[0] in GENERIC_VENUE_SUFFIX_CHARS
     }
 
     private data class ScoredTx(
@@ -1005,6 +1028,8 @@ object DuplicateMatcher {
     )
 
     private val PUNCTUATION_AND_SPACE_REGEX = Regex("[\\s·•.,，。、!！?？:：;；()（）\\[\\]【】\\-_—/|]+")
+    private val BANK_TAIL_NUMBER_REGEX = Regex("尾号\\d{2,6}")
+    private val GENERIC_VENUE_SUFFIX_CHARS: Set<Char> = setOf('店', '馆', '厅', '坊', '吧', '铺', '站')
 
     private val GENERIC_TOKENS_BY_LENGTH: List<String> = listOf(
         "deeplink补录",
