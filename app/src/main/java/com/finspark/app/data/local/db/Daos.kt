@@ -158,6 +158,26 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE externalId = :externalId LIMIT 1")
     suspend fun getEntityByExternalId(externalId: String): TransactionEntity?
 
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE type = :type
+          AND amountCents = :amountCents
+          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
+        ORDER BY occurredAt DESC, id DESC
+        """,
+    )
+    suspend fun findWithDetailsByTypeAmountAndRange(
+        type: String,
+        amountCents: Long,
+        minOccurredAt: Long,
+        maxOccurredAt: Long,
+    ): List<TransactionWithDetails>
+
+    @Query("SELECT COALESCE(MAX(updatedAt), 0) || ':' || COUNT(*) FROM transactions")
+    fun observeLedgerChangeToken(): Flow<String>
+
     @Query(
         """
         SELECT * FROM transactions
@@ -339,6 +359,45 @@ interface PendingCaptureDao {
         fingerprint: String,
         sinceCapturedAt: Long,
     ): Int
+
+    @Query(
+        """
+        SELECT * FROM pending_captures
+        WHERE status = 'PENDING'
+          AND type = :type
+          AND amountCents = :amountCents
+          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
+        ORDER BY occurredAt DESC, id DESC
+        """,
+    )
+    suspend fun findPendingByTypeAmountAndRange(
+        type: String,
+        amountCents: Long,
+        minOccurredAt: Long,
+        maxOccurredAt: Long,
+    ): List<PendingCaptureEntity>
+
+    @Query(
+        """
+        SELECT duplicateHint FROM pending_captures
+        WHERE status = 'DISMISSED'
+          AND capturedAt >= :sinceCapturedAt
+          AND duplicateHint IN (:tombstoneKeys)
+        """,
+    )
+    suspend fun findConsumedTombstoneKeys(
+        sinceCapturedAt: Long,
+        tombstoneKeys: List<String>,
+    ): List<String>
+
+    @Query(
+        """
+        DELETE FROM pending_captures
+        WHERE status = 'DISMISSED'
+          AND duplicateHint LIKE :prefixPattern
+        """,
+    )
+    suspend fun deleteTombstonesByHintPrefix(prefixPattern: String): Int
 
     @Query(
         """
