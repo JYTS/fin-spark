@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 2 — **全入口统一自动去重与双向核销升级已完成（真机 R8 Release 无损覆盖实测通过）**
-- **当前状态**：已完成 `v0.1.0`–`v0.3.2` 发布（https://github.com/JYTS/fin-spark）；本轮在 `main` 上以**零 DB 迁移**（保持 Room v3）落地全入口统一去重引擎 `DuplicateMatcher`、持久化分槽位墓碑额度与全入口（通知捕获 / AI 截图与文字 / 手动极速键盘 / 通知栏 `RemoteInput` / DeepLink / 待确认箱 / 设置页）双向去重核销，3 个阶段全部经独立 Code Review `No findings` 闭环，并已在真机 `659e2218` 上完成 R8 Release 无损覆盖实测与数据还原。
-- **当前分支**：`main`（本地领先 `origin/main`，待用户确认是否推送或发布新版本）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **192/192**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 v2 签名包 **3.41 MB** 真机 `659e2218` 无损覆盖实测 **0 crash**）
+- **当前阶段**：Phase 2 — **`v0.3.3` 已发布（全入口统一自动去重与双向核销升级）**
+- **当前状态**：已完成 `v0.1.0`–`v0.3.3` 开源发布（https://github.com/JYTS/fin-spark）；`v0.3.3`（`versionCode = 7`）以**零 DB 迁移**（保持 Room v3）落地全入口统一去重引擎 `DuplicateMatcher`、持久化分槽位墓碑额度与全入口（通知捕获 / AI 截图与文字 / 手动极速键盘 / 通知栏 `RemoteInput` / DeepLink / 待确认箱 / 设置页）双向去重核销，3 个阶段全部经独立 Code Review `No findings` 闭环，并在真机 `659e2218` 完成 R8 Release 无损覆盖实测与数据还原。
+- **当前分支**：`main`（已真机无损覆盖安装并推送 `origin/main` 与 tag `v0.3.3`）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **192/192**、`:app:lintDebug` **0 error**、`:app:assembleRelease` R8 v2 签名包 **3.41 MB** 真机 `659e2218` 无损覆盖安装 `versionName=0.3.3` / `versionCode=7` **0 crash**）
 
 ---
 
@@ -33,7 +33,7 @@
 | **v0.3.0** | 整合 PR #1（方案 A 主题 + 双态 Hero）+ 周期固定分层（Room v3）+ 统计页 v3 + 12 色分类配色 + PR #2（Setup & Guide 新手向导与配置中心）+ AI 周期固定口径与提案审批卡全链路修复 + MIT `LICENSE` & 新版 `README.md` | 已发布（GitHub Release `v0.3.0`） | `0599a0f` + release：`testDebugUnitTest` (**154/154**)、`lintDebug` (0 errors)、R8 Release **3.34 MB**（v2 签名）、真机 `659e2218` 无损覆盖安装 + 真实模型提案卡生成/批准/LIFO 撤销还原验收 **0 crash** |
 | **v0.3.1** | 统计分析页「支出」默认口径改为「仅日常」（「收入」保持「全部」，跨 Tab 独立保留）+ 全局 AI 持久化规则与记忆（全链路注入 + 多入口弹窗 + AI 对话 `ADD_AI_RULE` 审批卡与跨存储补偿撤销）+ `README.md` / `SetupGuideHubScreen` 同步 | 已发布（GitHub Release `v0.3.1`） | `34ae4c7` → `f428eaa` → `d421dd1`（两轮独立 Code Review 闭环）：`testDebugUnitTest` (**161/161**)、`lintDebug` (0 errors)、R8 Release **3.37 MB**（v2 签名）、API 36 模拟器 5 图验收 + 真机 `659e2218` 无损覆盖安装 **0 crash** |
 | **v0.3.2** | 合入 `fix/config-lint-audit` 配置/Lint 清零与深度审计修复（移除未用 Vico 依赖、WebDAV/CSV/Keystore 加固、通知/周期固定/AI HTTP 与 ViewModel 竞态修复）+ 切换 GNU GPLv3 + 禁用 `dependenciesInfo` + Fastlane `en-US`/`zh-CN` 元数据与 `512×512` 图标 | 已发布（GitHub Tag `v0.3.2`） | `44a15cb`：`testDebugUnitTest` (**170/170**)、`lintDebug` (**0 error / 6 warning**)、R8 Release **3.36 MB**（v2 签名，无 `0x504b4453`）、真机 `659e2218` 无损覆盖安装 `versionName=0.3.2` / `versionCode=6` **0 crash** |
-| **全入口统一自动去重** | 零 DB 迁移落地纯领域 `DuplicateMatcher`（时间精度对称区间 + 中文泛化/活动词/商户冲突防误杀 + 多笔 1-to-1 贪心认领）+ `pending_captures` 双槽位墓碑（A1 用户记账后 3 分钟无冲突静默去重，Layer 2A/2B 隔离）+ 通知/AI 截图与文字/手动极速键盘/`RemoteInput` 速记/DeepLink/待确认箱全覆盖双向核销与对比补全 + 跨源短窗扩至 `0/10/15/30/60s`（默认 30s） | 已完成（真机验收通过） | `8830c50`→`eb75698` / `98d6107`→`09f0097` / `b21a2e9`→`b3a262e`（三阶段独立 Review 均 `No findings`）：`testDebugUnitTest` (**192/192**)、`lintDebug` (**0 error**)、R8 Release **3.41 MB** 真机 `659e2218` 无损覆盖实测设置/手动3分钟防重更新/待确认冲突对比合并并还原 **0 crash** |
+| **v0.3.3（全入口统一自动去重）** | 零 DB 迁移落地纯领域 `DuplicateMatcher`（时间精度对称区间 + 中文泛化/活动词/商户冲突防误杀 + 多笔 1-to-1 贪心认领）+ `pending_captures` 双槽位墓碑（A1 用户记账后 3 分钟无冲突静默去重，Layer 2A/2B 隔离）+ 通知/AI 截图与文字/手动极速键盘/`RemoteInput` 速记/DeepLink/待确认箱全覆盖双向核销与对比补全 + 跨源短窗扩至 `0/10/15/30/60s`（默认 30s） | 已发布（GitHub Tag `v0.3.3`） | `8830c50`→`eb75698` / `98d6107`→`09f0097` / `b21a2e9`→`b3a262e`（三阶段独立 Review 均 `No findings`）：`testDebugUnitTest` (**192/192**)、`lintDebug` (**0 error**)、R8 Release **3.41 MB**（`versionName=0.3.3` / `versionCode=7`）真机 `659e2218` 无损覆盖实测设置/手动3分钟防重更新/待确认冲突对比合并并还原 **0 crash** |
 
 ---
 

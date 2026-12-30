@@ -1,0 +1,6 @@
+Unified cross-entry deduplication & reconciliation:
+• Added pure-domain DuplicateMatcher with minute-precision interval matching and merchant conflict protection
+• AI screenshot/text previews now compare against ledger & pending captures (single-item enrich/skip, multi-item 1-to-1 auto-skip)
+• Delayed notifications arriving within 3 minutes of user entries silently deduplicate with per-slot anti-swallow limits
+• Added real-time duplicate bar, 3-minute confirmation dialog & pending auto-dismiss to manual quick-record
+• Added side-by-side conflict details and one-tap merge to Pending Inbox; expanded cross-source window up to 60s (default 30s)

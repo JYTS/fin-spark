@@ -6,7 +6,7 @@
 
 不用注册 · 没有广告 · 账单只存自己手机 · 支持自动记账与可选 AI 助手
 
-[![Release](https://img.shields.io/badge/最新版本-v0.3.2-059669?style=flat-square)](https://github.com/JYTS/fin-spark/releases/tag/v0.3.2)
+[![Release](https://img.shields.io/badge/最新版本-v0.3.3-059669?style=flat-square)](https://github.com/JYTS/fin-spark/releases/tag/v0.3.3)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/JYTS/fin-spark/releases)
 [![Offline First](https://img.shields.io/badge/纯本地存储-无官方服务器-475569?style=flat-square)](#常见疑问与安全承诺)
 [![License](https://img.shields.io/badge/开源协议-GPLv3-F59E0B?style=flat-square)](LICENSE)
@@ -78,7 +78,7 @@
 
 ### 第一步：下载安装
 
-前往 **[GitHub Releases](https://github.com/JYTS/fin-spark/releases)** 下载最新安装包：**`FinSpark-v0.3.2-release.apk`**（约 3.4 MB，支持 Android 8.0 及以上）。
+前往 **[GitHub Releases](https://github.com/JYTS/fin-spark/releases)** 下载最新安装包：**`FinSpark-v0.3.3-release.apk`**（约 3.4 MB，支持 Android 8.0 及以上）。
 
 > **覆盖升级说明**：已安装 `v0.1.0` / `v0.2.x` / `v0.3.x` 正式版的用户可以直接覆盖安装，本地账单和设置不会丢失。
 
