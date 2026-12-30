@@ -203,7 +203,7 @@ class QuickReplyAndBarPipelineTest {
         assertEquals(1, fakeNotifier.pendingIds.size)
         assertTrue(db.pendingCaptureDao().getById((second as QuickReplyOutcome.StagedDuplicate).captureId)!!.isSuspectedDuplicate)
 
-        // 2. Late bank SMS arriving 30s later hits the quick_reply transaction (reverse dedup)
+        // 2. Late bank SMS arriving 30s later silently drops against user quick_reply tx (A1, BANK_SMS slot)
         val lateBank = pendingCaptureRepository.ingestNotification(
             effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
             sourceAppLabel = "招商银行",
@@ -217,11 +217,27 @@ class QuickReplyAndBarPipelineTest {
             parseEngine = PendingCaptureEntity.ENGINE_LOCAL_RULE,
             crossSourceAutoDropSeconds = 10,
         )
-        assertTrue(lateBank is IngestCaptureResult.Created)
-        assertTrue((lateBank as IngestCaptureResult.Created).entity.isSuspectedDuplicate)
+        assertEquals(IngestCaptureResult.DroppedCrossSourceDuplicate, lateBank)
 
-        // 3. Within short 10s cross-source window, late bank SMS auto-drops cleanly
-        val veryCloseBank = pendingCaptureRepository.ingestNotification(
+        // 2b. Second distinct bank SMS for the same BANK_SMS slot is NOT swallowed -> staged suspected duplicate
+        val secondBank = pendingCaptureRepository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "招商银行",
+            amountCents = 3250L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = null,
+            note = "银行消费",
+            rawTitle = "招商银行",
+            rawContent = "您尾号8848卡消费32.50元(第二笔)",
+            occurredAt = fixedInstant.toEpochMilli() + 45_000L,
+            parseEngine = PendingCaptureEntity.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 10,
+        )
+        assertTrue(secondBank is IngestCaptureResult.Created)
+        assertTrue((secondBank as IngestCaptureResult.Created).entity.isSuspectedDuplicate)
+
+        // 3. PRIMARY slot (Alipay) for the same tx is still available within 3 min -> silently drops cleanly
+        val alipayPrimary = pendingCaptureRepository.ingestNotification(
             effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
             sourceAppLabel = "支付宝",
             amountCents = 3250L,
@@ -234,7 +250,31 @@ class QuickReplyAndBarPipelineTest {
             parseEngine = PendingCaptureEntity.ENGINE_LOCAL_RULE,
             crossSourceAutoDropSeconds = 10,
         )
-        assertTrue(veryCloseBank is IngestCaptureResult.DroppedCrossSourceDuplicate)
+        assertEquals(IngestCaptureResult.DroppedCrossSourceDuplicate, alipayPrimary)
+    }
+
+    @Test
+    fun `quick reply commits directly and dismisses matching pending capture notification`() = runTest {
+        val bankPending = pendingCaptureRepository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ANDROID_MMS,
+            sourceAppLabel = "招商银行",
+            amountCents = 2800L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = null,
+            note = "招商银行 · 银行消费",
+            rawTitle = "招商银行",
+            rawContent = "您尾号8848卡消费28.00元",
+            occurredAt = fixedInstant.toEpochMilli() - 20_000L,
+            parseEngine = PendingCaptureEntity.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        val outcome = processor.process("午饭 28")
+        assertTrue(outcome is QuickReplyOutcome.Committed)
+        assertEquals(
+            PendingCaptureEntity.STATUS_DISMISSED,
+            db.pendingCaptureDao().getById(bankPending.entity.id)!!.status,
+        )
+        assertEquals(listOf(bankPending.entity.id), fakeNotifier.cancelledCaptureIds)
     }
 
     @Test
@@ -281,12 +321,15 @@ class QuickReplyAndBarPipelineTest {
     private class FakeNotifier : AutoCaptureNotifier {
         val committedIds = mutableListOf<Long>()
         val pendingIds = mutableListOf<Long>()
+        val cancelledCaptureIds = mutableListOf<Long>()
 
         override fun notifyPendingCapture(capture: PendingCaptureEntity, showQuickActions: Boolean) {
             pendingIds.add(capture.id)
         }
 
-        override fun cancelCaptureNotification(captureId: Long) = Unit
+        override fun cancelCaptureNotification(captureId: Long) {
+            cancelledCaptureIds.add(captureId)
+        }
 
         override fun notifyAutoCommitted(
             transactionId: Long,

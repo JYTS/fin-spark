@@ -8,15 +8,32 @@ import com.finspark.app.data.local.db.CategoryEntity
 import com.finspark.app.data.local.db.FinSparkDatabase
 import com.finspark.app.data.local.db.PendingCaptureEntity
 import com.finspark.app.data.local.db.TransactionEntity
+import com.finspark.app.data.local.db.TransactionTagEntity
+import com.finspark.app.data.local.db.TransactionWithDetails
 import com.finspark.app.domain.calculator.AmountExpressionEvaluator
+import com.finspark.app.domain.dedup.DedupDraftInput
+import com.finspark.app.domain.dedup.DedupPendingCandidate
+import com.finspark.app.domain.dedup.DedupSlot
+import com.finspark.app.domain.dedup.DedupTimePrecision
+import com.finspark.app.domain.dedup.DedupTransactionCandidate
+import com.finspark.app.domain.dedup.DraftDuplicateMatch
+import com.finspark.app.domain.dedup.DraftDuplicateResolution
+import com.finspark.app.domain.dedup.DuplicateConfidence
+import com.finspark.app.domain.dedup.DuplicateMatcher
+import com.finspark.app.domain.dedup.IncomingDeepLinkDecision
+import com.finspark.app.domain.dedup.IncomingNotificationDecision
+import com.finspark.app.domain.dedup.IncomingQuickReplyDecision
+import com.finspark.app.domain.dedup.SemanticRelation
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
 import java.security.MessageDigest
-import java.util.UUID
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.UUID
+import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -72,6 +89,7 @@ sealed interface QuickReplyCommitResult {
         val type: TransactionType,
         val categoryName: String?,
         val note: String,
+        val dismissedPendingIds: List<Long> = emptyList(),
     ) : QuickReplyCommitResult
 
     data class StagedDuplicate(
@@ -94,12 +112,89 @@ data class QuickReplyDraftInput(
     val rawContent: String,
 )
 
+data class ReconcileDraftQuery(
+    val key: String,
+    val type: TransactionType,
+    val amountCents: Long,
+    val occurredAt: Long,
+    val timePrecision: DedupTimePrecision,
+    val localDate: LocalDate,
+    val categoryName: String?,
+    val note: String,
+    val source: TransactionSource,
+    val hasTags: Boolean = false,
+)
+
+data class ReconcileDraftAction(
+    val key: String,
+    val resolution: DraftDuplicateResolution,
+    val type: TransactionType,
+    val amountCents: Long,
+    val categoryId: Long,
+    val note: String,
+    val occurredAt: Long,
+    val timePrecision: DedupTimePrecision,
+    val localDate: LocalDate,
+    val tagIds: Set<Long> = emptySet(),
+    val source: TransactionSource,
+    val rawContent: String? = null,
+    val isPeriodicFixed: Boolean? = null,
+    val targetTransactionId: Long? = null,
+    val matchedPendingId: Long? = null,
+)
+
+data class ReconcileCommitSummary(
+    val createdCount: Int,
+    val updatedCount: Int,
+    val skippedCount: Int,
+    val dismissedPendingIds: List<Long> = emptyList(),
+    val createdTransactionIds: List<Long> = emptyList(),
+    val updatedTransactionIds: List<Long> = emptyList(),
+    val latestMonth: YearMonth? = null,
+) {
+    val dismissedPendingCount: Int get() = dismissedPendingIds.size
+    val totalMutatedCount: Int get() = createdCount + updatedCount
+}
+
+sealed interface ReconcileCommitResult {
+    data class Success(val summary: ReconcileCommitSummary) : ReconcileCommitResult
+    data class Failure(val reason: String) : ReconcileCommitResult
+}
+
+sealed interface MergePendingResult {
+    data class Merged(
+        val transactionId: Long,
+        val yearMonth: YearMonth,
+        val categoryName: String,
+        val note: String,
+    ) : MergePendingResult
+
+    data object CaptureNotPending : MergePendingResult
+    data object TargetTransactionMissing : MergePendingResult
+    data class Failed(val reason: String) : MergePendingResult
+}
+
+data class PendingConflictInfo(
+    val isCommittedTransaction: Boolean,
+    val targetTransactionId: Long? = null,
+    val targetPendingId: Long? = null,
+    val sourceLabel: String,
+    val amountCents: Long,
+    val type: TransactionType,
+    val categoryName: String,
+    val note: String,
+    val occurredAt: Long,
+    val canMergeIntoTarget: Boolean = false,
+)
+
+private class ReconcileRollbackException(val userReason: String) : RuntimeException(userReason)
+
 /**
- * Coordinates staged auto-captured records (`pending_captures`), dual-layer deduplication,
- * and explicit transactional confirmation into `transactions`.
+ * Coordinates staged auto-captured records (`pending_captures`), unified cross-entry deduplication
+ * ([DuplicateMatcher]), persistent per-slot dedup tombstones, and atomic reconciliation into `transactions`.
  *
  * Redline: NEVER writes to `transactions` without an explicit confirmation call,
- * except for explicit user-initiated `RemoteInput` quick-reply submissions.
+ * except for explicit user-initiated `RemoteInput` quick-reply / AI-preview / manual submissions.
  */
 class PendingCaptureRepository(
     private val database: FinSparkDatabase,
@@ -110,6 +205,7 @@ class PendingCaptureRepository(
     private val pendingCaptureDao = database.pendingCaptureDao()
     private val transactionDao = database.transactionDao()
     private val categoryDao = database.categoryDao()
+    private val tagDao = database.tagDao()
     private val mutex = Mutex()
 
     fun observePending(): Flow<List<PendingCaptureEntity>> =
@@ -117,6 +213,9 @@ class PendingCaptureRepository(
 
     fun observePendingCount(): Flow<Int> =
         pendingCaptureDao.observePendingCount()
+
+    fun observeLedgerChangeToken(): Flow<String> =
+        transactionDao.observeLedgerChangeToken()
 
     suspend fun getById(id: Long): PendingCaptureEntity? =
         pendingCaptureDao.getById(id)
@@ -137,9 +236,11 @@ class PendingCaptureRepository(
         val now = clock.millis()
         val normTitle = rawTitle.trim().take(MAX_RAW_TITLE_LENGTH)
         val normContent = rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
+        val normNote = note.trim().take(MAX_NOTE_LENGTH)
         val fingerprint = computeFingerprint(effectivePackage, normTitle, normContent)
+        val isBankSource = effectivePackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
 
-        database.withTransaction {
+        val result = database.withTransaction {
             pendingCaptureDao.deleteTerminalOlderThan(now - TERMINAL_RETENTION_MILLIS)
 
             // Layer 1: 5-minute same-source rolling window auto-drop across ALL statuses
@@ -164,150 +265,230 @@ class PendingCaptureRepository(
                 }
             }
 
-            // Layer 2A: Configurable short cross-source auto-drop window (e.g. 10s/15s/30s)
-            // When a richer merchant notification (WeChat/Alipay/UnionPay/E-commerce) arrives right after
-            // a generic bank/SMS notification, enrich the existing note & category in-place.
-            if (crossSourceAutoDropSeconds > 0) {
-                val shortWindowMillis = crossSourceAutoDropSeconds * 1_000L
-                val shortMin = occurredAt - shortWindowMillis
-                val shortMax = occurredAt + shortWindowMillis
+            val categoriesById = categoryDao.getByTypeOnce(type.dbValue).associateBy { it.id }
+            val incomingCategoryName = suggestedCategoryId?.let { categoriesById[it]?.name }
 
-                val crossPendingShort = pendingCaptureDao.findCrossSourceDuplicateInPending(
-                    type = type.dbValue,
+            val txMin = occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS - DuplicateMatcher.MINUTE_TOLERANCE_MILLIS
+            val txMax = occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS
+            val pendingMin = occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS
+            val pendingMax = occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS
+
+            val txEntities = transactionDao.findWithDetailsByTypeAmountAndRange(
+                type = type.dbValue,
+                amountCents = amountCents,
+                minOccurredAt = txMin,
+                maxOccurredAt = txMax,
+            )
+            val pendingEntities = pendingCaptureDao.findPendingByTypeAmountAndRange(
+                type = type.dbValue,
+                amountCents = amountCents,
+                minOccurredAt = pendingMin,
+                maxOccurredAt = pendingMax,
+            )
+
+            val txCandidates = txEntities.map { it.toDedupCandidate() }
+            val pendingCandidates = pendingEntities.map { it.toDedupCandidate(categoriesById) }
+            val consumedKeys = loadConsumedTombstones(now, txCandidates.map { it.id })
+
+            when (
+                val decision = DuplicateMatcher.evaluateIncomingNotification(
+                    effectivePackage = effectivePackage,
+                    isBankAndSmsSource = isBankSource,
+                    type = type,
                     amountCents = amountCents,
-                    minOccurredAt = shortMin,
-                    maxOccurredAt = shortMax,
-                    excludeSourcePackage = effectivePackage,
+                    occurredAt = occurredAt,
+                    note = normNote,
+                    categoryName = incomingCategoryName,
+                    crossSourceAutoDropSeconds = crossSourceAutoDropSeconds,
+                    pendingCandidates = pendingCandidates,
+                    transactionCandidates = txCandidates,
+                    consumedTombstoneKeys = consumedKeys,
                 )
-                if (crossPendingShort != null) {
-                    val canEnrich = isRicherMerchantSource(effectivePackage) &&
-                        crossPendingShort.sourceAppPackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
-                    if (canEnrich) {
-                        val enriched = computeEnrichment(
-                            type = type,
-                            existingNote = crossPendingShort.note,
-                            existingCategoryId = crossPendingShort.suggestedCategoryId,
-                            incomingNote = note.trim().take(MAX_NOTE_LENGTH),
-                            incomingCategoryId = suggestedCategoryId,
-                        )
-                        if (enriched.improved) {
-                            pendingCaptureDao.updateEnrichment(
-                                id = crossPendingShort.id,
-                                note = enriched.note,
-                                suggestedCategoryId = enriched.categoryId,
-                                sourceAppLabel = sourceAppLabel,
+            ) {
+                is IncomingNotificationDecision.DropAgainstUserTransaction -> {
+                    insertDedupTombstone(
+                        externalId = externalId,
+                        fingerprint = fingerprint,
+                        effectivePackage = effectivePackage,
+                        sourceAppLabel = sourceAppLabel,
+                        amountCents = amountCents,
+                        type = type,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        parseEngine = parseEngine,
+                        tombstoneHint = DuplicateMatcher.tombstoneKey(decision.transaction.id, decision.slot),
+                    )
+                    IngestCaptureResult.DroppedCrossSourceDuplicate
+                }
+
+                is IncomingNotificationDecision.EnrichOrDropAutoPending -> {
+                    val existingRow = pendingEntities.firstOrNull { it.id == decision.pending.id }
+                    if (existingRow != null) {
+                        val canEnrich = isRicherMerchantSource(effectivePackage) &&
+                            existingRow.sourceAppPackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
+                        if (canEnrich) {
+                            val enriched = computeEnrichment(
+                                type = type,
+                                existingNote = existingRow.note,
+                                existingCategoryId = existingRow.suggestedCategoryId,
+                                incomingNote = normNote,
+                                incomingCategoryId = suggestedCategoryId,
                             )
-                            return@withTransaction IngestCaptureResult.EnrichedExistingPending(
-                                crossPendingShort.copy(
+                            if (enriched.improved) {
+                                pendingCaptureDao.updateEnrichment(
+                                    id = existingRow.id,
                                     note = enriched.note,
                                     suggestedCategoryId = enriched.categoryId,
                                     sourceAppLabel = sourceAppLabel,
-                                ),
-                            )
-                        }
-                    }
-                    return@withTransaction IngestCaptureResult.DroppedCrossSourceDuplicate
-                }
-
-                val crossTxShort = transactionDao.findCrossSourceDuplicateInTransactions(
-                    type = type.dbValue,
-                    amountCents = amountCents,
-                    minOccurredAt = shortMin,
-                    maxOccurredAt = shortMax,
-                    excludeExternalIdPrefix = "auto:$effectivePackage:%",
-                )
-                if (crossTxShort != null) {
-                    val canEnrich = crossTxShort.source == TransactionSource.AUTO_NOTIFICATION.dbValue &&
-                        isBankAutoExternalId(crossTxShort.externalId) &&
-                        isRicherMerchantSource(effectivePackage)
-                    if (canEnrich) {
-                        val enriched = computeEnrichment(
-                            type = type,
-                            existingNote = crossTxShort.note,
-                            existingCategoryId = crossTxShort.categoryId,
-                            incomingNote = note.trim().take(MAX_NOTE_LENGTH),
-                            incomingCategoryId = suggestedCategoryId,
-                        )
-                        if (enriched.improved && enriched.categoryId != null) {
-                            val enrichedCategory = categoryDao.getById(enriched.categoryId)
-                            val updatedFixed = if (enriched.categoryId != crossTxShort.categoryId && enrichedCategory != null) {
-                                enrichedCategory.isPeriodicFixedDefault
-                            } else {
-                                crossTxShort.isPeriodicFixed
+                                )
+                                return@withTransaction IngestCaptureResult.EnrichedExistingPending(
+                                    existingRow.copy(
+                                        note = enriched.note,
+                                        suggestedCategoryId = enriched.categoryId,
+                                        sourceAppLabel = sourceAppLabel,
+                                    ),
+                                )
                             }
-                            transactionDao.update(
-                                crossTxShort.copy(
-                                    note = enriched.note,
-                                    categoryId = enriched.categoryId,
-                                    isPeriodicFixed = updatedFixed,
-                                    updatedAt = now,
-                                ),
-                            )
-                            val catName = enrichedCategory?.name
-                            return@withTransaction IngestCaptureResult.EnrichedExistingTransaction(
-                                transactionId = crossTxShort.id,
-                                sourceAppLabel = sourceAppLabel,
-                                amountCents = crossTxShort.amountCents,
-                                type = type,
-                                categoryName = catName,
-                                note = enriched.note,
-                            )
                         }
                     }
-                    return@withTransaction IngestCaptureResult.DroppedCrossSourceDuplicate
+                    // Preserve replay idempotency beyond 5 minutes without consuming a tx tombstone slot
+                    insertDedupTombstone(
+                        externalId = externalId,
+                        fingerprint = fingerprint,
+                        effectivePackage = effectivePackage,
+                        sourceAppLabel = sourceAppLabel,
+                        amountCents = amountCents,
+                        type = type,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        parseEngine = parseEngine,
+                        tombstoneHint = null,
+                    )
+                    IngestCaptureResult.DroppedCrossSourceDuplicate
+                }
+
+                is IncomingNotificationDecision.EnrichOrDropAutoTransaction -> {
+                    val targetWithDetails = txEntities.firstOrNull { it.transaction.id == decision.transaction.id }
+                    val tombstoneHint = DuplicateMatcher.tombstoneKey(decision.transaction.id, decision.slot)
+                    if (targetWithDetails != null) {
+                        val crossTxShort = targetWithDetails.transaction
+                        val canEnrich = crossTxShort.source == TransactionSource.AUTO_NOTIFICATION.dbValue &&
+                            isBankAutoExternalId(crossTxShort.externalId) &&
+                            isRicherMerchantSource(effectivePackage)
+                        if (canEnrich) {
+                            val enriched = computeEnrichment(
+                                type = type,
+                                existingNote = crossTxShort.note,
+                                existingCategoryId = crossTxShort.categoryId,
+                                incomingNote = normNote,
+                                incomingCategoryId = suggestedCategoryId,
+                            )
+                            if (enriched.improved && enriched.categoryId != null) {
+                                val enrichedCategory = categoryDao.getById(enriched.categoryId)
+                                val updatedFixed = if (enriched.categoryId != crossTxShort.categoryId && enrichedCategory != null) {
+                                    enrichedCategory.isPeriodicFixedDefault
+                                } else {
+                                    crossTxShort.isPeriodicFixed
+                                }
+                                transactionDao.update(
+                                    crossTxShort.copy(
+                                        note = enriched.note,
+                                        categoryId = enriched.categoryId,
+                                        isPeriodicFixed = updatedFixed,
+                                        updatedAt = now,
+                                    ),
+                                )
+                                insertDedupTombstone(
+                                    externalId = externalId,
+                                    fingerprint = fingerprint,
+                                    effectivePackage = effectivePackage,
+                                    sourceAppLabel = sourceAppLabel,
+                                    amountCents = amountCents,
+                                    type = type,
+                                    occurredAt = occurredAt,
+                                    capturedAt = now,
+                                    parseEngine = parseEngine,
+                                    tombstoneHint = tombstoneHint,
+                                )
+                                return@withTransaction IngestCaptureResult.EnrichedExistingTransaction(
+                                    transactionId = crossTxShort.id,
+                                    sourceAppLabel = sourceAppLabel,
+                                    amountCents = crossTxShort.amountCents,
+                                    type = type,
+                                    categoryName = enrichedCategory?.name,
+                                    note = enriched.note,
+                                )
+                            }
+                        }
+                    }
+                    insertDedupTombstone(
+                        externalId = externalId,
+                        fingerprint = fingerprint,
+                        effectivePackage = effectivePackage,
+                        sourceAppLabel = sourceAppLabel,
+                        amountCents = amountCents,
+                        type = type,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        parseEngine = parseEngine,
+                        tombstoneHint = tombstoneHint,
+                    )
+                    IngestCaptureResult.DroppedCrossSourceDuplicate
+                }
+
+                is IncomingNotificationDecision.StageSuspectedDuplicate -> {
+                    val entity = PendingCaptureEntity(
+                        externalId = externalId,
+                        contentFingerprint = fingerprint,
+                        sourceAppPackage = effectivePackage,
+                        sourceAppLabel = sourceAppLabel,
+                        captureSource = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                        amountCents = amountCents,
+                        type = type.dbValue,
+                        suggestedCategoryId = suggestedCategoryId,
+                        note = normNote,
+                        rawTitle = normTitle,
+                        rawContent = normContent,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        parseEngine = parseEngine,
+                        isSuspectedDuplicate = true,
+                        duplicateHint = decision.hint,
+                        status = PendingCaptureEntity.STATUS_PENDING,
+                    )
+                    val id = pendingCaptureDao.insert(entity)
+                    IngestCaptureResult.Created(entity.copy(id = id))
+                }
+
+                IncomingNotificationDecision.StageClean -> {
+                    val entity = PendingCaptureEntity(
+                        externalId = externalId,
+                        contentFingerprint = fingerprint,
+                        sourceAppPackage = effectivePackage,
+                        sourceAppLabel = sourceAppLabel,
+                        captureSource = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                        amountCents = amountCents,
+                        type = type.dbValue,
+                        suggestedCategoryId = suggestedCategoryId,
+                        note = normNote,
+                        rawTitle = normTitle,
+                        rawContent = normContent,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        parseEngine = parseEngine,
+                        isSuspectedDuplicate = false,
+                        duplicateHint = null,
+                        status = PendingCaptureEntity.STATUS_PENDING,
+                    )
+                    val id = pendingCaptureDao.insert(entity)
+                    IngestCaptureResult.Created(entity.copy(id = id))
                 }
             }
-
-            // Layer 2B: 3-minute cross-source same-amount suspected duplicate check (manual review)
-            val minOccurred = occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
-            val maxOccurred = occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
-            val crossPending = pendingCaptureDao.findCrossSourceDuplicateInPending(
-                type = type.dbValue,
-                amountCents = amountCents,
-                minOccurredAt = minOccurred,
-                maxOccurredAt = maxOccurred,
-                excludeSourcePackage = effectivePackage,
-            )
-            val crossTx = if (crossPending == null) {
-                transactionDao.findCrossSourceDuplicateInTransactions(
-                    type = type.dbValue,
-                    amountCents = amountCents,
-                    minOccurredAt = minOccurred,
-                    maxOccurredAt = maxOccurred,
-                    excludeExternalIdPrefix = "auto:$effectivePackage:%",
-                )
-            } else {
-                null
-            }
-            val isDuplicate = crossPending != null || crossTx != null
-            val duplicateHint = when {
-                crossPending != null -> "3 分钟内与「${crossPending.sourceAppLabel}」待确认记录同金额，请核对"
-                crossTx != null -> "3 分钟内账本已有同金额记录，请核对是否重复"
-                else -> null
-            }
-
-            val entity = PendingCaptureEntity(
-                externalId = externalId,
-                contentFingerprint = fingerprint,
-                sourceAppPackage = effectivePackage,
-                sourceAppLabel = sourceAppLabel,
-                captureSource = TransactionSource.AUTO_NOTIFICATION.dbValue,
-                amountCents = amountCents,
-                type = type.dbValue,
-                suggestedCategoryId = suggestedCategoryId,
-                note = note.trim().take(MAX_NOTE_LENGTH),
-                rawTitle = normTitle,
-                rawContent = normContent,
-                occurredAt = occurredAt,
-                capturedAt = now,
-                parseEngine = parseEngine,
-                isSuspectedDuplicate = isDuplicate,
-                duplicateHint = duplicateHint,
-                status = PendingCaptureEntity.STATUS_PENDING,
-            )
-            val id = pendingCaptureDao.insert(entity)
-            IngestCaptureResult.Created(entity.copy(id = id))
         }
+        if (result is IngestCaptureResult.EnrichedExistingTransaction) {
+            onLedgerChanged()
+        }
+        result
     }
 
     suspend fun ingestDeepLink(parsed: ParsedDeepLinkRecord): IngestCaptureResult = mutex.withLock {
@@ -338,39 +519,40 @@ class PendingCaptureRepository(
                 }
             }
 
-            val activeCategories = categoryDao.getByTypeOnce(parsed.type.dbValue)
-                .filter { !it.isArchived }
-            val suggestedCategoryId = parsed.categoryName?.let { target ->
-                activeCategories.firstOrNull { it.name.equals(target, ignoreCase = true) }?.id
-            } ?: activeCategories.firstOrNull { it.name == "其他" }?.id
-                ?: activeCategories.firstOrNull()?.id
+            val allTypeCategories = categoryDao.getByTypeOnce(parsed.type.dbValue)
+            val categoriesById = allTypeCategories.associateBy { it.id }
+            val activeCategories = allTypeCategories.filter { !it.isArchived }
+            val suggestedCategory = parsed.categoryName?.let { target ->
+                activeCategories.firstOrNull { it.name.equals(target, ignoreCase = true) }
+            } ?: activeCategories.firstOrNull { it.name == "其他" }
+                ?: activeCategories.firstOrNull()
 
-            val minOccurred = parsed.occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
-            val maxOccurred = parsed.occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
-            val crossPending = pendingCaptureDao.findCrossSourceDuplicateInPending(
+            val txCandidates = transactionDao.findWithDetailsByTypeAmountAndRange(
                 type = parsed.type.dbValue,
                 amountCents = parsed.amountCents,
-                minOccurredAt = minOccurred,
-                maxOccurredAt = maxOccurred,
-                excludeSourcePackage = DEEPLINK_SOURCE_PACKAGE,
+                minOccurredAt = parsed.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS - DuplicateMatcher.MINUTE_TOLERANCE_MILLIS,
+                maxOccurredAt = parsed.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).map { it.toDedupCandidate() }
+
+            val pendingCandidates = pendingCaptureDao.findPendingByTypeAmountAndRange(
+                type = parsed.type.dbValue,
+                amountCents = parsed.amountCents,
+                minOccurredAt = parsed.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                maxOccurredAt = parsed.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).map { it.toDedupCandidate(categoriesById) }
+
+            val decision = DuplicateMatcher.evaluateIncomingDeepLink(
+                type = parsed.type,
+                amountCents = parsed.amountCents,
+                occurredAt = parsed.occurredAt,
+                note = parsed.note.trim().take(MAX_NOTE_LENGTH),
+                categoryName = suggestedCategory?.name,
+                pendingCandidates = pendingCandidates,
+                transactionCandidates = txCandidates,
             )
-            val crossTx = if (crossPending == null) {
-                transactionDao.findCrossSourceDuplicateInTransactions(
-                    type = parsed.type.dbValue,
-                    amountCents = parsed.amountCents,
-                    minOccurredAt = minOccurred,
-                    maxOccurredAt = maxOccurred,
-                    excludeExternalIdPrefix = "deeplink:%",
-                )
-            } else {
-                null
-            }
-            val isDuplicate = crossPending != null || crossTx != null
-            val duplicateHint = when {
-                crossPending != null -> "3 分钟内与「${crossPending.sourceAppLabel}」待确认记录同金额，请核对"
-                crossTx != null -> "3 分钟内账本已有同金额记录，请核对是否重复"
-                else -> null
-            }
+
+            val isDuplicate = decision is IncomingDeepLinkDecision.StageSuspectedDuplicate
+            val duplicateHint = (decision as? IncomingDeepLinkDecision.StageSuspectedDuplicate)?.hint
 
             val entity = PendingCaptureEntity(
                 externalId = externalId,
@@ -380,7 +562,7 @@ class PendingCaptureRepository(
                 captureSource = TransactionSource.DEEPLINK.dbValue,
                 amountCents = parsed.amountCents,
                 type = parsed.type.dbValue,
-                suggestedCategoryId = suggestedCategoryId,
+                suggestedCategoryId = suggestedCategory?.id,
                 note = parsed.note.trim().take(MAX_NOTE_LENGTH),
                 rawTitle = parsed.sourceLabel.take(MAX_RAW_TITLE_LENGTH),
                 rawContent = "",
@@ -494,9 +676,74 @@ class PendingCaptureRepository(
     }
 
     /**
-     * Atomically checks 3-minute bidirectional deduplication under the same [mutex] as
-     * [ingestNotification], committing single non-duplicate user-initiated quick replies
-     * directly to `transactions` or staging suspected duplicates in `pending_captures`.
+     * Merges a suspected duplicate pending capture into an existing committed transaction
+     * (enriching note and generic category when appropriate) and marks the capture DISMISSED.
+     */
+    suspend fun mergePendingIntoExistingTransaction(
+        captureId: Long,
+        targetTransactionId: Long,
+    ): MergePendingResult = mutex.withLock {
+        val now = clock.millis()
+        val result = database.withTransaction {
+            val capture = pendingCaptureDao.getById(captureId)
+                ?: return@withTransaction MergePendingResult.CaptureNotPending
+            if (capture.status != PendingCaptureEntity.STATUS_PENDING) {
+                return@withTransaction MergePendingResult.CaptureNotPending
+            }
+
+            val existing = transactionDao.getEntityById(targetTransactionId)
+                ?: return@withTransaction MergePendingResult.TargetTransactionMissing
+            val existingType = TransactionType.fromDbValue(existing.type)
+
+            val enriched = computeEnrichment(
+                type = existingType,
+                existingNote = existing.note,
+                existingCategoryId = existing.categoryId,
+                incomingNote = capture.note.trim().take(MAX_NOTE_LENGTH),
+                incomingCategoryId = capture.suggestedCategoryId,
+                allowLongerNoteUpgrade = true,
+            )
+
+            val targetCategoryId = enriched.categoryId ?: existing.categoryId
+            val targetCategory = categoryDao.getById(targetCategoryId)
+                ?: return@withTransaction MergePendingResult.Failed("原记录分类不可用")
+            val updatedFixed = if (targetCategory.id != existing.categoryId) {
+                targetCategory.isPeriodicFixedDefault
+            } else {
+                existing.isPeriodicFixed
+            }
+
+            if (enriched.improved) {
+                transactionDao.update(
+                    existing.copy(
+                        note = enriched.note,
+                        categoryId = targetCategory.id,
+                        isPeriodicFixed = updatedFixed,
+                        updatedAt = now,
+                    ),
+                )
+            }
+            pendingCaptureDao.updateStatus(captureId, PendingCaptureEntity.STATUS_DISMISSED)
+
+            MergePendingResult.Merged(
+                transactionId = existing.id,
+                yearMonth = YearMonth.from(Instant.ofEpochMilli(existing.occurredAt).atZone(zoneId)),
+                categoryName = targetCategory.name,
+                note = enriched.note,
+            )
+        }
+        if (result is MergePendingResult.Merged) {
+            onLedgerChanged()
+        }
+        result
+    }
+
+    /**
+     * Atomically checks 3-minute semantic-aware deduplication under the same [mutex] as
+     * [ingestNotification]:
+     * - If an existing committed transaction matches without conflict, stages in `pending_captures`.
+     * - If only pending capture(s) match without conflict, commits directly and dismisses the
+     *   matched pending capture so the user never deals with two duplicate items.
      */
     suspend fun commitOrStageQuickReply(
         amountCents: Long,
@@ -521,83 +768,120 @@ class PendingCaptureRepository(
 
             val resolvedCategory = resolveValidCategory(type, categoryId)
                 ?: return@withTransaction QuickReplyCommitResult.Failed("未找到可用的记账分类")
+            val categoriesById = categoryDao.getByTypeOnce(type.dbValue).associateBy { it.id }
 
-            val minOccurred = occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
-            val maxOccurred = occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
-
-            // Do NOT self-exclude so both cross-source duplicates and rapid double-submissions are caught.
-            val crossPending = pendingCaptureDao.findCrossSourceDuplicateInPending(
+            val txCandidates = transactionDao.findWithDetailsByTypeAmountAndRange(
                 type = type.dbValue,
                 amountCents = amountCents,
-                minOccurredAt = minOccurred,
-                maxOccurredAt = maxOccurred,
-                excludeSourcePackage = NEVER_MATCH_EXCLUDE,
-            )
-            val crossTx = if (crossPending == null) {
-                transactionDao.findCrossSourceDuplicateInTransactions(
-                    type = type.dbValue,
-                    amountCents = amountCents,
-                    minOccurredAt = minOccurred,
-                    maxOccurredAt = maxOccurred,
-                    excludeExternalIdPrefix = NEVER_MATCH_EXCLUDE,
-                )
-            } else {
-                null
-            }
+                minOccurredAt = occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS - DuplicateMatcher.MINUTE_TOLERANCE_MILLIS,
+                maxOccurredAt = occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).map { it.toDedupCandidate() }
+
+            val pendingCandidates = pendingCaptureDao.findPendingByTypeAmountAndRange(
+                type = type.dbValue,
+                amountCents = amountCents,
+                minOccurredAt = occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                maxOccurredAt = occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).map { it.toDedupCandidate(categoriesById) }
 
             val uniqueSuffix = UUID.randomUUID().toString().take(8)
             val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$uniqueSuffix"
-            if (crossPending != null || crossTx != null) {
-                val hint = if (crossPending != null) {
-                    "3 分钟内与「${crossPending.sourceAppLabel}」待确认记录同金额，请核对"
-                } else {
-                    "3 分钟内账本已有同金额记录，请核对是否重复"
-                }
-                val entity = PendingCaptureEntity(
-                    externalId = externalId,
-                    contentFingerprint = fingerprint,
-                    sourceAppPackage = SOURCE_PACKAGE_QUICK_REPLY,
-                    sourceAppLabel = QUICK_REPLY_SOURCE_LABEL,
-                    captureSource = source.dbValue,
-                    amountCents = amountCents,
-                    type = type.dbValue,
-                    suggestedCategoryId = resolvedCategory.id,
-                    note = normNote,
-                    rawTitle = "",
-                    rawContent = normContent,
-                    occurredAt = occurredAt,
-                    capturedAt = now,
-                    status = PendingCaptureEntity.STATUS_PENDING,
-                    parseEngine = parseEngine,
-                    isSuspectedDuplicate = true,
-                    duplicateHint = hint,
-                )
-                val id = pendingCaptureDao.insert(entity)
-                return@withTransaction QuickReplyCommitResult.StagedDuplicate(entity.copy(id = id))
-            }
 
-            val txId = transactionDao.insert(
-                TransactionEntity(
+            when (
+                val decision = DuplicateMatcher.evaluateIncomingQuickReply(
+                    type = type,
                     amountCents = amountCents,
-                    type = type.dbValue,
-                    categoryId = resolvedCategory.id,
-                    note = normNote,
                     occurredAt = occurredAt,
-                    createdAt = now,
-                    updatedAt = now,
-                    source = source.dbValue,
-                    rawContent = null,
-                    externalId = externalId,
-                    isPeriodicFixed = resolvedCategory.isPeriodicFixedDefault,
-                ),
-            )
-            QuickReplyCommitResult.Committed(
-                transactionId = txId,
-                amountCents = amountCents,
-                type = type,
-                categoryName = resolvedCategory.name,
-                note = normNote,
-            )
+                    note = normNote,
+                    categoryName = resolvedCategory.name,
+                    pendingCandidates = pendingCandidates,
+                    transactionCandidates = txCandidates,
+                )
+            ) {
+                is IncomingQuickReplyDecision.StageSuspectedAgainstTransaction -> {
+                    val entity = PendingCaptureEntity(
+                        externalId = externalId,
+                        contentFingerprint = fingerprint,
+                        sourceAppPackage = SOURCE_PACKAGE_QUICK_REPLY,
+                        sourceAppLabel = QUICK_REPLY_SOURCE_LABEL,
+                        captureSource = source.dbValue,
+                        amountCents = amountCents,
+                        type = type.dbValue,
+                        suggestedCategoryId = resolvedCategory.id,
+                        note = normNote,
+                        rawTitle = "",
+                        rawContent = normContent,
+                        occurredAt = occurredAt,
+                        capturedAt = now,
+                        status = PendingCaptureEntity.STATUS_PENDING,
+                        parseEngine = parseEngine,
+                        isSuspectedDuplicate = true,
+                        duplicateHint = decision.hint,
+                    )
+                    val id = pendingCaptureDao.insert(entity)
+                    QuickReplyCommitResult.StagedDuplicate(entity.copy(id = id))
+                }
+
+                is IncomingQuickReplyDecision.CommitAndDismissPending -> {
+                    val txId = transactionDao.insert(
+                        TransactionEntity(
+                            amountCents = amountCents,
+                            type = type.dbValue,
+                            categoryId = resolvedCategory.id,
+                            note = normNote,
+                            occurredAt = occurredAt,
+                            createdAt = now,
+                            updatedAt = now,
+                            source = source.dbValue,
+                            rawContent = null,
+                            externalId = externalId,
+                            isPeriodicFixed = resolvedCategory.isPeriodicFixedDefault,
+                        ),
+                    )
+                    val actuallyDismissed = mutableListOf<Long>()
+                    for (pendingId in decision.pendingIds) {
+                        val row = pendingCaptureDao.getById(pendingId)
+                        if (row != null && row.status == PendingCaptureEntity.STATUS_PENDING) {
+                            if (pendingCaptureDao.updateStatus(pendingId, PendingCaptureEntity.STATUS_DISMISSED) > 0) {
+                                actuallyDismissed.add(pendingId)
+                            }
+                        }
+                    }
+                    QuickReplyCommitResult.Committed(
+                        transactionId = txId,
+                        amountCents = amountCents,
+                        type = type,
+                        categoryName = resolvedCategory.name,
+                        note = normNote,
+                        dismissedPendingIds = actuallyDismissed,
+                    )
+                }
+
+                IncomingQuickReplyDecision.CommitClean -> {
+                    val txId = transactionDao.insert(
+                        TransactionEntity(
+                            amountCents = amountCents,
+                            type = type.dbValue,
+                            categoryId = resolvedCategory.id,
+                            note = normNote,
+                            occurredAt = occurredAt,
+                            createdAt = now,
+                            updatedAt = now,
+                            source = source.dbValue,
+                            rawContent = null,
+                            externalId = externalId,
+                            isPeriodicFixed = resolvedCategory.isPeriodicFixedDefault,
+                        ),
+                    )
+                    QuickReplyCommitResult.Committed(
+                        transactionId = txId,
+                        amountCents = amountCents,
+                        type = type,
+                        categoryName = resolvedCategory.name,
+                        note = normNote,
+                    )
+                }
+            }
         }
         if (outcome is QuickReplyCommitResult.Committed) {
             onLedgerChanged()
@@ -615,12 +899,17 @@ class PendingCaptureRepository(
         if (drafts.isEmpty()) return@withLock emptyList()
         val now = clock.millis()
         database.withTransaction {
+            val categoryCache = mutableMapOf<String, Map<Long, CategoryEntity>>()
             drafts.mapIndexedNotNull { index, draft ->
                 if (draft.amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
                     return@mapIndexedNotNull null
                 }
-                val resolvedCategoryId = resolveValidCategory(draft.type, draft.categoryId)?.id
+                val resolvedCategory = resolveValidCategory(draft.type, draft.categoryId)
                     ?: return@mapIndexedNotNull null
+                val categoriesById = categoryCache.getOrPut(draft.type.dbValue) {
+                    categoryDao.getByTypeOnce(draft.type.dbValue).associateBy { it.id }
+                }
+
                 val normContent = draft.rawContent.trim().take(MAX_RAW_CONTENT_LENGTH)
                 val normNote = draft.note.trim().take(MAX_NOTE_LENGTH)
                 val fingerprint = computeFingerprint(
@@ -630,21 +919,45 @@ class PendingCaptureRepository(
                 )
                 val uniqueSuffix = UUID.randomUUID().toString().take(8)
                 val externalId = "$QUICK_REPLY_EXTERNAL_ID_PREFIX${fingerprint.take(16)}:$now:$index:$uniqueSuffix"
-                val minOccurred = draft.occurredAt - CROSS_SOURCE_DUP_WINDOW_MILLIS
-                val maxOccurred = draft.occurredAt + CROSS_SOURCE_DUP_WINDOW_MILLIS
-                val hasDup = pendingCaptureDao.findCrossSourceDuplicateInPending(
+
+                val txCandidates = transactionDao.findWithDetailsByTypeAmountAndRange(
                     type = draft.type.dbValue,
                     amountCents = draft.amountCents,
-                    minOccurredAt = minOccurred,
-                    maxOccurredAt = maxOccurred,
-                    excludeSourcePackage = NEVER_MATCH_EXCLUDE,
-                ) != null || transactionDao.findCrossSourceDuplicateInTransactions(
+                    minOccurredAt = draft.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS - DuplicateMatcher.MINUTE_TOLERANCE_MILLIS,
+                    maxOccurredAt = draft.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                ).map { it.toDedupCandidate() }
+
+                val pendingCandidates = pendingCaptureDao.findPendingByTypeAmountAndRange(
                     type = draft.type.dbValue,
                     amountCents = draft.amountCents,
-                    minOccurredAt = minOccurred,
-                    maxOccurredAt = maxOccurred,
-                    excludeExternalIdPrefix = NEVER_MATCH_EXCLUDE,
-                ) != null
+                    minOccurredAt = draft.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                    maxOccurredAt = draft.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                ).map { it.toDedupCandidate(categoriesById) }
+
+                val decision = DuplicateMatcher.evaluateIncomingQuickReply(
+                    type = draft.type,
+                    amountCents = draft.amountCents,
+                    occurredAt = draft.occurredAt,
+                    note = normNote,
+                    categoryName = resolvedCategory.name,
+                    pendingCandidates = pendingCandidates,
+                    transactionCandidates = txCandidates,
+                )
+
+                val (hasDup, dupHint) = when (decision) {
+                    is IncomingQuickReplyDecision.StageSuspectedAgainstTransaction -> true to decision.hint
+                    is IncomingQuickReplyDecision.CommitAndDismissPending -> {
+                        val target = pendingCandidates.firstOrNull { it.id == decision.pendingIds.firstOrNull() }
+                        val hint = if (target != null) {
+                            "3 分钟内与「${target.sourceAppLabel}」待确认记录同金额，请核对"
+                        } else {
+                            "3 分钟内已有同金额待确认记录，请核对"
+                        }
+                        true to hint
+                    }
+                    IncomingQuickReplyDecision.CommitClean -> false to null
+                }
+
                 val entity = PendingCaptureEntity(
                     externalId = externalId,
                     contentFingerprint = fingerprint,
@@ -653,7 +966,7 @@ class PendingCaptureRepository(
                     captureSource = draft.source.dbValue,
                     amountCents = draft.amountCents,
                     type = draft.type.dbValue,
-                    suggestedCategoryId = resolvedCategoryId,
+                    suggestedCategoryId = resolvedCategory.id,
                     note = normNote,
                     rawTitle = "",
                     rawContent = normContent,
@@ -662,12 +975,355 @@ class PendingCaptureRepository(
                     status = PendingCaptureEntity.STATUS_PENDING,
                     parseEngine = draft.parseEngine,
                     isSuspectedDuplicate = hasDup,
-                    duplicateHint = if (hasDup) "3 分钟内已有同金额记录，请核对是否重复" else null,
+                    duplicateHint = dupHint,
                 )
                 val id = pendingCaptureDao.insert(entity)
                 entity.copy(id = id)
             }
         }
+    }
+
+    /**
+     * Read-only duplicate & pending-reconciliation scan for AI screenshot/text drafts or manual quick-record.
+     * Uses batch 1-to-1 greedy claiming so multi-draft screenshots handle repeated amounts accurately.
+     */
+    suspend fun findMatchesForDrafts(
+        queries: List<ReconcileDraftQuery>,
+    ): Map<String, DraftDuplicateMatch> {
+        if (queries.isEmpty()) return emptyMap()
+        val now = clock.millis()
+        val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
+
+        val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+
+        // Group queries by (type, amountCents) to coalesce DB scans
+        val rangeByKey = mutableMapOf<Pair<String, Long>, Pair<Long, Long>>()
+        val matcherInputs = queries.map { q ->
+            val window = queryRangeForDraft(q)
+            val groupKey = q.type.dbValue to q.amountCents
+            val existingRange = rangeByKey[groupKey]
+            rangeByKey[groupKey] = if (existingRange == null) {
+                window.first to window.last
+            } else {
+                minOf(existingRange.first, window.first) to maxOf(existingRange.second, window.last)
+            }
+            DedupDraftInput(
+                key = q.key,
+                type = q.type,
+                amountCents = q.amountCents,
+                occurredAt = q.occurredAt,
+                timePrecision = q.timePrecision,
+                categoryName = q.categoryName,
+                note = q.note,
+                source = q.source,
+                isToday = q.localDate == today,
+                referenceNowMillis = now,
+                hasTags = q.hasTags,
+                dateWindowMillis = if (q.timePrecision == DedupTimePrecision.DATE_ONLY) window else null,
+            )
+        }
+
+        val txById = LinkedHashMap<Long, DedupTransactionCandidate>()
+        val pendingById = LinkedHashMap<Long, DedupPendingCandidate>()
+
+        for ((groupKey, range) in rangeByKey) {
+            val (typeDb, amountCents) = groupKey
+            val txs = transactionDao.findWithDetailsByTypeAmountAndRange(
+                type = typeDb,
+                amountCents = amountCents,
+                minOccurredAt = range.first,
+                maxOccurredAt = range.second,
+            )
+            txs.forEach { txById[it.transaction.id] = it.toDedupCandidate() }
+
+            val pendings = pendingCaptureDao.findPendingByTypeAmountAndRange(
+                type = typeDb,
+                amountCents = amountCents,
+                minOccurredAt = range.first,
+                maxOccurredAt = range.second,
+            )
+            pendings.forEach { pendingById[it.id] = it.toDedupCandidate(categoriesById) }
+        }
+
+        return DuplicateMatcher.matchDraftBatch(
+            drafts = matcherInputs,
+            transactionCandidates = txById.values.toList(),
+            pendingCandidates = pendingById.values.toList(),
+        )
+    }
+
+    /**
+     * Atomically commits reconciled drafts (CREATE_NEW / UPDATE_EXISTING / SKIP) under the same [mutex]
+     * as notification ingestion, automatically dismissing matched `PENDING` captures in the same transaction.
+     */
+    suspend fun commitReconciledDrafts(
+        actions: List<ReconcileDraftAction>,
+    ): ReconcileCommitResult {
+        if (actions.isEmpty()) {
+            return ReconcileCommitResult.Failure("没有可处理的草稿")
+        }
+        val activeActions = actions.filter { it.resolution != DraftDuplicateResolution.SKIP }
+        val skippedCount = actions.size - activeActions.size
+        if (activeActions.isEmpty()) {
+            return ReconcileCommitResult.Success(
+                ReconcileCommitSummary(
+                    createdCount = 0,
+                    updatedCount = 0,
+                    skippedCount = skippedCount,
+                    dismissedPendingIds = emptyList(),
+                    createdTransactionIds = emptyList(),
+                    updatedTransactionIds = emptyList(),
+                    latestMonth = null,
+                ),
+            )
+        }
+
+        // Prevent two drafts in the same batch from updating the same existing transaction
+        val updateTargets = activeActions
+            .filter { it.resolution == DraftDuplicateResolution.UPDATE_EXISTING }
+            .mapNotNull { it.targetTransactionId }
+        if (updateTargets.size != updateTargets.distinct().size) {
+            return ReconcileCommitResult.Failure("多笔草稿不能同时更新同一条账本记录，请调整后再试")
+        }
+
+        return mutex.withLock {
+            val now = clock.millis()
+            val today = Instant.ofEpochMilli(now).atZone(zoneId).toLocalDate()
+            try {
+                val summary = database.withTransaction {
+                    val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+                    val createdIds = mutableListOf<Long>()
+                    val updatedIds = mutableListOf<Long>()
+                    val dismissedPendingIds = mutableListOf<Long>()
+                    val dismissedPendingSet = mutableSetOf<Long>()
+                    var latestOccurredAt: Long? = null
+
+                    for ((idx, action) in activeActions.withIndex()) {
+                        if (action.amountCents !in 1L..AmountExpressionEvaluator.MAX_AMOUNT_CENTS) {
+                            throw ReconcileRollbackException("第 ${idx + 1} 笔金额无效")
+                        }
+                        val category = categoryDao.getById(action.categoryId)
+                            ?: throw ReconcileRollbackException("第 ${idx + 1} 笔所选分类不存在")
+                        if (category.type != action.type.dbValue) {
+                            throw ReconcileRollbackException("第 ${idx + 1} 笔分类与收支类型不匹配")
+                        }
+
+                        val normNote = action.note.trim().take(MAX_NOTE_LENGTH)
+
+                        when (action.resolution) {
+                            DraftDuplicateResolution.CREATE_NEW -> {
+                                if (category.isArchived) {
+                                    throw ReconcileRollbackException("第 ${idx + 1} 笔所选分类已归档，请改选其他分类")
+                                }
+                                val normalizedRawContent = if (action.source == TransactionSource.AI_IMAGE) {
+                                    null
+                                } else {
+                                    action.rawContent
+                                }
+                                val txId = transactionDao.insert(
+                                    TransactionEntity(
+                                        amountCents = action.amountCents,
+                                        type = action.type.dbValue,
+                                        categoryId = category.id,
+                                        note = normNote,
+                                        occurredAt = action.occurredAt,
+                                        createdAt = now,
+                                        updatedAt = now,
+                                        source = action.source.dbValue,
+                                        rawContent = normalizedRawContent,
+                                        externalId = null,
+                                        isPeriodicFixed = action.isPeriodicFixed ?: category.isPeriodicFixedDefault,
+                                    ),
+                                )
+                                replaceTagsInTransaction(txId, action.tagIds)
+                                createdIds.add(txId)
+                                latestOccurredAt = maxOfNullable(latestOccurredAt, action.occurredAt)
+                            }
+
+                            DraftDuplicateResolution.UPDATE_EXISTING -> {
+                                val targetId = action.targetTransactionId
+                                    ?: throw ReconcileRollbackException("第 ${idx + 1} 笔缺少待更新的原记录")
+                                val existing = transactionDao.getEntityById(targetId)
+                                    ?: throw ReconcileRollbackException("目标账本记录已被删除，请重新核对")
+                                if (category.isArchived && category.id != existing.categoryId) {
+                                    throw ReconcileRollbackException("第 ${idx + 1} 笔所选分类已归档，请改选其他分类")
+                                }
+                                val finalNote = normNote.ifBlank { existing.note }
+                                val finalPeriodicFixed = action.isPeriodicFixed
+                                    ?: if (category.id != existing.categoryId) {
+                                        category.isPeriodicFixedDefault
+                                    } else {
+                                        existing.isPeriodicFixed
+                                    }
+                                // Preserve existing externalId so original notification replay stays idempotent
+                                transactionDao.update(
+                                    existing.copy(
+                                        amountCents = action.amountCents,
+                                        type = action.type.dbValue,
+                                        categoryId = category.id,
+                                        note = finalNote,
+                                        updatedAt = now,
+                                        isPeriodicFixed = finalPeriodicFixed,
+                                    ),
+                                )
+                                // Union existing tags with incoming tags so user's prior tags are preserved
+                                val existingTagIds = transactionDao.getTagIdsByTransactionId(existing.id).toSet()
+                                val mergedTagIds = existingTagIds + action.tagIds
+                                if (mergedTagIds != existingTagIds) {
+                                    replaceTagsInTransaction(existing.id, mergedTagIds)
+                                }
+                                updatedIds.add(existing.id)
+                                latestOccurredAt = maxOfNullable(latestOccurredAt, existing.occurredAt)
+                            }
+
+                            DraftDuplicateResolution.SKIP -> Unit
+                        }
+
+                        // Dismiss explicit matchedPendingId or fallback-scan 1 high-confidence pending item in-tx
+                        val dismissedId = reconcilePendingForActionInTransaction(
+                            action = action,
+                            categoryName = category.name,
+                            categoriesById = categoriesById,
+                            alreadyDismissed = dismissedPendingSet,
+                            now = now,
+                            today = today,
+                        )
+                        if (dismissedId != null) {
+                            dismissedPendingSet.add(dismissedId)
+                            dismissedPendingIds.add(dismissedId)
+                        }
+                    }
+
+                    ReconcileCommitSummary(
+                        createdCount = createdIds.size,
+                        updatedCount = updatedIds.size,
+                        skippedCount = skippedCount,
+                        dismissedPendingIds = dismissedPendingIds,
+                        createdTransactionIds = createdIds,
+                        updatedTransactionIds = updatedIds,
+                        latestMonth = latestOccurredAt?.let {
+                            YearMonth.from(Instant.ofEpochMilli(it).atZone(zoneId))
+                        },
+                    )
+                }
+
+                if (summary.totalMutatedCount > 0) {
+                    onLedgerChanged()
+                }
+                ReconcileCommitResult.Success(summary)
+            } catch (e: ReconcileRollbackException) {
+                ReconcileCommitResult.Failure(e.userReason)
+            } catch (e: SQLiteConstraintException) {
+                ReconcileCommitResult.Failure("保存失败：${e.message ?: "数据库约束冲突"}")
+            }
+        }
+    }
+
+    /**
+     * Resolves concrete conflict details for suspected-duplicate pending captures so the
+     * Pending Capture inbox can display side-by-side comparison and a one-tap merge button.
+     */
+    suspend fun resolveConflictsForPendingCaptures(
+        captures: List<PendingCaptureEntity>,
+    ): Map<Long, PendingConflictInfo> {
+        val suspected = captures.filter { it.isSuspectedDuplicate }
+        if (suspected.isEmpty()) return emptyMap()
+
+        val categoriesById = categoryDao.getAllOnce().associateBy { it.id }
+        val result = LinkedHashMap<Long, PendingConflictInfo>()
+
+        for (capture in suspected) {
+            val type = runCatching { TransactionType.fromDbValue(capture.type) }.getOrNull() ?: continue
+            val captureCatName = capture.suggestedCategoryId?.let { categoriesById[it]?.name }
+            val isCaptureBank = capture.sourceAppPackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
+            val incomingInterval = capture.occurredAt..capture.occurredAt
+
+            val txCandidates = transactionDao.findWithDetailsByTypeAmountAndRange(
+                type = capture.type,
+                amountCents = capture.amountCents,
+                minOccurredAt = capture.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS - DuplicateMatcher.MINUTE_TOLERANCE_MILLIS,
+                maxOccurredAt = capture.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).map { it.toDedupCandidate() }
+
+            val bestTx = txCandidates
+                .mapNotNull { tx ->
+                    val dist = DuplicateMatcher.intervalDistanceMillis(
+                        incomingInterval,
+                        DuplicateMatcher.transactionTimeInterval(tx),
+                    )
+                    if (dist > DuplicateMatcher.STRICT_WINDOW_MILLIS) return@mapNotNull null
+                    val relation = DuplicateMatcher.evaluateSemanticRelation(
+                        noteA = capture.note,
+                        categoryA = captureCatName,
+                        isBankA = isCaptureBank,
+                        noteB = tx.note,
+                        categoryB = tx.categoryName,
+                        isBankB = tx.isBankAutoSource,
+                    )
+                    if (relation == SemanticRelation.CONFLICT_DISTINCT) return@mapNotNull null
+                    Triple(tx, dist, relation)
+                }
+                .sortedWith(compareBy({ it.third != SemanticRelation.STRONG_MATCH }, { it.second }))
+                .firstOrNull()
+                ?.first
+
+            if (bestTx != null) {
+                result[capture.id] = PendingConflictInfo(
+                    isCommittedTransaction = true,
+                    targetTransactionId = bestTx.id,
+                    sourceLabel = bestTx.sourceLabel,
+                    amountCents = bestTx.amountCents,
+                    type = bestTx.type,
+                    categoryName = bestTx.categoryName,
+                    note = bestTx.note,
+                    occurredAt = bestTx.occurredAt,
+                    canMergeIntoTarget = true,
+                )
+                continue
+            }
+
+            val otherPending = pendingCaptureDao.findPendingByTypeAmountAndRange(
+                type = capture.type,
+                amountCents = capture.amountCents,
+                minOccurredAt = capture.occurredAt - DuplicateMatcher.STRICT_WINDOW_MILLIS,
+                maxOccurredAt = capture.occurredAt + DuplicateMatcher.STRICT_WINDOW_MILLIS,
+            ).filter { it.id != capture.id }
+                .map { it.toDedupCandidate(categoriesById) }
+
+            val bestPending = otherPending
+                .mapNotNull { other ->
+                    val dist = abs(capture.occurredAt - other.occurredAt)
+                    if (dist > DuplicateMatcher.STRICT_WINDOW_MILLIS) return@mapNotNull null
+                    val relation = DuplicateMatcher.evaluateSemanticRelation(
+                        noteA = capture.note,
+                        categoryA = captureCatName,
+                        isBankA = isCaptureBank,
+                        noteB = other.note,
+                        categoryB = other.categoryName,
+                        isBankB = other.isBankAutoSource,
+                    )
+                    if (relation == SemanticRelation.CONFLICT_DISTINCT) return@mapNotNull null
+                    Triple(other, dist, relation)
+                }
+                .sortedWith(compareBy({ it.third != SemanticRelation.STRONG_MATCH }, { it.second }))
+                .firstOrNull()
+                ?.first
+
+            if (bestPending != null) {
+                result[capture.id] = PendingConflictInfo(
+                    isCommittedTransaction = false,
+                    targetPendingId = bestPending.id,
+                    sourceLabel = "${bestPending.sourceAppLabel}（待确认）",
+                    amountCents = bestPending.amountCents,
+                    type = bestPending.type,
+                    categoryName = bestPending.categoryName ?: "未分类",
+                    note = bestPending.note,
+                    occurredAt = bestPending.occurredAt,
+                    canMergeIntoTarget = false,
+                )
+            }
+        }
+        return result
     }
 
     /**
@@ -695,71 +1351,6 @@ class PendingCaptureRepository(
             onLedgerChanged()
         }
         deleted
-    }
-
-    private data class EnrichmentResult(
-        val note: String,
-        val categoryId: Long?,
-        val improved: Boolean,
-    )
-
-    private suspend fun computeEnrichment(
-        type: TransactionType,
-        existingNote: String,
-        existingCategoryId: Long?,
-        incomingNote: String,
-        incomingCategoryId: Long?,
-    ): EnrichmentResult {
-        var nextNote = existingNote
-        var nextCategoryId = existingCategoryId
-        var improved = false
-
-        if (isGenericBankNote(existingNote) && incomingNote.isNotBlank() && !isGenericBankNote(incomingNote)) {
-            nextNote = incomingNote
-            improved = true
-        }
-
-        if (incomingCategoryId != null && incomingCategoryId != existingCategoryId) {
-            val existingCat = existingCategoryId?.let { categoryDao.getById(it) }
-            val incomingCat = categoryDao.getById(incomingCategoryId)
-            val existingIsGeneric = existingCat == null || existingCat.name == "其他"
-            val incomingIsSpecificValid = incomingCat != null &&
-                !incomingCat.isArchived &&
-                incomingCat.type == type.dbValue &&
-                incomingCat.name != "其他"
-            if (existingIsGeneric && incomingIsSpecificValid) {
-                nextCategoryId = incomingCat.id
-                improved = true
-            }
-        }
-
-        return EnrichmentResult(
-            note = nextNote,
-            categoryId = nextCategoryId,
-            improved = improved,
-        )
-    }
-
-    private fun isRicherMerchantSource(effectivePackage: String): Boolean =
-        effectivePackage == PaymentSourceRegistry.PKG_WECHAT ||
-            effectivePackage == PaymentSourceRegistry.PKG_ALIPAY ||
-            effectivePackage == PaymentSourceRegistry.PKG_UNIONPAY ||
-            effectivePackage in PaymentSourceRegistry.ECOMMERCE_AND_LIFE_PACKAGES
-
-    private fun isBankAutoExternalId(externalId: String?): Boolean {
-        if (externalId.isNullOrBlank() || !externalId.startsWith("auto:")) return false
-        val afterPrefix = externalId.removePrefix("auto:")
-        val pkg = afterPrefix.substringBefore(':')
-        return pkg in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
-    }
-
-    private fun isGenericBankNote(note: String): Boolean {
-        val trimmed = note.trim()
-        return trimmed.isEmpty() ||
-            trimmed.endsWith("银行消费") ||
-            trimmed.endsWith("银行入账") ||
-            trimmed.endsWith("银行与短信支出") ||
-            trimmed.endsWith("银行与短信收款")
     }
 
     suspend fun confirmAllNonDuplicatePending(): BatchConfirmResult {
@@ -800,6 +1391,279 @@ class PendingCaptureRepository(
         )
     }
 
+    private suspend fun reconcilePendingForActionInTransaction(
+        action: ReconcileDraftAction,
+        categoryName: String,
+        categoriesById: Map<Long, CategoryEntity>,
+        alreadyDismissed: Set<Long>,
+        now: Long,
+        today: LocalDate,
+    ): Long? {
+        val explicitId = action.matchedPendingId
+        if (explicitId != null && explicitId !in alreadyDismissed) {
+            val row = pendingCaptureDao.getById(explicitId)
+            if (row != null && row.status == PendingCaptureEntity.STATUS_PENDING) {
+                if (pendingCaptureDao.updateStatus(explicitId, PendingCaptureEntity.STATUS_DISMISSED) > 0) {
+                    return explicitId
+                }
+            }
+        }
+
+        // Fallback in-tx scan to catch pending notifications that arrived between preview & commit
+        val range = queryRangeForDraft(
+            ReconcileDraftQuery(
+                key = action.key,
+                type = action.type,
+                amountCents = action.amountCents,
+                occurredAt = action.occurredAt,
+                timePrecision = action.timePrecision,
+                localDate = action.localDate,
+                categoryName = categoryName,
+                note = action.note,
+                source = action.source,
+                hasTags = action.tagIds.isNotEmpty(),
+            ),
+        )
+        val pendingCandidates = pendingCaptureDao.findPendingByTypeAmountAndRange(
+            type = action.type.dbValue,
+            amountCents = action.amountCents,
+            minOccurredAt = range.first,
+            maxOccurredAt = range.last,
+        ).filter { it.id !in alreadyDismissed }
+            .map { it.toDedupCandidate(categoriesById) }
+
+        if (pendingCandidates.isEmpty()) return null
+
+        val draftInput = DedupDraftInput(
+            key = action.key,
+            type = action.type,
+            amountCents = action.amountCents,
+            occurredAt = action.occurredAt,
+            timePrecision = action.timePrecision,
+            categoryName = categoryName,
+            note = action.note,
+            source = action.source,
+            isToday = action.localDate == today,
+            referenceNowMillis = now,
+            hasTags = action.tagIds.isNotEmpty(),
+            dateWindowMillis = if (action.timePrecision == DedupTimePrecision.DATE_ONLY) range else null,
+        )
+        val match = DuplicateMatcher.matchDraftBatch(
+            drafts = listOf(draftInput),
+            transactionCandidates = emptyList(),
+            pendingCandidates = pendingCandidates,
+        )[action.key]
+
+        val matchedPending = match?.matchedPending ?: return null
+        if (match.confidence != DuplicateConfidence.HIGH) return null
+        return if (pendingCaptureDao.updateStatus(matchedPending.id, PendingCaptureEntity.STATUS_DISMISSED) > 0) {
+            matchedPending.id
+        } else {
+            null
+        }
+    }
+
+    private suspend fun replaceTagsInTransaction(
+        transactionId: Long,
+        tagIds: Set<Long>,
+    ) {
+        transactionDao.deleteTransactionTags(transactionId)
+        if (tagIds.isEmpty()) return
+        val existingIds = tagDao.getExistingIds(tagIds.toList())
+        if (existingIds.isEmpty()) return
+        transactionDao.insertTransactionTags(
+            existingIds.map { tagId ->
+                TransactionTagEntity(
+                    transactionId = transactionId,
+                    tagId = tagId,
+                )
+            },
+        )
+    }
+
+    private suspend fun loadConsumedTombstones(
+        now: Long,
+        txIds: List<Long>,
+    ): Set<String> {
+        if (txIds.isEmpty()) return emptySet()
+        val keys = ArrayList<String>(txIds.size * 2)
+        for (id in txIds) {
+            keys.add(DuplicateMatcher.tombstoneKey(id, DedupSlot.PRIMARY))
+            keys.add(DuplicateMatcher.tombstoneKey(id, DedupSlot.BANK_SMS))
+        }
+        val since = now - TERMINAL_RETENTION_MILLIS
+        val consumed = HashSet<String>()
+        for (chunk in keys.chunked(MAX_SQLITE_IN_CHUNK)) {
+            consumed.addAll(pendingCaptureDao.findConsumedTombstoneKeys(since, chunk))
+        }
+        return consumed
+    }
+
+    private suspend fun insertDedupTombstone(
+        externalId: String,
+        fingerprint: String,
+        effectivePackage: String,
+        sourceAppLabel: String,
+        amountCents: Long,
+        type: TransactionType,
+        occurredAt: Long,
+        capturedAt: Long,
+        parseEngine: String,
+        tombstoneHint: String?,
+    ) {
+        pendingCaptureDao.insert(
+            PendingCaptureEntity(
+                externalId = externalId,
+                contentFingerprint = fingerprint,
+                sourceAppPackage = effectivePackage,
+                sourceAppLabel = sourceAppLabel,
+                captureSource = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                amountCents = amountCents,
+                type = type.dbValue,
+                suggestedCategoryId = null,
+                note = "",
+                rawTitle = "",
+                rawContent = "",
+                occurredAt = occurredAt,
+                capturedAt = capturedAt,
+                parseEngine = parseEngine,
+                isSuspectedDuplicate = false,
+                duplicateHint = tombstoneHint,
+                status = PendingCaptureEntity.STATUS_DISMISSED,
+            ),
+        )
+    }
+
+    private fun queryRangeForDraft(q: ReconcileDraftQuery): LongRange = when (q.timePrecision) {
+        DedupTimePrecision.EXACT_SECOND,
+        DedupTimePrecision.MINUTE_ONLY,
+        -> {
+            val pad = DuplicateMatcher.DATE_ONLY_NEAR_WINDOW_MILLIS + DuplicateMatcher.MINUTE_TOLERANCE_MILLIS
+            (q.occurredAt - pad)..(q.occurredAt + pad)
+        }
+        DedupTimePrecision.DATE_ONLY -> {
+            val dayStart = q.localDate.atStartOfDay(zoneId).toInstant().toEpochMilli()
+            val dayEnd = q.localDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli() - 1L
+            (dayStart - DuplicateMatcher.DATE_BOUNDARY_PAD_MILLIS)..(dayEnd + DuplicateMatcher.DATE_BOUNDARY_PAD_MILLIS)
+        }
+    }
+
+    private fun TransactionWithDetails.toDedupCandidate(): DedupTransactionCandidate {
+        val tx = transaction
+        val txSource = TransactionSource.fromDbValue(tx.source)
+        val isBank = txSource == TransactionSource.AUTO_NOTIFICATION && isBankAutoExternalId(tx.externalId)
+        return DedupTransactionCandidate(
+            id = tx.id,
+            type = TransactionType.fromDbValue(tx.type),
+            amountCents = tx.amountCents,
+            occurredAt = tx.occurredAt,
+            source = txSource,
+            sourceLabel = sourceDisplayLabel(txSource, tx.externalId),
+            categoryId = tx.categoryId,
+            categoryName = category.name,
+            note = tx.note,
+            externalId = tx.externalId,
+            isBankAutoSource = isBank,
+            isPeriodicFixed = tx.isPeriodicFixed,
+            tagIds = tags.map { it.id }.toSet(),
+        )
+    }
+
+    private fun PendingCaptureEntity.toDedupCandidate(
+        categoriesById: Map<Long, CategoryEntity>,
+    ): DedupPendingCandidate = DedupPendingCandidate(
+        id = id,
+        type = TransactionType.fromDbValue(type),
+        amountCents = amountCents,
+        occurredAt = occurredAt,
+        sourceAppPackage = sourceAppPackage,
+        sourceAppLabel = sourceAppLabel,
+        captureSource = TransactionSource.fromDbValue(captureSource),
+        suggestedCategoryId = suggestedCategoryId,
+        categoryName = suggestedCategoryId?.let { categoriesById[it]?.name },
+        note = note,
+        isBankAutoSource = sourceAppPackage in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES,
+        isSuspectedDuplicate = isSuspectedDuplicate,
+    )
+
+    private fun sourceDisplayLabel(source: TransactionSource, externalId: String?): String = when {
+        externalId?.startsWith(QUICK_REPLY_EXTERNAL_ID_PREFIX) == true -> QUICK_REPLY_SOURCE_LABEL
+        source == TransactionSource.AUTO_NOTIFICATION && externalId?.startsWith("auto:") == true -> {
+            val pkg = externalId.removePrefix("auto:").substringBefore(':')
+            PaymentSourceRegistry.displayLabelFor(pkg)
+        }
+        source == TransactionSource.AUTO_NOTIFICATION -> "自动捕获"
+        source == TransactionSource.AI_IMAGE -> "AI 截图"
+        source == TransactionSource.AI_TEXT -> "AI 文字"
+        source == TransactionSource.DEEPLINK -> "DeepLink"
+        else -> "手动记账"
+    }
+
+    private data class EnrichmentResult(
+        val note: String,
+        val categoryId: Long?,
+        val improved: Boolean,
+    )
+
+    private suspend fun computeEnrichment(
+        type: TransactionType,
+        existingNote: String,
+        existingCategoryId: Long?,
+        incomingNote: String,
+        incomingCategoryId: Long?,
+        allowLongerNoteUpgrade: Boolean = false,
+    ): EnrichmentResult {
+        var nextNote = existingNote
+        var nextCategoryId = existingCategoryId
+        var improved = false
+
+        val existingGeneric = DuplicateMatcher.isGenericNote(existingNote)
+        val incomingSpecific = incomingNote.isNotBlank() && !DuplicateMatcher.isGenericNote(incomingNote)
+        if (incomingSpecific && (
+                existingGeneric ||
+                    (allowLongerNoteUpgrade &&
+                        DuplicateMatcher.extractCoreText(incomingNote).length >
+                        DuplicateMatcher.extractCoreText(existingNote).length + 2)
+                )
+        ) {
+            nextNote = incomingNote
+            improved = true
+        }
+
+        if (incomingCategoryId != null && incomingCategoryId != existingCategoryId) {
+            val existingCat = existingCategoryId?.let { categoryDao.getById(it) }
+            val incomingCat = categoryDao.getById(incomingCategoryId)
+            val existingIsGeneric = existingCat == null || existingCat.name == "其他"
+            val incomingIsSpecificValid = incomingCat != null &&
+                !incomingCat.isArchived &&
+                incomingCat.type == type.dbValue &&
+                incomingCat.name != "其他"
+            if (existingIsGeneric && incomingIsSpecificValid) {
+                nextCategoryId = incomingCat.id
+                improved = true
+            }
+        }
+
+        return EnrichmentResult(
+            note = nextNote,
+            categoryId = nextCategoryId,
+            improved = improved,
+        )
+    }
+
+    private fun isRicherMerchantSource(effectivePackage: String): Boolean =
+        effectivePackage == PaymentSourceRegistry.PKG_WECHAT ||
+            effectivePackage == PaymentSourceRegistry.PKG_ALIPAY ||
+            effectivePackage == PaymentSourceRegistry.PKG_UNIONPAY ||
+            effectivePackage in PaymentSourceRegistry.ECOMMERCE_AND_LIFE_PACKAGES
+
+    private fun isBankAutoExternalId(externalId: String?): Boolean {
+        if (externalId.isNullOrBlank() || !externalId.startsWith("auto:")) return false
+        val afterPrefix = externalId.removePrefix("auto:")
+        val pkg = afterPrefix.substringBefore(':')
+        return pkg in PaymentSourceRegistry.BANK_AND_SMS_PACKAGES
+    }
+
     private suspend fun resolveValidCategory(
         type: TransactionType,
         candidateId: Long?,
@@ -815,15 +1679,18 @@ class PendingCaptureRepository(
             ?: active.firstOrNull()
     }
 
+    private fun maxOfNullable(current: Long?, candidate: Long): Long =
+        if (current == null || candidate > current) candidate else current
+
     companion object {
         const val DEEPLINK_SOURCE_PACKAGE: String = "deeplink"
         const val SOURCE_PACKAGE_QUICK_REPLY: String = "com.finspark.quick_reply"
         const val QUICK_REPLY_SOURCE_LABEL: String = "通知栏速记"
         const val QUICK_REPLY_EXTERNAL_ID_PREFIX: String = "quick_reply:"
-        private const val NEVER_MATCH_EXCLUDE: String = "__NEVER_MATCH_EXCLUDE__"
         const val SAME_SOURCE_DEDUP_WINDOW_MILLIS: Long = 5 * 60_000L
-        const val CROSS_SOURCE_DUP_WINDOW_MILLIS: Long = 3 * 60_000L
+        const val CROSS_SOURCE_DUP_WINDOW_MILLIS: Long = DuplicateMatcher.STRICT_WINDOW_MILLIS
         const val TERMINAL_RETENTION_MILLIS: Long = 7 * 24 * 60 * 60_000L
+        private const val MAX_SQLITE_IN_CHUNK: Int = 400
         private const val MAX_RAW_TITLE_LENGTH: Int = 120
         private const val MAX_RAW_CONTENT_LENGTH: Int = 300
         private const val MAX_NOTE_LENGTH: Int = 120

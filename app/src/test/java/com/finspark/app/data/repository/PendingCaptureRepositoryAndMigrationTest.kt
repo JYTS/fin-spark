@@ -599,4 +599,301 @@ class PendingCaptureRepositoryAndMigrationTest {
         val qrTx = db.transactionDao().getEntityById(qr.transactionId)!!
         assertTrue(qrTx.isPeriodicFixed)
     }
+
+    @Test
+    fun `A1 silent dedup handles minute-rounded AI_IMAGE, protects second purchase within 30s, preserves 6m replay idempotency, and backup restore clears tombstones`() = runTest {
+        // AI_IMAGE stored at exact minute boundary (seconds == 0)
+        val minuteBase = (currentMillis / 60_000L) * 60_000L
+        currentMillis = minuteBase
+        val aiTxId = db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 1850L,
+                type = "EXPENSE",
+                categoryId = foodCategoryId,
+                note = "星巴克咖啡",
+                occurredAt = minuteBase,
+                createdAt = minuteBase,
+                updatedAt = minuteBase,
+                source = TransactionSource.AI_IMAGE.dbValue,
+            ),
+        )
+
+        // 1. Delayed WeChat arrives 3m30s after :00 (2m30s after :59) -> silently dropped, writes tombstone reusing externalId
+        val firstNotifTime = minuteBase + 210_000L
+        currentMillis = firstNotifTime
+        val firstDrop = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "星巴克",
+            rawTitle = "微信支付",
+            rawContent = "已向星巴克付款¥18.50 订单#1",
+            occurredAt = firstNotifTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 0, // A1 active even when short window is OFF
+        )
+        assertEquals(IngestCaptureResult.DroppedCrossSourceDuplicate, firstDrop)
+        assertTrue(db.pendingCaptureDao().getPendingOnce().isEmpty())
+
+        // 2. Second WeChat coffee #2 within 20s (inside 30s short window!) MUST NOT be swallowed by Layer 2B
+        val secondNotifTime = minuteBase + 20_000L
+        currentMillis = firstNotifTime + 10_000L
+        val secondCoffee = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "星巴克",
+            rawTitle = "微信支付",
+            rawContent = "已向星巴克付款¥18.50 订单#2",
+            occurredAt = secondNotifTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        ) as IngestCaptureResult.Created
+        assertTrue(secondCoffee.entity.isSuspectedDuplicate)
+
+        // 3. Replaying the EXACT same first notification 6 minutes later (outside 5m fingerprint window)
+        //    still hits DISMISSED tombstone externalId -> DroppedSameSourceDuplicate (NOT a new suspected pending!)
+        currentMillis = firstNotifTime + 6 * 60_000L
+        val replay = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1850L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "星巴克",
+            rawTitle = "微信支付",
+            rawContent = "已向星巴克付款¥18.50 订单#1",
+            occurredAt = firstNotifTime,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        )
+        assertEquals(IngestCaptureResult.DroppedSameSourceDuplicate, replay)
+
+        // 4. JsonBackupManager.restoreFromJson clears dedup tombstones cleanly
+        val backupManager = JsonBackupManager(db, mutableClock, zoneId)
+        val exported = backupManager.exportJson()
+        val key = com.finspark.app.domain.dedup.DuplicateMatcher.tombstoneKey(
+            aiTxId,
+            com.finspark.app.domain.dedup.DedupSlot.PRIMARY,
+        )
+        assertEquals(
+            listOf(key),
+            db.pendingCaptureDao().findConsumedTombstoneKeys(0L, listOf(key)),
+        )
+        assertTrue(backupManager.restoreFromJson(exported.json) is RestoreBackupResult.Success)
+        assertTrue(db.pendingCaptureDao().findConsumedTombstoneKeys(0L, listOf(key)).isEmpty())
+    }
+
+    @Test
+    fun `reconcile drafts updates existing preserving externalId and merging tags, skips cleanly, and auto-dismisses pending`() = runTest {
+        val tagA = db.tagDao().insert(com.finspark.app.data.local.db.TagEntity(name = "工作餐"))
+        val tagB = db.tagDao().insert(com.finspark.app.data.local.db.TagEntity(name = "报销"))
+        val minuteBase = (currentMillis / 60_000L) * 60_000L
+        currentMillis = minuteBase
+
+        // Seed a rough bank auto-committed transaction with tagA and externalId
+        val roughTxId = db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 2500L,
+                type = "EXPENSE",
+                categoryId = otherExpenseCategoryId,
+                note = "招商银行 · 银行消费",
+                occurredAt = minuteBase + 42_000L,
+                createdAt = minuteBase + 42_000L,
+                updatedAt = minuteBase + 42_000L,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:bankhash:1",
+            ),
+        )
+        db.transactionDao().insertTransactionTags(
+            listOf(com.finspark.app.data.local.db.TransactionTagEntity(roughTxId, tagA)),
+        )
+
+        // Seed a pending notification for another purchase that screenshot will create & reconcile
+        val pendingRow = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 1200L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "微信支付支出",
+            rawTitle = "微信支付",
+            rawContent = "付款¥12.00",
+            occurredAt = minuteBase + 15_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+        ) as IngestCaptureResult.Created
+
+        val localDate = java.time.Instant.ofEpochMilli(minuteBase).atZone(zoneId).toLocalDate()
+        val matches = repository.findMatchesForDrafts(
+            listOf(
+                ReconcileDraftQuery(
+                    key = "d_update",
+                    type = TransactionType.EXPENSE,
+                    amountCents = 2500L,
+                    occurredAt = minuteBase,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.MINUTE_ONLY,
+                    localDate = localDate,
+                    categoryName = "餐饮",
+                    note = "老乡鸡午饭",
+                    source = TransactionSource.AI_IMAGE,
+                    hasTags = true,
+                ),
+                ReconcileDraftQuery(
+                    key = "d_new",
+                    type = TransactionType.EXPENSE,
+                    amountCents = 1200L,
+                    occurredAt = minuteBase,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.MINUTE_ONLY,
+                    localDate = localDate,
+                    categoryName = "餐饮",
+                    note = "包子铺",
+                    source = TransactionSource.AI_IMAGE,
+                ),
+            ),
+        )
+        assertEquals(roughTxId, matches["d_update"]?.matchedTransaction?.id)
+        assertTrue(matches["d_update"]!!.canEnrichExisting)
+        assertEquals(pendingRow.entity.id, matches["d_new"]?.matchedPending?.id)
+
+        // All-SKIP short-circuits without touching DB
+        val allSkip = repository.commitReconciledDrafts(
+            listOf(
+                ReconcileDraftAction(
+                    key = "d_update",
+                    resolution = com.finspark.app.domain.dedup.DraftDuplicateResolution.SKIP,
+                    type = TransactionType.EXPENSE,
+                    amountCents = 2500L,
+                    categoryId = foodCategoryId,
+                    note = "老乡鸡午饭",
+                    occurredAt = minuteBase,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.MINUTE_ONLY,
+                    localDate = localDate,
+                    source = TransactionSource.AI_IMAGE,
+                    targetTransactionId = roughTxId,
+                ),
+            ),
+        ) as ReconcileCommitResult.Success
+        assertEquals(0, allSkip.summary.totalMutatedCount)
+        assertEquals(1, allSkip.summary.skippedCount)
+        assertNull(allSkip.summary.latestMonth)
+
+        // Commit mixed UPDATE_EXISTING + CREATE_NEW -> enriches roughTx (keeps externalId + unions tags) & dismisses pendingRow
+        val committed = repository.commitReconciledDrafts(
+            listOf(
+                ReconcileDraftAction(
+                    key = "d_update",
+                    resolution = com.finspark.app.domain.dedup.DraftDuplicateResolution.UPDATE_EXISTING,
+                    type = TransactionType.EXPENSE,
+                    amountCents = 2500L,
+                    categoryId = foodCategoryId,
+                    note = "老乡鸡午饭",
+                    occurredAt = minuteBase,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.MINUTE_ONLY,
+                    localDate = localDate,
+                    tagIds = setOf(tagB),
+                    source = TransactionSource.AI_IMAGE,
+                    targetTransactionId = roughTxId,
+                ),
+                ReconcileDraftAction(
+                    key = "d_new",
+                    resolution = com.finspark.app.domain.dedup.DraftDuplicateResolution.CREATE_NEW,
+                    type = TransactionType.EXPENSE,
+                    amountCents = 1200L,
+                    categoryId = foodCategoryId,
+                    note = "包子铺",
+                    occurredAt = minuteBase,
+                    timePrecision = com.finspark.app.domain.dedup.DedupTimePrecision.MINUTE_ONLY,
+                    localDate = localDate,
+                    source = TransactionSource.AI_IMAGE,
+                    matchedPendingId = pendingRow.entity.id,
+                ),
+            ),
+        ) as ReconcileCommitResult.Success
+
+        assertEquals(1, committed.summary.createdCount)
+        assertEquals(1, committed.summary.updatedCount)
+        assertEquals(listOf(pendingRow.entity.id), committed.summary.dismissedPendingIds)
+
+        val enrichedTx = db.transactionDao().getEntityById(roughTxId)!!
+        assertEquals("老乡鸡午饭", enrichedTx.note)
+        assertEquals(foodCategoryId, enrichedTx.categoryId)
+        assertEquals("auto:com.android.mms:bankhash:1", enrichedTx.externalId)
+        assertEquals(setOf(tagA, tagB), db.transactionDao().getTagIdsByTransactionId(roughTxId).toSet())
+        assertEquals(PendingCaptureEntity.STATUS_DISMISSED, db.pendingCaptureDao().getById(pendingRow.entity.id)!!.status)
+    }
+
+    @Test
+    fun `mergePendingIntoExistingTransaction enriches target and safely fails if target was deleted`() = runTest {
+        val roughTxId = db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 4200L,
+                type = "EXPENSE",
+                categoryId = otherExpenseCategoryId,
+                note = "招商银行 · 银行消费",
+                occurredAt = currentMillis,
+                createdAt = currentMillis,
+                updatedAt = currentMillis,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:tx42:1",
+            ),
+        )
+        // Arrive 60s later (> 30s short window) -> staged as suspected duplicate
+        val suspected = repository.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_WECHAT,
+            sourceAppLabel = "微信支付",
+            amountCents = 4200L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCategoryId,
+            note = "海底捞火锅",
+            rawTitle = "微信支付",
+            rawContent = "付款¥42.00 海底捞火锅",
+            occurredAt = currentMillis + 60_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 30,
+        ) as IngestCaptureResult.Created
+        assertTrue(suspected.entity.isSuspectedDuplicate)
+
+        val conflicts = repository.resolveConflictsForPendingCaptures(listOf(suspected.entity))
+        assertEquals(roughTxId, conflicts[suspected.entity.id]?.targetTransactionId)
+        assertTrue(conflicts[suspected.entity.id]?.canMergeIntoTarget == true)
+
+        // Delete target before merge -> must fail cleanly WITHOUT dismissing capture
+        db.transactionDao().deleteById(roughTxId)
+        assertEquals(
+            MergePendingResult.TargetTransactionMissing,
+            repository.mergePendingIntoExistingTransaction(suspected.entity.id, roughTxId),
+        )
+        assertEquals(
+            PendingCaptureEntity.STATUS_PENDING,
+            db.pendingCaptureDao().getById(suspected.entity.id)!!.status,
+        )
+
+        // Re-insert rough target and merge succeeds
+        val newTargetId = db.transactionDao().insert(
+            TransactionEntity(
+                amountCents = 4200L,
+                type = "EXPENSE",
+                categoryId = otherExpenseCategoryId,
+                note = "招商银行 · 银行消费",
+                occurredAt = currentMillis,
+                createdAt = currentMillis,
+                updatedAt = currentMillis,
+                source = TransactionSource.AUTO_NOTIFICATION.dbValue,
+                externalId = "auto:com.android.mms:tx42:2",
+            ),
+        )
+        val merged = repository.mergePendingIntoExistingTransaction(suspected.entity.id, newTargetId)
+        assertTrue(merged is MergePendingResult.Merged)
+        val after = db.transactionDao().getEntityById(newTargetId)!!
+        assertEquals("海底捞火锅", after.note)
+        assertEquals(foodCategoryId, after.categoryId)
+        assertEquals(
+            PendingCaptureEntity.STATUS_DISMISSED,
+            db.pendingCaptureDao().getById(suspected.entity.id)!!.status,
+        )
+    }
 }

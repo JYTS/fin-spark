@@ -7,6 +7,7 @@ import com.finspark.app.data.local.db.TagEntity
 import com.finspark.app.data.local.db.TransactionEntity
 import com.finspark.app.data.local.db.TransactionTagEntity
 import com.finspark.app.domain.calculator.AmountExpressionEvaluator
+import com.finspark.app.domain.dedup.DuplicateMatcher
 import com.finspark.app.domain.model.LedgerCurrency
 import com.finspark.app.domain.model.TransactionSource
 import com.finspark.app.domain.model.TransactionType
@@ -189,6 +190,9 @@ class JsonBackupManager(
                 backupDao.deleteAllTransactions()
                 backupDao.deleteAllTags()
                 backupDao.deleteAllCategories()
+                database.pendingCaptureDao().deleteTombstonesByHintPrefix(
+                    DuplicateMatcher.DEDUP_TOMBSTONE_LIKE_PATTERN,
+                )
 
                 // Re-insert parent-to-child preserving original primary keys
                 backupDao.insertCategories(entities.categories)

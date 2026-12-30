@@ -178,24 +178,6 @@ interface TransactionDao {
     @Query("SELECT COALESCE(MAX(updatedAt), 0) || ':' || COUNT(*) FROM transactions")
     fun observeLedgerChangeToken(): Flow<String>
 
-    @Query(
-        """
-        SELECT * FROM transactions
-        WHERE type = :type
-          AND amountCents = :amountCents
-          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
-          AND (externalId IS NULL OR externalId NOT LIKE :excludeExternalIdPrefix)
-        LIMIT 1
-        """,
-    )
-    suspend fun findCrossSourceDuplicateInTransactions(
-        type: String,
-        amountCents: Long,
-        minOccurredAt: Long,
-        maxOccurredAt: Long,
-        excludeExternalIdPrefix: String,
-    ): TransactionEntity?
-
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
     suspend fun countByCategoryId(categoryId: Long): Int
 
@@ -398,25 +380,6 @@ interface PendingCaptureDao {
         """,
     )
     suspend fun deleteTombstonesByHintPrefix(prefixPattern: String): Int
-
-    @Query(
-        """
-        SELECT * FROM pending_captures
-        WHERE status = 'PENDING'
-          AND type = :type
-          AND amountCents = :amountCents
-          AND occurredAt BETWEEN :minOccurredAt AND :maxOccurredAt
-          AND sourceAppPackage != :excludeSourcePackage
-        LIMIT 1
-        """,
-    )
-    suspend fun findCrossSourceDuplicateInPending(
-        type: String,
-        amountCents: Long,
-        minOccurredAt: Long,
-        maxOccurredAt: Long,
-        excludeSourcePackage: String,
-    ): PendingCaptureEntity?
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: PendingCaptureEntity): Long

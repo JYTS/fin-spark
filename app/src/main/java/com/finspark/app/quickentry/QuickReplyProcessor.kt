@@ -194,6 +194,9 @@ class QuickReplyProcessor(
             )
         ) {
             is QuickReplyCommitResult.Committed -> {
+                result.dismissedPendingIds.forEach { pendingId ->
+                    notifier.cancelCaptureNotification(pendingId)
+                }
                 notifier.notifyAutoCommitted(
                     transactionId = result.transactionId,
                     sourceLabel = PendingCaptureRepository.QUICK_REPLY_SOURCE_LABEL,

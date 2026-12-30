@@ -282,7 +282,7 @@ class AutoCapturePipelineViewModelTest {
             tag = null,
             title = "招商银行",
             content = "您尾号8848卡12月23日消费人民币28.50元，余额9820.00元",
-            postTimeMillis = fixedInstant.toEpochMilli() + 20_000L,
+            postTimeMillis = fixedInstant.toEpochMilli() + 45_000L,
             isDebuggable = false,
         ) as AutoCaptureProcessOutcome.Staged
 
@@ -416,7 +416,7 @@ class AutoCapturePipelineViewModelTest {
         assertTrue(!decoded.enableWeChat)
         assertTrue(decoded.enableEcommerceAndLife)
         assertTrue(!decoded.autoCommitLocalRule)
-        assertEquals(10, decoded.crossSourceAutoDropSeconds)
+        assertEquals(30, decoded.crossSourceAutoDropSeconds)
         assertTrue(!decoded.enableKeepAliveForegroundService)
         assertTrue(decoded.customPackages.isEmpty())
     }
@@ -599,7 +599,7 @@ class AutoCapturePipelineViewModelTest {
             tag = null,
             title = "招商银行",
             content = "您尾号8848卡12月23日消费人民币28.50元，余额9820.00元",
-            postTimeMillis = fixedInstant.toEpochMilli() + 30_000L,
+            postTimeMillis = fixedInstant.toEpochMilli() + 45_000L,
             isDebuggable = false,
         ) as AutoCaptureProcessOutcome.Staged
 

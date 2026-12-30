@@ -230,8 +230,8 @@ data class AutoCaptureConfig(
     val customPackages: Map<String, String> = emptyMap(),
 ) {
     companion object {
-        const val DEFAULT_CROSS_SOURCE_AUTO_DROP_SECONDS: Int = 10
-        val ALLOWED_AUTO_DROP_SECONDS: List<Int> = listOf(0, 10, 15, 30)
+        const val DEFAULT_CROSS_SOURCE_AUTO_DROP_SECONDS: Int = 30
+        val ALLOWED_AUTO_DROP_SECONDS: List<Int> = listOf(0, 10, 15, 30, 60)
     }
 }
 
