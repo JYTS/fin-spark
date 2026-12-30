@@ -167,6 +167,7 @@ class AiRecordViewModel(
     private var thumbnailJob: Job? = null
     private var dedupRefreshJob: Job? = null
     private var dedupRefreshSeq: Long = 0L
+    private var dedupDirty: Boolean = false
 
     private val allExpenseCategoriesFlow: StateFlow<List<Category>> =
         categoryRepository.observeAllByType(TransactionType.EXPENSE)
@@ -645,6 +646,7 @@ class AiRecordViewModel(
         activeParseJob = null
         dedupRefreshJob?.cancel()
         dedupRefreshJob = null
+        dedupDirty = false
         localState.update {
             it.copy(
                 isParsing = false,
@@ -658,6 +660,7 @@ class AiRecordViewModel(
         if (localState.value.isCommitting) return
         dedupRefreshJob?.cancel()
         dedupRefreshJob = null
+        dedupDirty = false
         draftAmountStates.clear()
         draftNoteStates.clear()
         localState.update {
@@ -751,6 +754,7 @@ class AiRecordViewModel(
             }
             draft.copy(selectedTagIds = next)
         }
+        scheduleDedupRefresh()
     }
 
     fun removeSuggestedTag(draftKey: String, tagName: String) {
@@ -762,6 +766,7 @@ class AiRecordViewModel(
                 },
             )
         }
+        scheduleDedupRefresh()
     }
 
     fun createAndSelectTagForDraft(
@@ -783,6 +788,7 @@ class AiRecordViewModel(
                             },
                         )
                     }
+                    scheduleDedupRefresh()
                     onDone()
                 }
                 is TagMutationResult.AlreadyExists -> {
@@ -795,6 +801,7 @@ class AiRecordViewModel(
                             },
                         )
                     }
+                    scheduleDedupRefresh()
                     onDone()
                 }
                 TagMutationResult.BlankName -> onError("标签名称不能为空")
@@ -805,6 +812,8 @@ class AiRecordViewModel(
 
     fun removeDraft(draftKey: String) {
         if (localState.value.isCommitting) return
+        draftAmountStates.remove(draftKey)
+        draftNoteStates.remove(draftKey)
         localState.update { state ->
             state.copy(
                 drafts = state.drafts.filterNot { it.draftKey == draftKey },
@@ -894,6 +903,7 @@ class AiRecordViewModel(
         if (activeDrafts.isEmpty()) {
             dedupRefreshJob?.cancel()
             dedupRefreshJob = null
+            dedupDirty = false
             val hadTextSource = currentDrafts.any { it.source == TransactionSource.AI_TEXT }
             val hadImageSource = currentDrafts.any { it.source == TransactionSource.AI_IMAGE }
             clearAfterCommit(hadTextSource = hadTextSource, hadImageSource = hadImageSource)
@@ -933,14 +943,50 @@ class AiRecordViewModel(
         }
         if (!acquired) return
 
+        val needsFreshDedup = dedupDirty || dedupRefreshJob != null
         dedupRefreshJob?.cancel()
         dedupRefreshJob = null
 
         viewModelScope.launch {
             try {
+                // Guard rapid edit-then-commit race: refresh dedup state before writing if dirty
+                var effectiveDrafts = currentDrafts
+                if (needsFreshDedup) {
+                    val freshMatches = computeDuplicateMatches(
+                        drafts = currentDrafts,
+                        allExpenses = allExpenseCategoriesFlow.value,
+                        allIncomes = allIncomeCategoriesFlow.value,
+                    )
+                    dedupDirty = false
+                    val refreshedDrafts = applyFreshMatches(currentDrafts, freshMatches)
+                    val requiresReconfirm = currentDrafts.zip(refreshedDrafts).any { (oldDraft, newDraft) ->
+                        val updateTargetChanged = oldDraft.resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
+                            oldDraft.duplicateMatch?.matchedTransaction?.id !=
+                            newDraft.duplicateMatch?.matchedTransaction?.id
+                        val newHighDuplicateAppeared = oldDraft.resolution == DraftDuplicateResolution.CREATE_NEW &&
+                            !oldDraft.userOverrodeAction &&
+                            oldDraft.duplicateMatch?.matchedTransaction == null &&
+                            newDraft.duplicateMatch?.matchedTransaction != null &&
+                            newDraft.duplicateMatch.confidence == com.finspark.app.domain.dedup.DuplicateConfidence.HIGH
+                        updateTargetChanged || newHighDuplicateAppeared
+                    }
+                    if (requiresReconfirm) {
+                        localState.update {
+                            it.copy(
+                                isCommitting = false,
+                                drafts = refreshedDrafts,
+                                inlineNotice = "草稿内容已变动，已刷新重复检测结果，请核对后再次确认",
+                                errorMessage = null,
+                            )
+                        }
+                        return@launch
+                    }
+                    effectiveDrafts = refreshedDrafts
+                }
+
                 // Materialize AI-suggested tags ONLY for non-SKIP drafts
                 val existingTagsByLower = allTagsFlow.value.associateBy { it.name.trim().lowercase() }.toMutableMap()
-                val actions = currentDrafts.map { draft ->
+                val actions = effectiveDrafts.map { draft ->
                     val occurredAt = computeDraftOccurredAt(draft)
                     val precision = if (draft.time != null) {
                         DedupTimePrecision.MINUTE_ONLY
@@ -1122,6 +1168,7 @@ class AiRecordViewModel(
                 // Synchronously await first dedup check inside isParsing=true to prevent UI flicker
                 val matches = computeDuplicateMatches(baseEditable, allExpenses, allIncomes)
                 if (parseSeq != mySeq) return
+                dedupDirty = false
 
                 val editable = baseEditable.map { draft ->
                     val match = matches[draft.draftKey]
@@ -1169,6 +1216,7 @@ class AiRecordViewModel(
         val currentDrafts = localState.value.drafts
         if (currentDrafts.isEmpty() || localState.value.isCommitting) return
         dedupRefreshJob?.cancel()
+        dedupDirty = true
         val myRefreshSeq = ++dedupRefreshSeq
         dedupRefreshJob = viewModelScope.launch {
             delay(DEDUP_REFRESH_DEBOUNCE_MILLIS)
@@ -1180,36 +1228,46 @@ class AiRecordViewModel(
                 allIncomes = allIncomeCategoriesFlow.value,
             )
             if (dedupRefreshSeq != myRefreshSeq) return@launch
+            dedupDirty = false
+            dedupRefreshJob = null
             localState.update { state ->
                 if (state.isCommitting || state.drafts.isEmpty()) return@update state
-                val updated = state.drafts.map { draft ->
-                    val newMatch = matches[draft.draftKey]
-                    val nextResolution = when {
-                        !draft.userOverrodeAction ->
-                            newMatch?.recommendedResolution ?: DraftDuplicateResolution.CREATE_NEW
-                        draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
-                            newMatch?.matchedTransaction == null ->
-                            DraftDuplicateResolution.CREATE_NEW
-                        else -> draft.resolution
-                    }
-                    val nextOverrode = if (
-                        draft.userOverrodeAction &&
-                        draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
-                        newMatch?.matchedTransaction == null
-                    ) {
-                        false
-                    } else {
-                        draft.userOverrodeAction
-                    }
-                    draft.copy(
-                        duplicateMatch = newMatch,
-                        resolution = nextResolution,
-                        userOverrodeAction = nextOverrode,
-                    )
-                }
-                state.copy(drafts = updated)
+                state.copy(drafts = applyFreshMatches(state.drafts, matches))
             }
         }
+    }
+
+    private fun applyFreshMatches(
+        drafts: List<EditableAiDraft>,
+        matches: Map<String, DraftDuplicateMatch>,
+    ): List<EditableAiDraft> = drafts.map { draft ->
+        val newMatch = matches[draft.draftKey]
+        val txMatchLost = newMatch?.matchedTransaction == null
+        val nextResolution = when {
+            !draft.userOverrodeAction ->
+                newMatch?.recommendedResolution ?: DraftDuplicateResolution.CREATE_NEW
+            txMatchLost && (
+                draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING ||
+                    draft.resolution == DraftDuplicateResolution.SKIP
+                ) ->
+                DraftDuplicateResolution.CREATE_NEW
+            else -> draft.resolution
+        }
+        val nextOverrode = if (
+            draft.userOverrodeAction &&
+            txMatchLost &&
+            (draft.resolution == DraftDuplicateResolution.UPDATE_EXISTING ||
+                draft.resolution == DraftDuplicateResolution.SKIP)
+        ) {
+            false
+        } else {
+            draft.userOverrodeAction
+        }
+        draft.copy(
+            duplicateMatch = newMatch,
+            resolution = nextResolution,
+            userOverrodeAction = nextOverrode,
+        )
     }
 
     private suspend fun computeDuplicateMatches(

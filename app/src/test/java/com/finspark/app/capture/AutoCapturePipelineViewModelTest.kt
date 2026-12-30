@@ -673,6 +673,45 @@ class AutoCapturePipelineViewModelTest {
         assertTrue(msg.contains("已合并补全"))
         assertTrue(fakeNotifier.cancelledIds.contains(suspected.entity.id))
         assertEquals("海底捞", db.transactionDao().getEntityById(roughTxId)!!.note)
+
+        // Second suspected capture: deleting target tx reactively clears conflictsByCaptureId,
+        // and stale mergeIntoExisting reports TargetTransactionMissing without dismissing capture
+        val suspected2 = processor.processNotification(
+            rawPackage = PaymentSourceRegistry.PKG_ALIPAY,
+            tag = null,
+            title = "支付宝",
+            content = "你已成功付款¥38.00，商户：海底捞",
+            postTimeMillis = fixedInstant.toEpochMilli() + 90_000L,
+            isDebuggable = false,
+        ) as AutoCaptureProcessOutcome.Staged
+        attempts = 0
+        while (vm.uiState.value.conflictsByCaptureId[suspected2.entity.id] == null && attempts < 50) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            kotlinx.coroutines.yield()
+            Thread.sleep(20)
+            attempts++
+        }
+        assertEquals(roughTxId, vm.uiState.value.conflictsByCaptureId[suspected2.entity.id]?.targetTransactionId)
+
+        db.transactionDao().deleteById(roughTxId)
+        attempts = 0
+        while (vm.uiState.value.conflictsByCaptureId[suspected2.entity.id] != null && attempts < 50) {
+            testDispatcher.scheduler.advanceUntilIdle()
+            kotlinx.coroutines.yield()
+            Thread.sleep(20)
+            attempts++
+        }
+        assertEquals(null, vm.uiState.value.conflictsByCaptureId[suspected2.entity.id])
+
+        val missingDeferred = CompletableDeferred<String>()
+        vm.mergeIntoExisting(
+            captureId = suspected2.entity.id,
+            targetTransactionId = roughTxId,
+            onMessage = { missingDeferred.complete(it) },
+        )
+        val missingMsg = awaitWithDrain(missingDeferred)
+        assertTrue(missingMsg.contains("已不存在"))
+        assertEquals(PendingCaptureEntity.STATUS_PENDING, db.pendingCaptureDao().getById(suspected2.entity.id)!!.status)
         job.cancel()
     }
 

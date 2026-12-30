@@ -349,7 +349,8 @@ class QuickRecordViewModel(
 
     /**
      * One-tap inline action to enrich/update the matched existing transaction directly
-     * (always closes the sheet/overlay after saving).
+     * (always closes the sheet/overlay after saving). Re-verifies dedup signature if stale so
+     * rapid edits before debounce completes never overwrite an unrelated transaction.
      */
     fun updateMatchedTransactionDirectly(
         currentHomeMonth: YearMonth,
@@ -365,6 +366,7 @@ class QuickRecordViewModel(
             matchedPendingId = match.matchedPending?.id,
             keepOpen = false,
             currentHomeMonth = currentHomeMonth,
+            verifyDirectUpdateTarget = true,
             onSaved = onSaved,
         )
     }
@@ -511,6 +513,7 @@ class QuickRecordViewModel(
         matchedPendingId: Long?,
         keepOpen: Boolean,
         currentHomeMonth: YearMonth,
+        verifyDirectUpdateTarget: Boolean = false,
         onSaved: (savedMonth: YearMonth, keepOpen: Boolean) -> Unit,
     ) {
         val currentForm = formState.value
@@ -539,6 +542,44 @@ class QuickRecordViewModel(
                     referenceInstant = clock.instant(),
                     zoneId = zoneId,
                 )
+
+                var effectivePendingId = matchedPendingId
+                if (verifyDirectUpdateTarget &&
+                    resolution == DraftDuplicateResolution.UPDATE_EXISTING &&
+                    targetTransactionId != null
+                ) {
+                    val signature = buildDedupSignature(
+                        type = form.type,
+                        amountCents = amountCents,
+                        date = form.selectedDate,
+                        categoryId = categoryId,
+                        note = form.note,
+                    )
+                    if (lastCheckedSignature != signature) {
+                        val freshMatch = querySingleMatch(
+                            type = form.type,
+                            amountCents = amountCents,
+                            date = form.selectedDate,
+                            occurredAt = occurredAt,
+                            categoryName = selectedCategory?.name,
+                            note = form.note,
+                            hasTags = form.selectedTagIds.isNotEmpty(),
+                        )
+                        lastCheckedSignature = signature
+                        if (freshMatch?.matchedTransaction?.id != targetTransactionId) {
+                            formState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    duplicateMatch = freshMatch,
+                                    errorMessage = "当前输入已变动，与原记录不再匹配，请重新核对",
+                                )
+                            }
+                            return@launch
+                        }
+                        effectivePendingId = freshMatch.matchedPending?.id
+                    }
+                }
+
                 commitNewEntryUnderLock(
                     form = form,
                     amountCents = amountCents,
@@ -547,7 +588,7 @@ class QuickRecordViewModel(
                     occurredAt = occurredAt,
                     resolution = resolution,
                     targetTransactionId = targetTransactionId,
-                    matchedPendingId = matchedPendingId,
+                    matchedPendingId = effectivePendingId,
                     keepOpen = keepOpen,
                     currentHomeMonth = currentHomeMonth,
                     onSaved = onSaved,

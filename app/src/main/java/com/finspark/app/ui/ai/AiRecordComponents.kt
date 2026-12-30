@@ -298,6 +298,8 @@ fun AiRecordWorkspaceContent(
                     } else {
                         val buttonText = when {
                             uiState.allDraftsSkipped -> if (inBottomSheet) "忽略并关闭" else "忽略并清空"
+                            uiState.createCount == 0 && uiState.updateCount > 0 && uiState.skipCount > 0 ->
+                                "更新 ${uiState.updateCount} 笔，跳过 ${uiState.skipCount} 笔"
                             uiState.createCount == 0 && uiState.updateCount > 0 ->
                                 if (uiState.updateCount == 1) "更新原记录" else "更新原记录（${uiState.updateCount} 笔）"
                             uiState.createCount > 0 && uiState.updateCount > 0 ->
@@ -846,14 +848,27 @@ private fun AiDraftEditableCard(
                         )
                     }
                 }
-                draft.duplicateMatch?.let { match ->
+                val skipMatch = draft.duplicateMatch
+                if (skipMatch?.matchedTransaction != null) {
                     DraftDuplicateCompareBanner(
-                        match = match,
+                        match = skipMatch,
                         currentResolution = draft.resolution,
                         zoneId = zoneId,
                         enabled = enabled,
                         onSelectResolution = onUpdateResolution,
                     )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            enabled = enabled,
+                            onClick = { onUpdateResolution(DraftDuplicateResolution.CREATE_NEW) },
+                        ) {
+                            Text("恢复入账")
+                        }
+                    }
                 }
             }
         }

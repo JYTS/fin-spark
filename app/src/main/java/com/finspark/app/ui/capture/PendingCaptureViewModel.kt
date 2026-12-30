@@ -203,8 +203,8 @@ class PendingCaptureViewModel(
         onMerged: (YearMonth) -> Unit = {},
         onMessage: (String) -> Unit = {},
     ) {
+        if (!isProcessingFlow.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
-            isProcessingFlow.value = true
             try {
                 when (
                     val result = pendingCaptureRepository.mergePendingIntoExistingTransaction(

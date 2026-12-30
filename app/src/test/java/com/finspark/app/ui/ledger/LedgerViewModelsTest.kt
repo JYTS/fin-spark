@@ -373,6 +373,71 @@ class LedgerViewModelsTest {
         )
         assertEquals(listOf(pendingRow.entity.id), cancelledPendingIds)
 
+        // Direct inline updateMatchedTransactionDirectly refuses stale target after rapid amount edit
+        quickVm.openForCreate()
+        "25".forEach { quickVm.onDigit(it) }
+        quickVm.updateNote("老乡鸡")
+        advanceUntilIdle() // let debounce populate duplicateMatch against existingTxId (¥25)
+        assertEquals(existingTxId, quickVm.uiState.value.duplicateMatch?.matchedTransaction?.id)
+        // Rapidly append '9' (becomes ¥259) and immediately tap inline "更新原笔" before debounce runs
+        quickVm.onDigit('9')
+        var directUpdated = false
+        quickVm.updateMatchedTransactionDirectly(YearMonth.of(2026, 12)) { _, _ -> directUpdated = true }
+        advanceUntilIdle()
+        assertFalse(directUpdated)
+        assertNotNull(quickVm.uiState.value.errorMessage)
+        assertEquals(2500L, database.transactionDao().getEntityById(existingTxId)!!.amountCents)
+
+        // resolveDuplicateAndSave(CREATE_NEW) creates a distinct second transaction
+        quickVm.openForCreate()
+        "25".forEach { quickVm.onDigit(it) }
+        quickVm.updateNote("老乡鸡")
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> }
+        advanceUntilIdle()
+        assertNotNull(quickVm.uiState.value.duplicateConfirmDialog)
+        var createdSecond = false
+        quickVm.resolveDuplicateAndSave(DraftDuplicateResolution.CREATE_NEW) { _, _ -> createdSecond = true }
+        advanceUntilIdle()
+        assertTrue(createdSecond)
+        assertEquals(
+            2,
+            database.transactionDao().findWithDetailsByTypeAmountAndRange(
+                type = "EXPENSE",
+                amountCents = 2500L,
+                minOccurredAt = fixedClock.millis() - 120_000L,
+                maxOccurredAt = fixedClock.millis() + 120_000L,
+            ).size,
+        )
+
+        // Edit mode MUST NEVER trigger create-mode duplicate dialog or dismiss pending captures
+        val pendingEdit25 = pendingRepo.ingestNotification(
+            effectivePackage = PaymentSourceRegistry.PKG_ALIPAY,
+            sourceAppLabel = "支付宝",
+            amountCents = 2500L,
+            type = TransactionType.EXPENSE,
+            suggestedCategoryId = foodCat.id,
+            note = "老乡鸡",
+            rawTitle = "支付宝",
+            rawContent = "付款¥25.00",
+            occurredAt = fixedClock.millis() - 5_000L,
+            parseEngine = PaymentRuleParser.ENGINE_LOCAL_RULE,
+            crossSourceAutoDropSeconds = 0,
+        )
+        val editTarget = txRepo.getById(existingTxId)!!
+        quickVm.openForEdit(editTarget)
+        quickVm.updateNote("老乡鸡(已修改)")
+        var editSaved = false
+        quickVm.save(false, YearMonth.of(2026, 12)) { _, _ -> editSaved = true }
+        advanceUntilIdle()
+        assertTrue(editSaved)
+        assertEquals(null, quickVm.uiState.value.duplicateConfirmDialog)
+        if (pendingEdit25 is IngestCaptureResult.Created) {
+            assertEquals(
+                PendingCaptureEntity.STATUS_PENDING,
+                database.pendingCaptureDao().getById(pendingEdit25.entity.id)!!.status,
+            )
+        }
+
         collector.cancel()
     }
 }

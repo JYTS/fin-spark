@@ -568,6 +568,30 @@ class AiRecordViewModelTest {
         }
         assertTrue(vm.uiState.value.allDraftsSkipped)
         assertEquals(DraftDuplicateResolution.SKIP, vm.uiState.value.drafts.single().resolution)
+
+        // 4. Rapid edit-then-commit guard: user switches to UPDATE_EXISTING, edits amount to 99.00,
+        //    and IMMEDIATELY taps commit before debounce finishes -> must abort & refresh to CREATE_NEW (never overwrite ¥18 tx)
+        val singleKey = vm.uiState.value.drafts.single().draftKey
+        vm.updateDraftResolution(singleKey, DraftDuplicateResolution.UPDATE_EXISTING)
+        vm.updateDraftAmount(singleKey, "99.00")
+        var blockedCommitCalled = false
+        vm.commitAllDrafts { blockedCommitCalled = true }
+        advanceUntilIdle()
+        assertFalse(blockedCommitCalled)
+        assertFalse(vm.uiState.value.isCommitting)
+        assertEquals(DraftDuplicateResolution.CREATE_NEW, vm.uiState.value.drafts.single().resolution)
+        assertNull(vm.uiState.value.drafts.single().duplicateMatch)
+        assertEquals(1800L, database.transactionDao().getEntityById(roughTxId)!!.amountCents)
+
+        // 5. Debounced refresh when SKIP match disappears resets SKIP -> CREATE_NEW (never traps card collapsed)
+        vm.updateDraftAmount(singleKey, "18.00")
+        advanceUntilIdle()
+        assertEquals(DraftDuplicateResolution.SKIP, vm.uiState.value.drafts.single().resolution)
+        vm.updateDraftResolution(singleKey, DraftDuplicateResolution.SKIP) // mark userOverrodeAction = true
+        vm.updateDraftAmount(singleKey, "77.00")
+        advanceUntilIdle()
+        assertEquals(DraftDuplicateResolution.CREATE_NEW, vm.uiState.value.drafts.single().resolution)
+        assertNull(vm.uiState.value.drafts.single().duplicateMatch)
     }
 
     private class InMemoryPrefsDataStore : DataStore<Preferences> {
