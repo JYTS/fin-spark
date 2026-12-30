@@ -8,10 +8,10 @@
 
 ## 1. 当前快照
 
-- **当前阶段**：Phase 2 — **`v0.3.2` 已发布（配置/Lint 清零 + 深度审计修复 + F-Droid / IzzyOnDroid 分发适配）**
-- **当前状态**：已完成 `v0.1.0`、`v0.2.0`、`v0.2.1`、`v0.3.0`、`v0.3.1` 及 **`v0.3.2`** 开源发布（https://github.com/JYTS/fin-spark）。已合入 `fix/config-lint-audit` 审计加固（移除未使用 Vico 依赖、WebDAV/CSV/Keystore 与通知/AI 边界修复）、切换为 GNU GPLv3 协议、禁用 APK `dependenciesInfo` 并补齐 Fastlane `en-US`/`zh-CN` 商店元数据。
-- **当前分支**：`main`（已真机无损覆盖安装并推送 `origin/main` 与 tag `v0.3.2`）
-- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **170/170**、`:app:lintDebug` **0 error / 6 warning**、`:app:assembleRelease` R8 v2 签名包 **3.36 MB**（无 `0x504b4453`）真机 `659e2218` 无损覆盖安装 `versionName=0.3.2` / `versionCode=6` **0 crash**）
+- **当前阶段**：Phase 2 — **全入口统一自动去重与双向核销升级已完成（本地已提交待真机验收）**
+- **当前状态**：已完成 `v0.1.0`–`v0.3.2` 发布（https://github.com/JYTS/fin-spark）；本轮在 `main` 上以**零 DB 迁移**（保持 Room v3）落地全入口统一去重引擎 `DuplicateMatcher`、持久化分槽位墓碑额度与全入口（通知捕获 / AI 截图与文字 / 手动极速键盘 / 通知栏 `RemoteInput` / DeepLink / 待确认箱 / 设置页）双向去重核销，3 个阶段全部经独立 Code Review `No findings` 闭环。
+- **当前分支**：`main`（本地领先 `origin/main`，待用户确认后真机验证或推送）
+- **构建基线状态**：已验证通过（`:app:testDebugUnitTest` **192/192**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 成功）
 
 ---
 
@@ -33,17 +33,18 @@
 | **v0.3.0** | 整合 PR #1（方案 A 主题 + 双态 Hero）+ 周期固定分层（Room v3）+ 统计页 v3 + 12 色分类配色 + PR #2（Setup & Guide 新手向导与配置中心）+ AI 周期固定口径与提案审批卡全链路修复 + MIT `LICENSE` & 新版 `README.md` | 已发布（GitHub Release `v0.3.0`） | `0599a0f` + release：`testDebugUnitTest` (**154/154**)、`lintDebug` (0 errors)、R8 Release **3.34 MB**（v2 签名）、真机 `659e2218` 无损覆盖安装 + 真实模型提案卡生成/批准/LIFO 撤销还原验收 **0 crash** |
 | **v0.3.1** | 统计分析页「支出」默认口径改为「仅日常」（「收入」保持「全部」，跨 Tab 独立保留）+ 全局 AI 持久化规则与记忆（全链路注入 + 多入口弹窗 + AI 对话 `ADD_AI_RULE` 审批卡与跨存储补偿撤销）+ `README.md` / `SetupGuideHubScreen` 同步 | 已发布（GitHub Release `v0.3.1`） | `34ae4c7` → `f428eaa` → `d421dd1`（两轮独立 Code Review 闭环）：`testDebugUnitTest` (**161/161**)、`lintDebug` (0 errors)、R8 Release **3.37 MB**（v2 签名）、API 36 模拟器 5 图验收 + 真机 `659e2218` 无损覆盖安装 **0 crash** |
 | **v0.3.2** | 合入 `fix/config-lint-audit` 配置/Lint 清零与深度审计修复（移除未用 Vico 依赖、WebDAV/CSV/Keystore 加固、通知/周期固定/AI HTTP 与 ViewModel 竞态修复）+ 切换 GNU GPLv3 + 禁用 `dependenciesInfo` + Fastlane `en-US`/`zh-CN` 元数据与 `512×512` 图标 | 已发布（GitHub Tag `v0.3.2`） | `44a15cb`：`testDebugUnitTest` (**170/170**)、`lintDebug` (**0 error / 6 warning**)、R8 Release **3.36 MB**（v2 签名，无 `0x504b4453`）、真机 `659e2218` 无损覆盖安装 `versionName=0.3.2` / `versionCode=6` **0 crash** |
+| **全入口统一自动去重** | 零 DB 迁移落地纯领域 `DuplicateMatcher`（时间精度对称区间 + 中文泛化/活动词/商户冲突防误杀 + 多笔 1-to-1 贪心认领）+ `pending_captures` 双槽位墓碑（A1 用户记账后 3 分钟无冲突静默去重，Layer 2A/2B 隔离）+ 通知/AI 截图与文字/手动极速键盘/`RemoteInput` 速记/DeepLink/待确认箱全覆盖双向核销与对比补全 + 跨源短窗扩至 `0/10/15/30/60s`（默认 30s） | 已完成（待真机验收） | `8830c50`→`eb75698` / `98d6107`→`09f0097` / `b21a2e9`→`b3a262e`（三阶段独立 Review 均 `No findings`）：`testDebugUnitTest` (**192/192**)、`lintDebug` (**0 error**)、`assembleDebug` 通过 |
 
 ---
 
 ## 3. 当前待办 / 下次接力起点
 
 - **下一步起点**：
-  1. **F-Droid / IzzyOnDroid 上架**：在 GitHub Releases 上传 `FinSpark-v0.3.2-release.apk` 并发布 `v0.3.2`，随后提交 IzzyOnDroid Issue（Codeberg）与 F-Droid `fdroiddata` MR。
-  2. **可选扩展**：如后续有季付/年付需求，可规划归属月与按月分摊（Amortization）以及周期自动入账模板。
-  3. **真机/实网验证**：按需验证真实微信/支付宝/银行通知与 `AutoAccounting` DeepLink、真实 WebDAV 服务端备份。
+  1. **真机端到端验收（全入口去重）**：安装最新构建到真机实测「先下拉截屏记 → 延迟微信/银行通知静默去重」「先银行自动入账 → 下拉截屏一键更新补全原记录」「多笔账单长截图默认取消勾选已入账项」「手动记账 3 分钟防手滑弹窗与自动核销待确认通知」。
+  2. **F-Droid / IzzyOnDroid 上架**：在 GitHub Releases 上传 Release APK 并推进 IzzyOnDroid Issue（Codeberg）与 F-Droid `fdroiddata` MR。
+  3. **可选扩展**：如后续有季付/年付需求，可规划归属月与按月分摊（Amortization）以及周期自动入账模板。
 - **未验证项**：
-  - 真机 OEM（MIUI/HyperOS）后台保活与真实银行短信模板多样性；真实 WebDAV 服务端按需实网验证。
+  - 本轮全入口去重尚待真机真实支付通知 + 下拉截屏混用场景的端到端实测（离线单测与 Robolectric Room/ViewModel 测试已全覆盖 192/192）；真实 WebDAV 服务端按需实网验证。
 
 ---
 
@@ -73,3 +74,4 @@
 | 2026-12-29 | 统计默认「仅日常」与 AI 持久化规则/记忆 | 1) `StatsViewModel`：统计页「支出」默认口径由 `全部` 改为 `仅日常`（「收入」因工资默认固定保持 `全部`，「结余」锁 `全部`），`expenseScope`/`incomeScope` 跨 Tab 独立保留并保留下拉切换，首页不受影响。2) 全局 AI 持久化规则：`EncryptedSettingsStore` 存储最多 20 条/120 字规则（去重/清洗/启停开关），经 `AiCustomRulePromptFormatter` 全链路注入 AI 截图/文字记账、`RemoteInput` 速记兜底、通知自动捕获 AI 兜底、Spark AI 对话（工具/降级双模式）与消费洞察；新增复用弹窗 `AiCustomRulesDialog`（AI Tab 顶栏、AI 记账输入区与 `QuickRecordBottomSheet`、`设置 → AI 模型配置` 均可管理）；Spark AI 对话支持 `ADD_AI_RULE` 经提案审批卡确认新增与冲突安全撤销。`:app:testDebugUnitTest` **159/159**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过（后续 `v0.3.1` 补齐两轮 Review 闭环并达 **161/161**；待真机核验真实模型对自定义规则的遵循效果）。 |
 | 2026-12-29 | 开源协议切换为 GPLv3 | 将根目录 `LICENSE` 由 MIT 切换为 GNU GPLv3 并同步更新 `README.md` 徽章与说明，防止闭源换皮分发；历史已发布版本（`v0.1.0`–`v0.3.0`）保留原发布协议。 |
 | 2026-12-29 | F-Droid / IzzyOnDroid 分发适配（`feature/fdroid-distribution`） | 基于 `ba6ca00`（已含 `fix/config-lint-audit` 审计修复与移除未使用 Vico 依赖）禁用 `dependenciesInfo`（移除 Google Play `DependencyInfoBlock`），版本升至 `0.3.2`（`versionCode = 6`）；因本机仅安装 `android-36.1` SDK，保留 `compileSdk = 36.1`；新增 `fastlane/metadata/android/`（`en-US` / `zh-CN` 文案、`changelogs/6.txt` 含审计修复摘要、512×512 `icon.png` 及 5 张截图）并同步更新 `README.md`。验证：`:app:testDebugUnitTest` **170/170**、`:app:lintDebug` **0 error / 6 warning**、`:app:assembleRelease` **3.36 MB**（v2 签名通过，`0x504b4453` 已移除）；待真机验收后推送发布 `v0.3.2`。 |
+| 2026-12-30 | 全入口统一自动去重与双向核销 | 解决通知漏捕与下拉「截屏记」/手动速记混用导致的重复处理痛点：保持 Room v3 零 DB 迁移，引入纯领域 `DuplicateMatcher`（`EXACT_SECOND`/`MINUTE_ONLY`/`DATE_ONLY` 对称区间距离 + 中文泛化备注/活动词/商户冲突保护 + 多笔 1-to-1 贪心认领）与 `pending_captures` 双槽位墓碑（单笔交易限 1 次主支付/电商源 + 1 次银行/短信源静默核销，复用原通知 `externalId` 保留 >5m 重放幂等，备份恢复自动清理）；严格隔离 Layer 2A（用户主动记账后 3 分钟静默去重，不受短窗关闭影响）与 Layer 2B（通知↔通知短窗扩至 `0/10/15/30/60s` 默认 `30s`）；全链路接入 AI 截图/文字（单笔推荐更新/忽略、多笔默认跳过已入账、极速编辑提交前强制重查、全量跳过不写库不建标签）、手动极速键盘（防抖检测 + 极速保存 3 分钟高置信确认框 + 透传 `keepOpen`/`isPeriodicFixed` + 自动核销待确认）、`RemoteInput` 速记（仅命中待确认时原子入账并核销撤回通知）及待确认箱（监听账本变化实时对比冲突 + 一键合并补全）。经两轮 Plan Review + 三阶段 Code Review 全 `No findings` 闭环，`:app:testDebugUnitTest` **192/192**、`:app:lintDebug` **0 error**、`:app:assembleDebug` 通过。 |
